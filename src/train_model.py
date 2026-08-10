@@ -34,6 +34,12 @@ _SRC_DIR      = os.path.dirname(__file__)
 PROCESSED_DIR = os.path.join(_SRC_DIR, '..', 'data', 'processed')
 MODELS_DIR    = os.path.join(_SRC_DIR, '..', 'models')
 
+# Same self-locating import style as predict.py, so this module works whether it
+# is run as a script, imported by run_pipeline.py, or dispatched by
+# scripts/run_admin_task.py.
+sys.path.insert(0, _SRC_DIR)
+import feature_engineering as fe                                     # noqa: E402
+
 # Production algorithm per Rice sub-model — set by evaluation, not by preference.
 # Pest stays a Decision Tree (its 5-fold CV beats every Random Forest variant and
 # it is fully auditable); severity is a Random Forest (higher CV + held-out, and
@@ -79,10 +85,11 @@ FEATURE_COLS = [
 def load_features() -> pd.DataFrame:
     path = os.path.join(PROCESSED_DIR, 'features.csv')
     if not os.path.exists(path):
+        # Surfaced in the ML Management console, so it names in-system actions.
         raise FileNotFoundError(
-            f"features.csv not found at {path}.\n"
-            "Run data_preprocessing.py and feature_engineering.py first, "
-            "or execute run_pipeline.py to run the full pipeline."
+            f"The prepared Rice dataset is unavailable ({path} is missing). "
+            "Import it from Admin -> Dataset Management, or rebuild it with "
+            "Admin -> ML Management -> Run Feature Engineering."
         )
     return pd.read_csv(path)
 
@@ -176,6 +183,21 @@ def run_training() -> None:
 
     df = load_features()
     print(f"\n[Train] Dataset: {len(df)} records  |  Features: {FEATURE_COLS}")
+
+    # ── Label artifacts belong to the MODEL, not to the dataset ──────────────
+    # predict.py maps the classifier's predicted class id back to a pest name
+    # through pest_categories.pkl, so those two must be produced together or the
+    # deployed model starts reporting the wrong pest. Dataset preparation is
+    # therefore forbidden from writing them (it derives pest_label purely, via
+    # feature_engineering.derive_pest_labels) and training writes them here,
+    # from the very frame the models below are fitted on, using the same
+    # deterministic rule.
+    df, pest_map, pest_categories = fe.derive_pest_labels(df)
+    fe.save_label_artifacts(pest_map, pest_categories)
+    print(f"[Train] pest label artifacts saved for this model: {pest_map}")
+
+    _, severity_audit = fe.derive_severity(df)
+    fe.save_severity_audit(severity_audit)
 
     # Persist the feature column order so predict.py always uses the same order
     joblib.dump(FEATURE_COLS, os.path.join(MODELS_DIR, 'feature_cols.pkl'))

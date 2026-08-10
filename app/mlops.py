@@ -525,15 +525,14 @@ def _verify_outputs(task, start_ts):
 # ------------------------------------------------------------------- runner
 
 def _clear_prediction_caches():
-    try:
-        import predict_crops
-        import analytics
-        predict_crops._CACHE.clear()
-        analytics._crop_records_cache = None
-        analytics._crop_provenance_cache = None
-        analytics._weather_hum_cache = None
-    except ImportError:
-        pass
+    """Drop cached model artifacts + analytics frames after a pipeline run.
+
+    Delegates to app.cache_invalidation so every loaded alias of the module is
+    cleared (see that module's docstring); this used to clear only the
+    top-level ``analytics`` copy.
+    """
+    from app import cache_invalidation
+    cache_invalidation.invalidate_model_caches()
 
 
 def get_status():

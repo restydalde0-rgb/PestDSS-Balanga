@@ -12,6 +12,7 @@ Design rules (scientific-integrity guarantees):
   * After any mutation the analytics / prediction caches are invalidated so
     changes are visible without restarting the app.
 """
+import csv
 import hashlib
 import json
 import os
@@ -133,6 +134,13 @@ def get_meta(key):
         'size_kb': round(os.path.getsize(path) / 1024, 1) if exists else 0,
         'track': TRACK_OF.get(key),
         'status': dataset_status(key),
+        # "The last upload was rejected" — a separate fact from "the dataset in
+        # use is invalid" (which is what a 'Validation Failed' status means).
+        # Both can be shown at once without either implying the other.
+        'import_failed': state.get('last_import_status') == 'Validation Failed',
+        'import_error': state.get('last_import_error'),
+        'import_attempted_at': state.get('last_import_at'),
+        'active_file_problem': _active_file_problem(key),
         'last_summary': state.get('summary'),
         'rejected_file': state.get('rejected_file'),
         'state_updated': state.get('updated_at'),
@@ -173,8 +181,10 @@ _READY_STATE = {
                                        'use this file. It trains no model.'),
     'Current':             ('done',    'The deployed model was trained from '
                                        'this exact file.'),
-    'Validation Failed':   ('failed',  'The last import was rejected — the '
-                                       'previous dataset is still in use.'),
+    'Validation Failed':   ('failed',  'The dataset file in use is unreadable '
+                                       'or no longer matches the required '
+                                       'structure. Import a valid CSV to '
+                                       'replace it.'),
     'Modified':            ('current', 'Records were edited since the last '
                                        'training run.'),
     'Validating':          ('running', 'Processing…'),
@@ -362,23 +372,16 @@ def _atomic_write(df, key):
 
 
 def _invalidate_caches():
-    """Reset runtime caches so edits are visible without an app restart."""
-    import analytics            # already on sys.path via app.routes
-    import predict_crops
-    analytics._crop_records_cache = None
-    analytics._crop_provenance_cache = None
-    analytics._weather_hum_cache = None
-    predict_crops._CACHE.clear()
-    # The approved forecast package is keyed on the dataset fingerprint, so a
-    # dataset change must drop it — not because the forecast becomes invalid
-    # (the previous approved version deliberately stays live), but so the page
-    # recomputes `stale` and starts disclosing that the projection came from the
-    # previous approved dataset version.
-    try:
-        from app import forecast_active
-        forecast_active.invalidate()
-    except Exception:
-        pass
+    """Reset runtime caches so edits are visible without an app restart.
+
+    Delegates to app.cache_invalidation, which clears EVERY loaded alias of
+    analytics/predict_crops. This module used to do a bare ``import analytics``,
+    which reached only the top-level copy and left ``src.analytics`` — the one
+    Forecast Model Management reads through — holding pre-mutation data until
+    Flask was restarted. See that module's docstring for the full explanation.
+    """
+    from app import cache_invalidation
+    cache_invalidation.invalidate_dataset_caches()
 
 
 # ─────────────────────── fingerprint / status / state ───────────────────────
@@ -409,11 +412,53 @@ def read_state(key):
         return {}
 
 
+def _active_file_problem(key):
+    """Is the dataset file CURRENTLY IN USE structurally usable? Returns a human
+    problem string, or None when it is fine.
+
+    Deliberately cheap (header + one data line, not a full parse) because this
+    runs on every status read: the Dataset Management cards, the JSON status
+    poll, mlops.model_status() and training_readiness() all call it. It is a
+    check of the ACTIVE file, which was itself produced by a verified prepare —
+    the failure modes worth catching here are "missing", "unreadable",
+    "columns no longer match the contract" and "no rows left".
+
+    This exists so that a REJECTED IMPORT — which by design never touches the
+    active file — can no longer leave the dataset reported as invalid.
+    """
+    ds = DATASETS[key]
+    path = ds['path']
+    if not os.path.exists(path):
+        return 'the dataset file is missing'
+    try:
+        with open(path, 'r', encoding='utf-8-sig', newline='') as f:
+            reader = csv.reader(f)
+            try:
+                header = next(reader)
+            except StopIteration:
+                return 'the dataset file is empty'
+            has_row = any(any(cell.strip() for cell in row) for row in reader)
+    except (OSError, csv.Error, UnicodeDecodeError) as exc:
+        return f'the dataset file could not be read ({exc})'
+    if [c.strip() for c in header] != ds['expected_columns']:
+        return 'the dataset columns no longer match the required structure'
+    if not has_row:
+        return 'the dataset file has no records'
+    return None
+
+
 def _write_state(key, status, summary=None):
     os.makedirs(STATE_DIR, exist_ok=True)
     state = read_state(key)
     state['last_status'] = status
     state['updated_at'] = datetime.now().strftime('%b %d, %Y %I:%M %p')
+    # This function is only reached on a SUCCESSFUL mutation (committed import
+    # or record add/edit/delete), so a previously rejected upload is no longer
+    # the latest thing that happened to this dataset — clear the banner. The
+    # rejected-rows report and the audit log keep the history.
+    for stale_key in ('last_import_status', 'last_import_error',
+                      'last_import_at'):
+        state.pop(stale_key, None)
     if summary is not None:
         state['summary'] = summary
         state['rejected_file'] = summary.get('rejected_file')
@@ -429,6 +474,40 @@ def _write_state(key, status, summary=None):
     os.replace(tmp, _state_path(key))
 
 
+def _write_import_failure(key, summary):
+    """Record a REJECTED IMPORT without condemning the active dataset.
+
+    A rejected import never modifies the file in use — the schema gate aborts
+    before any write, and a prepare/verify failure restores the backup. So the
+    outcome is recorded under its own keys and `last_status` is left describing
+    the LIVE file. `dataset_status()` re-derives that from the file itself.
+
+    The rejection history is fully preserved: the summary (with its error,
+    counts and rejected-rows filename) is still stored and still drives the
+    pipeline-stage strip, the downloadable rejected-rows report is untouched,
+    and admin.dataset_import writes its own audit-log entry either way.
+    """
+    os.makedirs(STATE_DIR, exist_ok=True)
+    state = read_state(key)
+    state['last_import_status'] = 'Validation Failed'
+    state['last_import_at'] = datetime.now().strftime('%b %d, %Y %I:%M %p')
+    state['last_import_error'] = (summary or {}).get('error')
+    state['updated_at'] = state['last_import_at']
+    if summary is not None:
+        state['summary'] = summary
+        state['rejected_file'] = summary.get('rejected_file')
+        state['summary_at'] = state['last_import_at']
+        state['summary_ts'] = time.time()
+    # Never leave a stale 'Validation Failed' in last_status: older state files
+    # written before this split used it to mean "the last import was rejected".
+    if state.get('last_status') == 'Validation Failed':
+        state.pop('last_status', None)
+    tmp = _state_path(key) + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(state, f, indent=2)
+    os.replace(tmp, _state_path(key))
+
+
 def _mark_changed(key):
     """Record that a record-level edit changed the dataset (drives status)."""
     status = 'Ready for Analytics' if key == 'weather' else 'Ready to Retrain'
@@ -436,18 +515,24 @@ def _mark_changed(key):
 
 
 def dataset_status(key):
-    """Human status in the required vocabulary, computed truthfully:
-      * schema/validation failure of the last import → 'Validation Failed'
+    """Human status of the DATASET CURRENTLY IN USE, computed truthfully:
+      * the active file itself is missing/unreadable/off-contract/empty →
+        'Validation Failed' (this now means the LIVE dataset is unusable, not
+        that somebody once uploaded a bad file — see _write_import_failure)
       * weather → 'Ready for Analytics' after a change, else 'Current'
       * crop/rice → compare the file fingerprint against the fingerprint the
         active model was trained from (via mlops). Match → 'Current';
         mismatch → 'Ready to Retrain'; unknown (no fingerprint recorded) → fall
         back to the recorded edit state so we never cry wolf on a fresh install.
     """
+    if _active_file_problem(key):
+        return 'Validation Failed'
     state = read_state(key)
     last = state.get('last_status')
     if last == 'Validation Failed':
-        return 'Validation Failed'
+        # Legacy state file written before the import/active split. The active
+        # file just passed the structural check above, so this value is stale.
+        last = None
     if key == 'weather':
         return last or 'Current'
     try:
@@ -539,7 +624,19 @@ def _form_to_row(key, form):
     return [str(form.get(f'col_{i}', '') or '').strip() for i in range(len(cols))]
 
 
-def _validate_and_rederive_row(key, values):
+def _dataset_pest_map(key, df):
+    """The Pest -> pest_label encoding of the dataset being edited.
+
+    Derived from the file itself, never from the deployed model's
+    pest_label_map.pkl: a record edit must not depend on which classifier
+    happens to be live. Returns None for datasets without the column.
+    """
+    if key != 'rice' or df is None or 'Pest' not in df.columns:
+        return None
+    return {pest: idx for idx, pest in enumerate(sorted(df['Pest'].unique()))}
+
+
+def _validate_and_rederive_row(key, values, df=None):
     """Validate a single submitted record and re-derive its engineered columns
     so the dataset stays internally consistent. Raises DatasetError with a clear
     reason if the row is invalid. Returns the (possibly cleaned) row list."""
@@ -549,16 +646,20 @@ def _validate_and_rederive_row(key, values):
     if len(clean) == 0:
         reason = rejected['_reason'].iloc[0] if len(rejected) else 'invalid values'
         raise DatasetError(f'Record rejected — {reason}.')
-    prepared = dv.prepare_row(key, clean.iloc[0].to_dict())
+    prepared = dv.prepare_row(key, clean.iloc[0].to_dict(),
+                              pest_map=_dataset_pest_map(key, df))
     return [str(prepared.get(c, '')) for c in cols]
 
 
 def add_row(key, form):
     with _write_lock:
-        row = _validate_and_rederive_row(key, _form_to_row(key, form))
-        bak = backup(key)
         df = read_df(key)
+        row = _validate_and_rederive_row(key, _form_to_row(key, form), df)
+        bak = backup(key)
         df.loc[len(df)] = row
+        # A new record can introduce a pest the file has never carried, which
+        # shifts the alphabetical encoding for every other row.
+        df = dv.rederive_frame(key, df)
         _atomic_write(df, key)
         _invalidate_caches()
     _mark_changed(key)
@@ -571,9 +672,10 @@ def edit_row(key, row_id, form):
         if not 0 <= row_id < len(df):
             raise DatasetError('Record no longer exists (it may have been '
                                'modified by another administrator).')
-        row = _validate_and_rederive_row(key, _form_to_row(key, form))
+        row = _validate_and_rederive_row(key, _form_to_row(key, form), df)
         bak = backup(key)
         df.iloc[row_id] = row
+        df = dv.rederive_frame(key, df)
         _atomic_write(df, key)
         _invalidate_caches()
     _mark_changed(key)
@@ -588,6 +690,9 @@ def delete_row(key, row_id):
                                'modified by another administrator).')
         bak = backup(key)
         df = df.drop(index=row_id).reset_index(drop=True)
+        # Deleting the last record carrying a pest removes it from the file's
+        # vocabulary, which renumbers the rest.
+        df = dv.rederive_frame(key, df)
         _atomic_write(df, key)
         _invalidate_caches()
     _mark_changed(key)
@@ -640,9 +745,11 @@ def prepare_import(key, file_storage):
 
     schema_err = _schema_error(key, list(raw.columns))
     if schema_err:
-        _write_state(key, 'Validation Failed',
-                     {'uploaded_rows': len(raw), 'error': schema_err,
-                      'rejected_file': None})
+        # Nothing was written — the active dataset is still the previous,
+        # verified one, so this is recorded as a failed IMPORT ATTEMPT only.
+        _write_import_failure(key, {'uploaded_rows': len(raw),
+                                    'error': schema_err,
+                                    'rejected_file': None})
         raise DatasetError(schema_err)
 
     clean, rejected, summary = dv.clean_and_validate(key, raw)
@@ -653,7 +760,7 @@ def prepare_import(key, file_storage):
         summary['status'] = 'Validation Failed'
         summary['error'] = ('No valid rows remained after validation — the '
                             'existing dataset was not modified.')
-        _write_state(key, 'Validation Failed', summary)
+        _write_import_failure(key, summary)
         return summary
 
     with _write_lock:
@@ -665,12 +772,15 @@ def prepare_import(key, file_storage):
             ok, problem = _verify_prepared(key)
             if not ok:
                 raise DatasetError(f'Prepared output failed verification ({problem}).')
-        except Exception:
+        except Exception as exc:
+            # The backup is restored, so the active dataset is once again the
+            # previous verified file — a failed attempt, not a broken dataset.
             _restore_active(key, bak)
             if art_bak:
                 _restore_rice_artifacts(art_bak)
             summary['status'] = 'Validation Failed'
-            _write_state(key, 'Validation Failed', summary)
+            summary.setdefault('error', str(exc))
+            _write_import_failure(key, summary)
             raise
         _invalidate_caches()
 

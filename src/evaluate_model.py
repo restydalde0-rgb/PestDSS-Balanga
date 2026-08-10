@@ -47,9 +47,11 @@ def _load_artifacts():
     for name in required:
         path = os.path.join(MODELS_DIR, name)
         if not os.path.exists(path):
+            # Surfaced in the ML Management console, so it names in-system actions.
             raise FileNotFoundError(
-                f"{name} not found in {MODELS_DIR}.\n"
-                "Run train_model.py (or run_pipeline.py) first."
+                f"Rice model artifacts are unavailable ({name} is missing from "
+                f"{MODELS_DIR}). Go to Admin -> ML Management and train the "
+                "Rice model first."
             )
 
     return {

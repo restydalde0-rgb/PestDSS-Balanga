@@ -314,7 +314,8 @@ def _load_models() -> tuple:
     for name in required:
         if not os.path.exists(os.path.join(MODELS_DIR, name)):
             raise FileNotFoundError(
-                f"'{name}' not found. Run run_pipeline.py first."
+                f"Rice model artifacts are unavailable ('{name}' is missing). "
+                "Go to Admin -> ML Management and train the Rice model."
             )
     pest_model      = joblib.load(os.path.join(MODELS_DIR, 'pest_model.pkl'))
     sev_model       = joblib.load(os.path.join(MODELS_DIR, 'severity_model.pkl'))

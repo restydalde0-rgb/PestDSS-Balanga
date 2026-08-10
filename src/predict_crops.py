@@ -75,7 +75,10 @@ def _load(name):
     if name not in _CACHE:
         path = os.path.join(MODELS_DIR, name)
         if not os.path.exists(path):
-            raise FileNotFoundError(f"'{name}' not found in models/. Run train_crop_rf.py.")
+            raise FileNotFoundError(
+                f"Crop model artifacts are unavailable ('{name}' is missing). "
+                "Go to Admin -> ML Management and train the Mango & Eggplant "
+                "models.")
         _CACHE[name] = joblib.load(path)
     return _CACHE[name]
 

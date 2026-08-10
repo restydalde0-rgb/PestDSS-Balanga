@@ -3061,3 +3061,166 @@ to implementation report §31.5; current live figures refreshed in
 test module, `tests/test_security_config.py`, and the real collected total of **237 tests**).
 
 Implementation report § 33.
+
+---
+
+# SECTION 28 — AUTONOMY HARDENING PHASE 1: DATASET / CACHE / RICE SAFETY (2026-08-11)
+
+**Trigger.** A read-only end-to-end autonomy audit traced the administrator
+workflow (dataset management → classifier lifecycle → forecast lifecycle) against
+live source and concluded **Mostly Autonomous**, with three Category-C gaps that
+required developer/terminal/file work or an application restart. Phase 1 closes
+the three highest-risk of them. Git/GitHub remains entirely outside the
+operational workflow — no route, task, template or engine invokes it.
+
+## 28.1 Defect A — analytics caches cleared on only one module object
+
+`src/` has no `__init__.py` and is also on `sys.path`, so `src/analytics.py` is
+imported under **two module names** producing **two independent module objects**,
+each with its own `_crop_records_cache` / `_crop_provenance_cache` /
+`_weather_hum_cache`:
+
+| Consumer | Import form | Module object |
+|---|---|---|
+| `app/routes.py:30` (public pages) | `import analytics` | `analytics` |
+| `app/forecast_ops.py:600,862` | `from src import analytics` | `src.analytics` |
+| `app/forecast_sections.py:60,157` | `from src import analytics` | `src.analytics` |
+| `src/forecasting.build_series():184` | `from src import analytics` | `src.analytics` |
+
+`datasets._invalidate_caches()` and `mlops._clear_prediction_caches()` both did a
+bare `import analytics` and cleared only the top-level copy. **Consequence:** after
+an in-app dataset import or record edit, Forecast Model Management kept serving
+the pre-mutation series, month counts and provenance until Flask was restarted.
+
+**Fix.** New `app/cache_invalidation.py` — the single place both callers now
+delegate to. It walks `sys.modules` for every known alias and nulls the cache
+globals on each. Deliberately `sys.modules`-only (never imports a module that is
+not already loaded — an unloaded module cannot hold a stale cache) and total
+(never raises — invalidation runs after a completed, verified write and must not
+turn it into an error response). Public API: `invalidate_dataset_caches()` and
+`invalidate_model_caches()`. **No import-path refactor was performed**; if the
+paths are ever unified the alias tuples can simply be shortened.
+
+## 28.2 Defect B — dataset preparation mutated deployed model artifacts
+
+`dataset_validation.prepare('rice')` called
+`feature_engineering.run_feature_engineering()`, which regenerates
+`models/pest_label_map.pkl`, `models/pest_categories.pkl` and
+`models/severity_thresholds.pkl`. `src/predict.py:357` maps the **deployed**
+classifier's predicted class id through `pest_categories.pkl`. A Rice import
+whose pest vocabulary differed from the deployed model's therefore made
+`/predict` report the **wrong pest name** (or raise `IndexError`) until the next
+retrain. A data operation was mutating production model state.
+
+**Fix — lifecycle boundary restored.**
+
+* `src/feature_engineering.py` split into pure derivation vs persistence:
+  * `derive_severity(df) -> (df, audit)` — pure
+  * `derive_pest_labels(df) -> (df, pest_map, pest_categories)` — pure
+  * `derive_features(df) -> df` — pure; the full transform set, **no writes**
+  * `save_label_artifacts()` / `save_severity_audit()` — explicit persistence
+  * `add_severity()` / `encode_pest_label()` / `run_feature_engineering()` keep
+    their previous signatures and behaviour (derive + persist), so the modelling
+    pipeline and `run_pipeline.py` are unchanged.
+* `dataset_validation.prepare('rice')` now calls `derive_features()`.
+  `SELF_PERSISTS` is **empty**; the backup/restore machinery in `app.datasets` is
+  retained so a future dataset with genuine side effects can opt back in.
+* `src/train_model.run_training()` now writes the label artifacts, from the very
+  frame the models are fitted on, using the same deterministic rule — so a model
+  and its label mapping are always produced **together**.
+* `pest_label` is derived deterministically (distinct `Pest` values of the frame,
+  sorted alphabetically, numbered from 0). Verified against the live file: this
+  rule reproduces the deployed mapping exactly, so the change is a no-op on
+  unchanged data.
+* `dataset_validation.prepare_row()` no longer reads the deployed
+  `pest_label_map.pkl`; it takes the encoding of the **dataset being edited**
+  (`datasets._dataset_pest_map`). New `dataset_validation.rederive_frame()` settles
+  the whole `pest_label` column after add/edit/delete, because a record change can
+  alter the file's pest vocabulary and shift every other row's index.
+
+## 28.3 Defect C — a rejected import condemned the active dataset
+
+`dataset_status()` returned `'Validation Failed'` from the state file, and nothing
+cleared it. A rejected upload — which by design never touches the file in use —
+left the card permanently red.
+
+**Fix.** The two facts are now separated:
+
+* `_write_import_failure()` records the rejected attempt under its own keys
+  (`last_import_status`, `last_import_at`, `last_import_error`) and leaves
+  `last_status` describing the live file. All three failure paths (schema gate,
+  zero valid rows, prepare/verify failure) route through it.
+* `_active_file_problem()` — cheap structural check (header + first data row, not
+  a full parse) of the file **currently in use**: missing / unreadable /
+  off-contract / no records.
+* `dataset_status()` returns `'Validation Failed'` only when that check fails —
+  i.e. only when the **live dataset really is unusable**. A legacy
+  `last_status == 'Validation Failed'` is treated as stale.
+* `_write_state()` clears the failure keys, since it is only reached on a
+  successful mutation.
+* `get_meta()` exposes `import_failed`, `import_error`, `import_attempted_at`,
+  `active_file_problem`; `templates/admin_datasets.html` renders a distinct
+  "Last import attempt failed … the dataset currently in use was not modified and
+  remains valid" banner, separate from the status badge.
+* **History preserved**: the summary, the downloadable rejected-rows report, the
+  pipeline-stage strip and the audit-log entry are all unchanged.
+
+## 28.4 Terminal instructions removed from user-facing text
+
+| Surface | Before | After |
+|---|---|---|
+| `app/routes.py` `/predict` error | "Please run run_pipeline.py first." | "Go to Admin → ML Management and train the Rice model." |
+| `templates/analytics.html` empty state | "Run `run_pipeline.py` first." | "An administrator can import it from Admin → Dataset Management." |
+| `src/predict.py` `_load_models` | "Run run_pipeline.py first." | "Go to Admin -> ML Management and train the Rice model." |
+| `src/predict_crops.py` `_load` | "Run train_crop_rf.py." | "…train the Mango & Eggplant models." |
+| `src/train_model.py` `load_features` | "…or execute run_pipeline.py…" | "Import it from Admin -> Dataset Management, or … Run Feature Engineering." |
+| `src/evaluate_model.py` `_load_artifacts` | "Run train_model.py (or run_pipeline.py) first." | "Go to Admin -> ML Management and train the Rice model first." |
+
+`templates/about.html` keeps its CRISP-DM architecture table (module name + role).
+That is provenance documentation, not an instruction, and the regression test is
+phrase-based (`run/execute/launch … .py`, `python <file>.py`, "command line") so it
+passes correctly. Developer scripts are unchanged and were not removed.
+
+## 28.5 Status language (unchanged semantics, now restart-free)
+
+`Ready to Retrain` → `mlops.model_status()` = **Needs Retraining**;
+`forecast_ops.forecast_status()` = **Needs Revalidation**. Both are visible in the
+same process that performed the mutation. Nothing auto-trains or auto-backtests —
+`test_dataset_change_does_not_auto_train_or_auto_backtest` asserts both job slots
+stay idle after an import.
+
+## 28.6 Files changed
+
+| File | Change |
+|---|---|
+| `app/cache_invalidation.py` | **NEW** — alias-aware cache invalidation |
+| `app/datasets.py` | delegate invalidation; `_active_file_problem`; `_write_import_failure`; `_dataset_pest_map`; `rederive_frame` calls; `get_meta` keys; `csv` import |
+| `app/dataset_validation.py` | `SELF_PERSISTS = set()`; pure `prepare('rice')`; `rederive_frame()`; `prepare_row(pest_map=…)` |
+| `app/mlops.py` | delegate invalidation |
+| `app/routes.py` | predict error copy |
+| `src/feature_engineering.py` | pure/persist split; `derive_features()` |
+| `src/train_model.py` | owns label artifacts; error copy |
+| `src/evaluate_model.py`, `src/predict.py`, `src/predict_crops.py` | error copy |
+| `templates/admin_datasets.html` | failed-attempt banner; status wording |
+| `templates/analytics.html` | empty-state copy |
+| `tests/test_autonomy_phase1.py` | **NEW** — 24 regression tests |
+
+## 28.7 Verification
+
+`pytest tests/ -q` → **261 passed** (24 new + 237 pre-existing). All admin/public
+routes render 200. Zero editor diagnostics. A 50-file SHA-256 snapshot taken before
+the work and re-checked after the full suite shows **every** `models/*.pkl`,
+`models/*.json`, `data/processed/*.csv`, `data/raw/*.csv` and `predictions.db`
+**byte-identical**. No model was trained, no forecast run, nothing activated,
+nothing committed or pushed.
+
+## 28.8 Category-C gaps remaining after Phase 1
+
+1. No in-app rollback of a trained classifier version (`mlops._archive_version`
+   is still the only writer of `model_versions.active`).
+2. `data/raw/weather_data.csv`, `data/raw/pest_data.csv` and
+   `data/processed/merged_data.csv` are still not managed datasets.
+3. The active `crops` model version still has `dataset_fingerprint = NULL`
+   (self-heals on the next in-app `train_crops`).
+4. No per-crop classifier training (`train_crop_rf.run()` trains both).
+5. Eggplant still has no forecast version (backtest-ready; three clicks).

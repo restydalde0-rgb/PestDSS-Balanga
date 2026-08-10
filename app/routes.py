@@ -1226,7 +1226,8 @@ def predict_view():
             )
 
         except FileNotFoundError:
-            error = 'Rice ML models not found. Please run run_pipeline.py first.'
+            error = ('Rice model artifacts are unavailable. Go to '
+                     'Admin → ML Management and train the Rice model.')
         except Exception as e:
             error = str(e)
 

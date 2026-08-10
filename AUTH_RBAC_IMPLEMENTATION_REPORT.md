@@ -1558,3 +1558,102 @@ of them active**, because `app/forecast_active.py` requires an active approved r
 `forecast_versions`, which lives in the intentionally excluded database.
 
 Developer audit SECTION 27.
+
+---
+
+## 34. Autonomy Hardening — Phase 1: Dataset, Cache and Rice Safety (2026-08-11)
+
+### Why
+
+The panel requirement is that normal operation happens **inside PestDSS**, with
+Git/GitHub reserved for developer backup. A read-only audit of the live code
+found the system was already close to that — dataset validation, cleaning,
+backup, atomic write, verification, fingerprinting, audit logging, one-click
+retraining and the four-stage forecast lifecycle all work without a terminal —
+but three gaps still forced an administrator (or a developer) out of the app.
+Phase 1 removes those three. Nothing about classification, forecasting, dataset
+schemas or the database was otherwise changed.
+
+### What an administrator sees now
+
+**1. Changes take effect immediately, everywhere.**
+Previously, importing or editing a dataset refreshed the public pages but left
+**Forecast Model Management** showing the old month counts, provenance and
+readiness numbers until Flask was restarted. The cause was subtle: `analytics.py`
+is loaded under two different module names (`analytics` and `src.analytics`) and
+therefore exists as two objects with two separate caches — only one was being
+cleared. A new `app/cache_invalidation.py` clears every loaded copy. **No restart
+is required after any dataset change.**
+
+**2. Editing a dataset can no longer disturb the deployed model.**
+Preparing a Rice dataset used to regenerate the pest label artifacts
+(`pest_categories.pkl`, `pest_label_map.pkl`) that the **currently deployed**
+classifier uses to turn a prediction into a pest name. If an imported Rice CSV
+had a different set of pests, `/predict` could confidently report the **wrong
+pest** until the next retrain. That boundary is now enforced:
+
+* **Dataset import/edit** validates, cleans, derives its columns, writes the
+  prepared dataset, and marks the model *Needs Retraining* — and touches nothing
+  in `models/`.
+* **Training** produces the label artifacts alongside the model they belong to,
+  so a model and its labels are always consistent.
+* `pest_label` is still present in the prepared CSV, derived by a fixed
+  deterministic rule (the file's own pest names, alphabetical, numbered from 0) —
+  verified to reproduce the existing mapping exactly, so live data is unaffected.
+
+The deployed model and its label mapping now stay internally consistent until a
+verified replacement is trained and in place. The pest taxonomy and prediction
+semantics are unchanged.
+
+**3. A rejected upload no longer looks like a broken dataset.**
+Importing a bad CSV never modifies the dataset in use — but the card used to show
+**Validation Failed** afterwards, indefinitely, implying the live data was
+corrupt. Those are now two separate statements:
+
+* *"Last import attempt failed"* — a warning banner naming the reason, with the
+  rejected-rows report still downloadable, stating plainly that the dataset in use
+  was not modified and remains valid.
+* *"Validation Failed"* — reserved for the case where the file **actually in use**
+  is missing, unreadable, off-contract or empty.
+
+Real problems are still reported: a genuinely broken active dataset still reads
+Validation Failed. The banner clears on the next successful change, and the
+rejection history (summary, rejected-rows CSV, audit log) is fully preserved.
+
+**4. No screen tells anyone to open a terminal.**
+Messages such as *"Please run run_pipeline.py first"* now read *"Rice model
+artifacts are unavailable. Go to Admin → ML Management and train the Rice
+model."* This covers the `/predict` page, the Trends & Forecast empty state, and
+the prediction and pipeline exception messages that surface in the ML Management
+console. The About page keeps its CRISP-DM architecture table — naming a module
+and describing its role is documentation the panel expects, not an instruction to
+run anything. Developer scripts still exist and were not removed.
+
+**5. Status language is unchanged — and still deliberate.**
+After a crop dataset change the classifier reads **Needs Retraining** and the
+forecast reads **Needs Revalidation**, both immediately and without a restart.
+Nothing retrains or backtests itself; those remain administrator actions, and a
+regression test asserts both job slots stay idle after an import.
+
+### Safety
+
+Everything was developed and tested against sandbox copies. Verified by a 50-file
+SHA-256 snapshot taken before the work and re-checked after the full test run:
+every model artifact, every dataset and `predictions.db` are **byte-identical**.
+No model was retrained, no classifier or forecast was activated, no forecast was
+run, and nothing was committed or pushed. The live Rice, Mango and Eggplant
+classifiers and the live Rice and Mango forecasts are exactly as they were.
+
+`pytest tests/ -q` → **261 passed** (24 new Phase 1 tests + 237 pre-existing
+dataset, forecast-lifecycle, RBAC and security tests). All admin and public routes
+render 200; zero editor diagnostics.
+
+### Still outstanding (Phase 2 candidates)
+
+Rolling a trained classifier back to an archived version is still the one
+operation with no in-app route; `weather_data.csv` and the raw pest source are
+still not managed datasets; the deployed crops model still carries no dataset
+fingerprint (one in-app retrain fixes it); Mango and Eggplant can only be trained
+together; and Eggplant has no approved forecast yet, though it is backtest-ready.
+
+Full detail: `AUTH_RBAC_DEVELOPER_AUDIT.md` SECTION 28.

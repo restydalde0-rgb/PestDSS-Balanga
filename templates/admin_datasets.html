@@ -136,6 +136,25 @@
             {% endif %}
           </div>
 
+          <!-- A rejected upload is reported on its own terms. It never touched
+               the file in use, so it is deliberately NOT the dataset's status:
+               the card can say "last import attempt failed" while the active
+               dataset still reads Current / Ready to Retrain. -->
+          {% if d.import_failed %}
+          <div class="alert alert-warning py-2 px-3 small mb-3" role="alert">
+            <i class="bi bi-exclamation-triangle me-1"></i>
+            <strong data-i18n="ds-import-attempt-failed">Last import attempt failed</strong>
+            {% if d.import_attempted_at %}<span class="text-muted">· {{ d.import_attempted_at }}</span>{% endif %}
+            <div class="mt-1" data-i18n="ds-import-attempt-note">
+              The uploaded file was rejected, so the dataset currently in use was
+              not modified and remains valid.
+            </div>
+            {% if d.import_error %}
+            <div class="text-muted mt-1">{{ d.import_error }}</div>
+            {% endif %}
+          </div>
+          {% endif %}
+
           <!-- Single next-step call to action, shown only when one is due. -->
           {% if d.status == 'Ready to Retrain' %}
           <a href="{{ url_for('admin.ml_page') }}" class="next-action tone-warning ds-next mb-3 text-decoration-none">
@@ -148,6 +167,14 @@
           {% elif d.status == 'Validation Failed' %}
           <div class="next-action tone-danger ds-next mb-3">
             <i class="bi bi-exclamation-triangle na-icon"></i>
+            <div data-i18n="ds-next-invalid">
+              <strong>Next:</strong> the dataset file in use is unreadable or no longer
+              matches the required structure. Import a valid CSV to replace it.
+            </div>
+          </div>
+          {% elif d.import_failed %}
+          <div class="next-action tone-warning ds-next mb-3">
+            <i class="bi bi-arrow-repeat na-icon"></i>
             <div data-i18n="ds-next-failed">
               <strong>Next:</strong> download the rejected rows, fix them in your CSV,
               and import the file again. Nothing was changed.

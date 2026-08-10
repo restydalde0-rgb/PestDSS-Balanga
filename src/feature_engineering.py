@@ -105,9 +105,9 @@ def add_season(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def add_severity(df: pd.DataFrame) -> pd.DataFrame:
+def derive_severity(df: pd.DataFrame) -> tuple:
     """
-    Provide the ordinal severity TARGET column (0=Low, 1=Moderate, 2=High).
+    PURE severity derivation. Returns ``(df, audit)`` and writes NOTHING.
 
     Two modes, auto-selected so older datasets still work:
 
@@ -122,20 +122,18 @@ def add_severity(df: pd.DataFrame) -> pd.DataFrame:
         PAGASA-style or pre-v2 dataset), severity is derived from the 33rd/66th
         percentiles of `Area_Affected`, exactly as before.
 
-    An audit record of the method/thresholds is saved either way. Note: severity
-    is a training TARGET (y), not an input feature (X).
+    ``audit`` is the method/threshold record that add_severity() persists as
+    severity_thresholds.pkl. Note: severity is a training TARGET (y), not an
+    input feature (X).
     """
     df = df.copy()
-    os.makedirs(MODELS_DIR, exist_ok=True)
 
     if 'severity' in df.columns and df['severity'].notna().all():
         df['severity'] = df['severity'].astype(int)
         dist = df['severity'].value_counts().sort_index().to_dict()
-        joblib.dump({'method': 'causal_generated',
-                     'source': 'build_pest_dataset.py v2 latent severity',
-                     'distribution': dist},
-                    os.path.join(MODELS_DIR, 'severity_thresholds.pkl'))
-        return df
+        return df, {'method': 'causal_generated',
+                    'source': 'build_pest_dataset.py v2 latent severity',
+                    'distribution': dist}
 
     # ── Legacy quantile fallback (datasets without a generated severity) ──
     q33 = df['Area_Affected'].quantile(0.33)
@@ -149,8 +147,14 @@ def add_severity(df: pd.DataFrame) -> pd.DataFrame:
         return 2       # High
 
     df['severity'] = df['Area_Affected'].apply(_label)
-    joblib.dump({'method': 'quantile_fallback', 'q33': q33, 'q66': q66},
-                os.path.join(MODELS_DIR, 'severity_thresholds.pkl'))
+    return df, {'method': 'quantile_fallback', 'q33': q33, 'q66': q66}
+
+
+def add_severity(df: pd.DataFrame) -> pd.DataFrame:
+    """derive_severity() + persist the audit record. Used by the training
+    pipeline, which owns the model-side artifacts."""
+    df, audit = derive_severity(df)
+    save_severity_audit(audit)
     return df
 
 
@@ -160,19 +164,51 @@ def encode_growth_stage(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def encode_pest_label(df: pd.DataFrame) -> pd.DataFrame:
+def derive_pest_labels(df: pd.DataFrame) -> tuple:
     """
-    Assign an integer label to each pest name (alphabetical order).
-    Saves pest_label_map.pkl and pest_categories.pkl for use in inference.
+    PURE pest-label derivation. Returns ``(df, pest_map, pest_categories)`` and
+    writes NOTHING.
+
+    The rule is fixed and deterministic — the distinct `Pest` values of the
+    frame, sorted alphabetically, numbered from 0 — so the same dataset always
+    produces the same encoding no matter which code path derives it. That is
+    what lets Dataset Management prepare a Rice CSV without touching the
+    label artifacts the DEPLOYED classifier is using, while training can
+    reproduce exactly the same mapping from the prepared file.
     """
     df = df.copy()
     pest_categories = sorted(df['Pest'].unique())
     pest_map = {pest: idx for idx, pest in enumerate(pest_categories)}
     df['pest_label'] = df['Pest'].map(pest_map)
+    return df, pest_map, pest_categories
 
+
+def save_label_artifacts(pest_map: dict, pest_categories) -> None:
+    """Persist the pest encoder artifacts that inference reads.
+
+    These belong to a TRAINED MODEL, not to a dataset: src/predict.py indexes
+    the deployed classifier's class id into pest_categories.pkl, so rewriting
+    them out of step with the model in models/ silently mislabels predictions.
+    Only the training pipeline calls this.
+    """
     os.makedirs(MODELS_DIR, exist_ok=True)
     joblib.dump(pest_map,        os.path.join(MODELS_DIR, 'pest_label_map.pkl'))
-    joblib.dump(pest_categories, os.path.join(MODELS_DIR, 'pest_categories.pkl'))
+    joblib.dump(list(pest_categories),
+                os.path.join(MODELS_DIR, 'pest_categories.pkl'))
+
+
+def save_severity_audit(audit: dict) -> None:
+    """Persist the severity method/threshold audit record (display-only —
+    read by the EDA and Data Preparation pages, never by inference)."""
+    os.makedirs(MODELS_DIR, exist_ok=True)
+    joblib.dump(audit, os.path.join(MODELS_DIR, 'severity_thresholds.pkl'))
+
+
+def encode_pest_label(df: pd.DataFrame) -> pd.DataFrame:
+    """derive_pest_labels() + persist the encoder artifacts. Used by the
+    training pipeline, which owns the model-side artifacts."""
+    df, pest_map, pest_categories = derive_pest_labels(df)
+    save_label_artifacts(pest_map, pest_categories)
     return df
 
 
@@ -213,12 +249,37 @@ def build_inference_row(month: int, temp: float, tempmax: float,
 
 # ── Pipeline entry point ──────────────────────────────────────────────────────
 
+def derive_features(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Apply every feature transform and return the result. PURE: writes no file
+    and no model artifact.
+
+    This is the transform set shared by the training pipeline
+    (run_feature_engineering, below) and by Dataset Management's prepare step
+    (app.dataset_validation.prepare). Dataset Management MUST use this rather
+    than run_feature_engineering: preparing a dataset is a data operation and
+    must never rewrite the encoder artifacts that the currently deployed
+    classifier is using for inference.
+    """
+    df = add_temp_range(df)
+    df = add_humidity_risk(df)
+    df = add_season(df)
+    df, _severity_audit = derive_severity(df)
+    df = encode_growth_stage(df)
+    df, _pest_map, _pest_categories = derive_pest_labels(df)
+    return df
+
+
 def run_feature_engineering(df: pd.DataFrame) -> pd.DataFrame:
     """
     Apply all feature transforms to the merged training DataFrame.
     Accepts the DataFrame produced by run_preprocessing() directly.
     Saves features.csv and all encoder artifacts to disk.
     Returns the fully-featured DataFrame.
+
+    This is the MODELLING-pipeline entry point (run_pipeline.py and the
+    ML Management "Run Feature Engineering" task) and it deliberately persists
+    the encoder artifacts. Dataset Management calls derive_features() instead.
     """
     print(f"[Feature Engineering] Loading merged dataset ({len(df)} rows)")
     print("[Feature Engineering] Creating temperature range feature")
