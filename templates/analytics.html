@@ -1,0 +1,1637 @@
+{% extends "base.html" %}
+{% block title %}Trends & Forecasting — Pest DSS Bataan{% endblock %}
+
+{% block content %}
+{#- ── "Select a crop" empty state ──────────────────────────────────────────────
+    Rendered wherever an analysis genuinely CANNOT be produced for "All Crops":
+    Trend Direction, Seasonal Projection and the ML Risk Outlook each need one
+    crop, because each crop has its own dataset, historical period and trained
+    model. The page never substitutes Rice silently and never merges observation
+    counts across crop datasets. A macro keeps the wording byte-identical in
+    every place it appears. `scroll_to` is read by analytics_dashboard.js, which
+    applies the crop filter and then smooth-scrolls back to this section. -#}
+{% macro crop_required(el_id, scroll_to) -%}
+  <div class="card crop-required-card shadow-sm mb-4 d-none" id="{{ el_id }}">
+    <div class="card-body">
+      <div class="d-flex align-items-start gap-2 mb-2">
+        <i class="bi bi-signpost-split text-primary fs-5"></i>
+        <div>
+          <h6 class="fw-bold mb-1">Select a crop to view this analysis.</h6>
+          <p class="small text-muted mb-0">
+            Trend Direction, Seasonal Projection, and ML Risk Outlook require one crop
+            because each crop uses a different dataset, historical period, and model.
+          </p>
+        </div>
+      </div>
+      <div class="d-flex flex-wrap gap-2">
+        <button type="button" class="btn btn-sm btn-outline-primary js-pick-crop"
+                data-crop="Rice" data-scroll-to="{{ scroll_to }}">View Rice</button>
+        <button type="button" class="btn btn-sm btn-outline-primary js-pick-crop"
+                data-crop="Mango" data-scroll-to="{{ scroll_to }}">View Mango</button>
+        <button type="button" class="btn btn-sm btn-outline-primary js-pick-crop"
+                data-crop="Eggplant" data-scroll-to="{{ scroll_to }}">View Eggplant</button>
+      </div>
+    </div>
+  </div>
+{%- endmacro %}
+<style>
+  /* ── Analytics dashboard polish ─────────────────────────────────────────── */
+  .an-page          { background:#f4f6f9; }
+  .section-head     { letter-spacing:.01em; }
+  .module-badge     { font-size:.7rem; letter-spacing:.06em; text-transform:uppercase; }
+  .module-rule      { height:3px; width:54px; border-radius:3px; background:currentColor; }
+  .section-sub      { font-size:.86rem; color:#6c757d; }
+  .chart-card       { border:0; border-radius:.85rem; }
+  .chart-card .card-body { padding:1.15rem 1.3rem; }
+  .chart-title      { font-weight:600; font-size:1rem; letter-spacing:.01em; }
+  .chart-sub        { font-size:.8rem; color:#6c757d; margin-top:-.1rem; margin-bottom:.5rem; }
+  .chart-box        { position:relative; width:100%; }
+  .metric-pill      { background:#fff; border:1px solid #e3e6ea; border-radius:2rem;
+                      padding:.4rem .85rem; font-size:.82rem; white-space:nowrap; }
+  .metric-pill strong { color:#0d2a4d; }
+  .fc-table td, .fc-table th { padding:.4rem .6rem; font-size:.83rem; }
+  .fc-scroll        { max-height:340px; overflow-y:auto; }
+
+  /* ── Executive summary ──────────────────────────────────────────────────── */
+  .exec-wrap        { background:linear-gradient(135deg,#0f5132 0%,#146c43 55%,#1b8a55 100%);
+                      border-radius:1rem; color:#fff; box-shadow:0 .6rem 1.4rem rgba(15,81,50,.22); }
+  .exec-tile        { background:rgba(255,255,255,.10); border:1px solid rgba(255,255,255,.16);
+                      border-radius:.7rem; padding:.85rem .95rem; height:100%; backdrop-filter:blur(2px); }
+  .exec-tile .et-label { font-size:.72rem; text-transform:uppercase; letter-spacing:.05em; opacity:.82; }
+  .exec-tile .et-val   { font-size:1.32rem; font-weight:700; line-height:1.15; }
+  .exec-tile .et-sub   { font-size:.74rem; opacity:.78; }
+  .exec-tile .et-icon  { opacity:.85; font-size:1.05rem; }
+  .exec-scope-note  { background:rgba(255,255,255,.14); border:1px solid rgba(255,255,255,.28);
+                      border-radius:.6rem; }
+  .exec-scope-note i { color:#ffe69c; }
+  .yr-strip         { display:flex; gap:.6rem; flex-wrap:wrap; }
+  .yr-chip          { flex:1 1 0; min-width:120px; background:#fff; border:1px solid #e6e9ec;
+                      border-top:4px solid #fd7e14; border-radius:.7rem; padding:.7rem .8rem; }
+  .yr-chip.key-year { border-top-color:#dc3545; box-shadow:0 .35rem .9rem rgba(220,53,69,.14); }
+  .yr-chip .yc-y    { font-size:1.05rem; font-weight:700; color:#b5560a; }
+  .yr-chip.key-year .yc-y { color:#b02a37; }
+  .yr-chip .yc-v    { font-size:1.35rem; font-weight:700; color:#212529; }
+  .yr-chip .yc-tag  { font-size:.64rem; }
+
+  /* ── Forecast annual cards ──────────────────────────────────────────────── */
+  .year-card        { border:1px solid #e6e9ec; border-top:4px solid #fd7e14; border-radius:.7rem;
+                      transition:transform .12s ease, box-shadow .12s ease; height:100%; }
+  .year-card:hover  { transform:translateY(-2px); box-shadow:0 .45rem 1rem rgba(0,0,0,.08); }
+  .year-card.key-year { border-top-color:#dc3545; background:#fff8f8; }
+  .year-card .yc-year { font-size:1.5rem; font-weight:700; color:#b5560a; line-height:1; }
+  .year-card.key-year .yc-year { color:#b02a37; }
+  .year-card .yc-val  { font-size:1.55rem; font-weight:700; color:#212529; }
+
+  /* ── Pest-damage share bars (replaces the flat per-year frequency chart) ──── */
+  .pbar-row         { display:flex; align-items:center; gap:.6rem; margin-bottom:.6rem; }
+  .pbar-name        { flex:0 0 8.2rem; font-size:.82rem; font-weight:600; color:#33414c; text-align:right; }
+  .pbar-track       { flex:1; height:1.4rem; background:#f1f3f5; border-radius:.35rem; overflow:hidden; }
+  .pbar-fill        { height:100%; border-radius:.35rem; background:#1b8a55; min-width:3px; }
+  .pbar-fill.top    { background:#146c43; }
+  .pbar-val         { flex:0 0 auto; min-width:7rem; font-size:.8rem; color:#56616c;
+                      font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .pbar-val strong  { color:#212529; }
+
+  /* ── Heatmap ────────────────────────────────────────────────────────────── */
+  .hm-wrap          { overflow-x:auto; }
+  .hm-table         { font-size:.74rem; border-collapse:separate; border-spacing:3px; margin:0 auto; }
+  .hm-table th      { font-weight:600; color:#495057; padding:.15rem .35rem; }
+  .hm-cell          { min-width:2.5rem; text-align:center; border-radius:5px; padding:.4rem .25rem;
+                      font-variant-numeric:tabular-nums; }
+  .hm-zero          { background:#f1f3f5; color:#ced4da; }
+  .hm-total         { background:#eef1f4; font-weight:700; color:#343a40; }
+  .hm-strong        { color:#fff; font-weight:600; }   /* high-value heatmap cells (was inline) */
+
+  /* ── Decision-Tree monthly cards & table ────────────────────────────────── */
+  .dt-card          { border:1px solid #e9ecef; border-top:4px solid #adb5bd; border-radius:.6rem;
+                      transition:transform .12s ease, box-shadow .12s ease; height:100%; }
+  .dt-card:hover    { transform:translateY(-2px); box-shadow:0 .4rem .9rem rgba(0,0,0,.08); }
+  .dt-card.risk-high{ border-top-color:#dc3545; }
+  .dt-card.risk-mod { border-top-color:#ffc107; }
+  .dt-card.risk-low { border-top-color:#198754; }
+  .dt-card .dt-mo   { font-weight:700; letter-spacing:.03em; }
+  .dt-tbl td, .dt-tbl th { vertical-align:middle; }
+  .occ-yes          { color:#b02a37; font-weight:600; }
+  .occ-no           { color:#0f5132; font-weight:600; }
+
+  /* ── Risk-count summary cards ───────────────────────────────────────────── */
+  .rs-card          { border:1px solid #e6e9ec; border-radius:.7rem; height:100%; }
+  .rs-card .rs-count{ font-size:2.2rem; font-weight:800; line-height:1; }
+  .rs-card.rs-high  { border-left:5px solid #dc3545; }
+  .rs-card.rs-mod   { border-left:5px solid #ffc107; }
+  .rs-card.rs-low   { border-left:5px solid #198754; }
+  .rs-months        { font-size:.84rem; color:#495057; }
+
+  /* ── Hybrid-dataset provenance panel ────────────────────────────────────── */
+  .prov-card        { border:1px solid #e6e9ec; border-left:5px solid #0d6efd; border-radius:.85rem; }
+  .real-tbl         { font-size:.82rem; }
+  .real-tbl th      { font-weight:600; color:#495057; white-space:nowrap; }
+  .real-tbl td      { vertical-align:middle; }
+  .tag-real         { font-size:.62rem; letter-spacing:.04em; }
+
+  /* ── Highest predicted risk month banner ────────────────────────────────── */
+  .hrm-banner       { background:rgba(255,255,255,.12); border:1px solid rgba(255,255,255,.22);
+                      border-left:5px solid #ffce54; border-radius:.8rem; padding:.85rem 1.1rem; }
+  .hrm-banner .hb-l { font-size:.72rem; text-transform:uppercase; letter-spacing:.06em; opacity:.85; }
+  .hrm-banner .hb-m { font-size:1.7rem; font-weight:800; line-height:1.05; }
+  .hrm-banner .hb-p { font-size:1.02rem; font-weight:600; opacity:.95; }
+
+  /* ── Confidence meter (Decision-Tree table) ─────────────────────────────── */
+  .conf-wrap        { display:flex; align-items:center; gap:.45rem; min-width:120px; }
+  .conf-bar         { flex:1; height:7px; border-radius:4px; background:#e9ecef; overflow:hidden; }
+  .conf-fill        { height:100%; border-radius:4px; background:#0dcaf0; }
+  .conf-fill.risk-high { background:#dc3545; }   /* risk-coloured confidence bar (was inline) */
+  .conf-fill.risk-mod  { background:#ffc107; }
+  .conf-fill.risk-low  { background:#198754; }
+  .conf-num         { font-variant-numeric:tabular-nums; font-size:.8rem; color:#495057; min-width:42px; text-align:right; }
+
+  /* ── Reader ribbon (compact methodology pointer at top) ─────────────────── */
+  .intg-ribbon      { background:#eef5ff; border:1px solid #d6e4ff; border-left:4px solid #0d6efd;
+                      border-radius:.6rem; }
+  .intg-ribbon .bi  { color:#0d6efd; }
+  .intg-chip        { font-size:.72rem; font-weight:600; padding:.3rem .65rem; border-radius:2rem;
+                      background:#fff; border:1px solid #cfe0ff; color:#0a58ca; white-space:nowrap; }
+  a.intg-chip:hover { background:#0d6efd; color:#fff; }
+
+  /* ── Methodology & disclosure (single consolidated section) ─────────────── */
+  .method-card      { border:0; border-left:5px solid #198754; border-radius:.85rem; }
+  .method-badge     { display:inline-flex; align-items:center; font-size:.72rem; font-weight:600;
+                      letter-spacing:.01em; padding:.34rem .72rem; border-radius:2rem; white-space:nowrap; }
+  .mb-blue          { background:#e7f1ff; color:#0a58ca; border:1px solid #cfe2ff; }
+  .mb-cyan          { background:#e0f6fb; color:#0a7d92; border:1px solid #c2ecf3; }
+  .mb-green         { background:#e6f6ec; color:#0f7a3d; border:1px solid #cdebd6; }
+  .mb-amber         { background:#fff4e2; color:#b5560a; border:1px solid #ffe2bd; }
+  .plain-list       { line-height:1.65; }
+
+  /* ── Single forecasting disclaimer (before forecasting modules) ─────────── */
+  .fc-disclaimer    { background:#fff7ec; border:1px solid #ffe2bd; border-left:4px solid #fd7e14;
+                      border-radius:.6rem; padding:.7rem .95rem; }
+  .fc-disclaimer .bi { color:#fd7e14; }
+
+  /* ── Executive summary: hybrid dataset composition strip ────────────────── */
+  .comp-strip       { display:flex; align-items:stretch; gap:.5rem; flex-wrap:wrap; }
+  .comp-tile        { flex:1 1 150px; background:rgba(255,255,255,.10); border:1px solid rgba(255,255,255,.16);
+                      border-radius:.7rem; padding:.7rem .85rem; text-align:center; }
+  .comp-tile.total  { background:rgba(255,255,255,.20); border-color:rgba(255,255,255,.30); }
+  .comp-tile .ct-v  { font-size:1.7rem; font-weight:800; line-height:1; }
+  .comp-tile .ct-l  { font-size:.72rem; text-transform:uppercase; letter-spacing:.04em; opacity:.85; margin-top:.25rem; }
+  .comp-tile .ct-s  { font-size:.7rem; opacity:.72; }
+  .comp-op          { display:flex; align-items:center; justify-content:center; font-size:1.5rem;
+                      font-weight:700; opacity:.6; padding:0 .15rem; }
+  @media (max-width:575.98px){ .comp-op{ display:none; } }
+
+  /* ── Plain-language helpers: "what this graph shows", takeaways, legends ──── */
+  .graph-help        { font-size:.82rem; color:#56616c; line-height:1.45; }
+  .graph-help strong { color:#33414c; }
+  .takeaway          { background:#fffdf4; border:1px solid #efe6c6; border-left:4px solid #f1c40f;
+                       border-radius:.55rem; padding:.55rem .8rem; font-size:.84rem; color:#5c4d18; }
+  .takeaway .bi      { color:#e6a700; }
+  .legend-row        { display:flex; flex-wrap:wrap; gap:.4rem .9rem; }
+  .legend-key        { display:inline-flex; align-items:center; gap:.34rem; font-size:.78rem; color:#56616c; }
+  .legend-dot        { width:.72rem; height:.72rem; border-radius:.22rem; display:inline-block; flex:0 0 auto; }
+  .dot-low           { background:#198754; }
+  .dot-mod           { background:#ffc107; }
+  .dot-high          { background:#dc3545; }
+  .text-orange       { color:#fd7e14 !important; }
+  .ct-pct            { font-size:.95rem; font-weight:700; opacity:.85; }
+
+  /* ── Interactive Decision-Support layer ─────────────────────────────────── */
+  .filter-panel      { background:#fff; border:1px solid #e3e6ea; border-radius:.85rem; box-shadow:0 .3rem .8rem rgba(0,0,0,.04); }
+  .filter-panel label.form-label { font-size:.74rem; text-transform:uppercase; letter-spacing:.04em;
+                       color:#56616c; font-weight:600; margin-bottom:.2rem; }
+  .filter-panel .form-select-sm { font-size:.85rem; }
+  .cat-chip          { font-size:.68rem; font-weight:600; letter-spacing:.03em; padding:.2rem .55rem;
+                       border-radius:2rem; text-transform:uppercase; }
+  .cat-hist          { background:#e6f6ec; color:#0f7a3d; border:1px solid #cdebd6; }
+  .cat-ml            { background:#e7f1ff; color:#0a58ca; border:1px solid #cfe2ff; }
+  .cat-stat          { background:#fff4e2; color:#b5560a; border:1px solid #ffe2bd; }
+  .cat-gis           { background:#e0f6fb; color:#0a7d92; border:1px solid #c2ecf3; }
+  .cat-dss           { background:#f3e8ff; color:#6b21a8; border:1px solid #e7d3ff; }
+
+  #gisMap            { height:460px; border-radius:.7rem; z-index:0; }
+  .map-legend-dot    { width:.85rem; height:.85rem; border-radius:3px; display:inline-block; flex:0 0 auto; }
+  .bgy-panel         { background:#f8f9fb; border:1px solid #e6e9ec; border-radius:.7rem; min-height:120px; }
+  .flood-note        { background:#e7f5ff; border:1px solid #b9defa; border-left:4px solid #1971c2;
+                       border-radius:.55rem; font-size:.84rem; color:#0b4a78; }
+
+  .insight-tile      { background:#fff; border:1px solid #e6e9ec; border-radius:.6rem; padding:.7rem .85rem; height:100%; }
+  .insight-tile .it-l{ font-size:.7rem; text-transform:uppercase; letter-spacing:.04em; color:#7a858f; }
+  .insight-tile .it-v{ font-size:1.12rem; font-weight:700; color:#1f2d3d; line-height:1.2; }
+  .ho-card           { background:linear-gradient(135deg,#0d3b66 0%,#145a8d 100%); color:#fff; border-radius:.85rem; }
+  .ho-card .ho-tile  { background:rgba(255,255,255,.10); border:1px solid rgba(255,255,255,.16); border-radius:.6rem; padding:.7rem .8rem; height:100%; }
+  .ho-card .ho-l     { font-size:.7rem; text-transform:uppercase; letter-spacing:.04em; opacity:.82; }
+  .ho-card .ho-v     { font-size:1.15rem; font-weight:700; line-height:1.2; }
+
+  .ml-card           { border:1px solid #cfe2ff; border-left:5px solid #0d6efd; border-radius:.85rem; }
+  .ml-tile           { background:#f4f8ff; border:1px solid #dbe8ff; border-radius:.55rem; padding:.6rem .75rem; height:100%; }
+  .ml-tile .ml-l     { font-size:.7rem; text-transform:uppercase; letter-spacing:.04em; color:#5b6b85; }
+  .ml-tile .ml-v     { font-size:1.18rem; font-weight:700; color:#0a2540; }
+  .ml-basis          { background:#f8fbff; border:1px solid #e2edff; border-radius:.6rem; padding:.7rem .85rem; }
+  .ml-basis code     { background:#eef4ff; padding:.05rem .3rem; border-radius:.25rem; }
+
+  .exec-narrative    { font-size:.95rem; line-height:1.55; }
+  /* Part 6 — explicit Historical vs Forecast group dividers */
+  .group-banner      { border-radius:.75rem; color:#fff; }
+  .group-banner h4   { font-size:1.25rem; }
+  .group-historical  { background:linear-gradient(100deg,#146c43,#198754); }
+  .group-forecast    { background:linear-gradient(100deg,#9a3412,#fd7e14); }
+  /* Gradient banner/exec panels set color:#fff and expect their headings to inherit it;
+     override the global h1–h6 dark-green rule (style.css) so headings stay legible. */
+  .exec-wrap :is(h1, h2, h3, h4, h5, h6),
+  .group-banner :is(h1, h2, h3, h4, h5, h6) { color:#fff; }
+
+  /* ── Redesign: progressive-disclosure helpers (presentation only) ─────────── */
+  .tf-jump          { gap:.4rem; }
+  .tf-jump a        { text-decoration:none; }
+  .tf-chevron       { transition:transform .2s ease; }
+  .collapsed .tf-chevron { transform:rotate(-90deg); }
+  .disclose-btn     { font-size:.85rem; }
+  /* Compact KPI tile (shared language with Crop Intelligence .ci-ans-tile) */
+  .kpi-tile         { background:#fff; border:1px solid #e6e9ec; border-radius:.7rem; padding:.55rem .7rem;
+                      height:100%; border-top:3px solid #adb5bd; }
+  .kpi-tile .kpi-l  { font-size:.66rem; text-transform:uppercase; letter-spacing:.05em; color:#8a929b; }
+  .kpi-tile .kpi-v  { font-size:1.05rem; font-weight:700; color:#1f2933; line-height:1.18; }
+  .kpi-tile .kpi-s  { font-size:.7rem; color:#9aa1a9; }
+  /* Compact the green executive panels a touch */
+  .exec-wrap.exec-compact { box-shadow:0 .4rem 1rem rgba(15,81,50,.18); }
+  .exec-wrap.exec-compact .exec-tile { padding:.6rem .7rem; }
+  .exec-wrap.exec-compact .exec-tile .et-val { font-size:1.12rem; }
+
+  /* ── Scope separation: approved vs exploratory ───────────────────────────── */
+  /* "Select a crop" empty state */
+  .crop-required-card { border:1px dashed #b6c2cf; border-radius:.8rem; background:#fbfdff; }
+  /* "No Approved Forecast Available" status card */
+  .fc-empty-card      { border:1px solid #e2e6ea; border-left:4px solid #6c757d;
+                        border-radius:.8rem; background:#fff; }
+  .fc-empty-card h6   { color:#1f2933; }
+  /* Approved Crop Forecast Comparison — one compact card per crop */
+  .fcc-card           { background:#fff; border:1px solid #e6e9ec; border-radius:.8rem;
+                        padding:.8rem .85rem; height:100%; border-top:3px solid #0d6efd; }
+  .fcc-card.fcc-none  { border-top-color:#adb5bd; background:#fbfbfc; }
+  .fcc-card.fcc-stale { border-top-color:#fd7e14; }
+  .fcc-crop           { font-size:1rem; font-weight:700; color:#1f2933; }
+  .fcc-row            { display:flex; justify-content:space-between; gap:.6rem;
+                        font-size:.76rem; padding:.15rem 0; border-bottom:1px dotted #eceff2; }
+  .fcc-row:last-of-type { border-bottom:0; }
+  .fcc-row .fcc-l     { color:#8a929b; }
+  .fcc-row .fcc-v     { color:#1f2933; font-weight:600; text-align:right; }
+  .fcc-head-val       { font-size:1.25rem; font-weight:700; color:#0d6efd; line-height:1.1; }
+  /* Crop-level disclosure shown when a specific pest/disease is filtered */
+  .fc-scope-note      { border:1px solid #ffe0b2; background:#fff8ef; border-radius:.6rem;
+                        padding:.45rem .7rem; font-size:.8rem; color:#7a4a00; }
+</style>
+
+<div class="container-fluid py-4 px-3 px-lg-4 an-page">
+
+  <!-- Page Header -->
+  <div class="d-flex align-items-center gap-2 mb-2">
+    <i class="bi bi-graph-up-arrow text-success fs-2"></i>
+    <div>
+      <h3 class="fw-bold mb-0">Trends &amp; Forecast</h3>
+      <p class="text-muted mb-0 small">Historical analytics, barangay GIS, machine-learning outlook and seasonal projection — Balanga City, Bataan. Decision support, not a guaranteed forecast.</p>
+    </div>
+  </div>
+
+  <!-- Jump-to section nav (mirrors Crop Intelligence) — cuts scrolling for panelists -->
+  <div class="d-flex tf-jump flex-wrap mb-3 p-2 bg-white rounded shadow-sm">
+    <span class="text-muted small fw-semibold me-1 align-self-center">Jump to:</span>
+    <a href="#t-records"  class="btn btn-sm btn-outline-success"><i class="bi bi-funnel me-1"></i>Records</a>
+    <a href="#t-patterns" class="btn btn-sm btn-outline-success"><i class="bi bi-clipboard-data me-1"></i>Historical Patterns</a>
+    <a href="#t-ml"       class="btn btn-sm btn-outline-primary"><i class="bi bi-cpu me-1"></i>ML Outlook</a>
+    <a href="#t-projection" class="btn btn-sm btn-outline-primary"><i class="bi bi-patch-check me-1"></i>Approved Projection</a>
+    <a href="#t-exploratory" class="btn btn-sm btn-outline-secondary"><i class="bi bi-compass me-1"></i>Exploratory Projection</a>
+    <a href="#methodNotes" class="btn btn-sm btn-outline-secondary"><i class="bi bi-shield-check me-1"></i>Notes</a>
+    {% if current_user and current_user.role == 'admin' %}
+    <a href="{{ url_for('admin.forecast_page') }}" class="btn btn-sm btn-outline-dark ms-auto">
+      <i class="bi bi-sliders me-1"></i>Manage Forecast Model</a>
+    {% endif %}
+  </div>
+
+  <!-- ════════ READER RIBBON + transparency legend (one slim strip) ════════ -->
+  <!-- The five information-category chips and the "how to read" note are merged into
+       a single compact band so the records and charts are reached immediately. Full
+       academic disclosure lives under "Technical Notes & Methodology" at the foot. -->
+  <div class="intg-ribbon px-3 py-2 mb-4">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+      <div class="d-flex align-items-start gap-2 small text-secondary" style="max-width:760px">
+        <i class="bi bi-info-circle-fill mt-1"></i>
+        <span><strong class="text-dark">How to read this page:</strong> green &amp; blue = what the records
+          actually show; orange &amp; red = <strong class="text-dark">demonstration forecasts</strong>, not guaranteed predictions.</span>
+      </div>
+      <div class="d-flex flex-wrap gap-2 align-items-center">
+        <span class="intg-chip"><i class="bi bi-shield-check me-1"></i>Models unchanged</span>
+        <a class="intg-chip text-decoration-none" href="#methodNotes">
+          <i class="bi bi-journal-text me-1"></i>How the data &amp; forecasts were made</a>
+      </div>
+    </div>
+    <div class="d-flex flex-wrap gap-2 mt-2">
+      <span class="cat-chip cat-hist"><i class="bi bi-clipboard-data me-1"></i>Historical observations</span>
+      <span class="cat-chip cat-ml"><i class="bi bi-cpu me-1"></i>Machine-learning output</span>
+      <span class="cat-chip cat-stat"><i class="bi bi-graph-up-arrow me-1"></i>Statistical projection</span>
+      <span class="cat-chip cat-gis"><i class="bi bi-geo-alt me-1"></i>GIS / flood overlay</span>
+      <span class="cat-chip cat-dss"><i class="bi bi-clipboard-check me-1"></i>Decision-support advice</span>
+    </div>
+  </div>
+
+  {% if not available %}
+  <div class="card border-0 shadow-sm">
+    <div class="card-body text-center py-5 text-muted">
+      <i class="bi bi-inbox fs-1 opacity-25 d-block mb-2"></i>
+      Processed dataset (<code>features.csv</code>) not found. Run <code>run_pipeline.py</code> first.
+    </div>
+  </div>
+  {% else %}
+
+  <!-- ══════════════════════════════════════════════════════════════════════════
+       INTERACTIVE DECISION-SUPPORT LAYER (client-side; recomputes from filtered
+       records). Everything below this banner down to "EXECUTIVE SUMMARY" is the
+       new interactive dashboard. Charts are HISTORICAL observations; the ML
+       Outlook calls the existing trained models (read-only); the map is GIS.
+       ══════════════════════════════════════════════════════════════════════════ -->
+
+  <!-- ── STEP 1: Global filter panel ──────────────────────────────────────── -->
+  <div id="t-records" class="filter-panel p-3 mb-4">
+    <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
+      <div class="d-flex align-items-center gap-2">
+        <i class="bi bi-funnel-fill text-success fs-5"></i>
+        <h5 class="fw-bold mb-0">Explore the Records</h5>
+        <span class="cat-chip cat-hist ms-1"><i class="bi bi-clipboard-data me-1"></i>Historical</span>
+      </div>
+      <div class="small text-muted"><i class="bi bi-database me-1"></i><strong id="filter-count">—</strong> observations match</div>
+    </div>
+    <div class="row g-2 g-lg-3">
+      <div class="col-6 col-md-4 col-lg-2"><label class="form-label" for="f-crop">Crop</label>
+        <select id="f-crop" class="form-select form-select-sm"></select></div>
+      <div class="col-6 col-md-4 col-lg-2"><label class="form-label" for="f-otype">Outbreak Type
+          <i class="bi bi-info-circle text-muted" title="Pest = insect/arthropod. Disease = fungal / bacterial / viral. Options follow the selected crop."></i></label>
+        <select id="f-otype" class="form-select form-select-sm"></select></div>
+      <div class="col-6 col-md-4 col-lg-2"><label class="form-label" for="f-pest">Specific Outbreak</label>
+        <select id="f-pest" class="form-select form-select-sm"></select></div>
+      <div class="col-6 col-md-4 col-lg-2"><label class="form-label" for="f-barangay">Barangay</label>
+        <select id="f-barangay" class="form-select form-select-sm"></select></div>
+      <div class="col-6 col-md-4 col-lg-2"><label class="form-label" for="f-month">Month
+          <i class="bi bi-info-circle text-muted" title="Season is derived automatically from the month (Jun–Nov = Wet, Dec–May = Dry)."></i></label>
+        <select id="f-month" class="form-select form-select-sm"></select></div>
+      <div class="col-6 col-md-4 col-lg-2"><label class="form-label" for="f-year">Year</label>
+        <select id="f-year" class="form-select form-select-sm"></select></div>
+    </div>
+    <div class="d-flex flex-wrap gap-2 mt-3 align-items-center">
+      <button id="btn-apply" class="btn btn-success btn-sm px-3"><i class="bi bi-check2-circle me-1"></i>Apply Filters</button>
+      <button id="btn-reset" class="btn btn-outline-secondary btn-sm px-3"><i class="bi bi-arrow-counterclockwise me-1"></i>Reset</button>
+      <span class="ms-auto"></span>
+      <button id="btn-export-csv" class="btn btn-outline-success btn-sm"><i class="bi bi-filetype-csv me-1"></i>Export CSV</button>
+      <button id="btn-export-xls" class="btn btn-outline-success btn-sm"><i class="bi bi-file-earmark-excel me-1"></i>Export Excel</button>
+    </div>
+    <div class="small text-muted mt-2"><i class="bi bi-info-circle me-1"></i>Lists follow a central
+      <strong>Crop → Type → Specific</strong> taxonomy (invalid combos never appear). The <strong>Barangay</strong>
+      filter drives the GIS map / prediction history only — pest records aren't geo-tagged per barangay, so charts
+      aren't split by barangay (nothing fabricated). Crops span different years (Rice 2019–2023; Mango/Eggplant 2014–2024).</div>
+  </div>
+
+  <!-- ── STEP 10: Dynamic Executive Summary (recomputed from filtered data) ── -->
+  <div class="exec-wrap exec-compact p-3 mb-4">
+    <div class="d-flex align-items-center gap-2 mb-2">
+      <i class="bi bi-clipboard2-pulse fs-5"></i>
+      <div>
+        <h5 class="fw-bold mb-0">Filtered Snapshot</h5>
+        <div class="small opacity-75">Live metrics for the records you selected above</div>
+      </div>
+    </div>
+    <p class="exec-narrative small mb-3" id="exec-narrative">—</p>
+    <div class="row g-2 g-lg-3">
+      <div class="col-6 col-lg"><div class="exec-tile"><div class="et-label">Observations</div><div class="et-val" id="exec-count">—</div></div></div>
+      <div class="col-6 col-lg"><div class="exec-tile"><div class="et-label">Most Observed Pest / Disease</div><div class="et-val" style="font-size:1.05rem" id="exec-pest">—</div></div></div>
+      <div class="col-6 col-lg"><div class="exec-tile"><div class="et-label">Average Severity</div><div class="et-val" id="exec-sev">—</div></div></div>
+      <div class="col-6 col-lg"><div class="exec-tile"><div class="et-label">Avg Rainfall</div><div class="et-val" id="exec-rain">—</div></div></div>
+      <div class="col-6 col-lg"><div class="exec-tile"><div class="et-label">Avg Humidity</div><div class="et-val" id="exec-hum">—</div></div></div>
+    </div>
+  </div>
+
+  <!-- ════════════════════════════════════════════════════════════════════════
+       GROUP 1 — HISTORICAL ANALYTICS. Everything from here to the "Forecast &
+       Prediction" banner uses ONLY observed records (no projection, no model
+       prediction). Each card also carries a "Historical / GIS / Advice" chip.
+       ════════════════════════════════════════════════════════════════════════ -->
+  <div id="t-patterns" class="group-banner group-historical d-flex align-items-center gap-2 p-3 mb-4">
+    <i class="bi bi-clipboard-data fs-4"></i>
+    <div>
+      <h4 class="fw-bold mb-0">Historical Analytics</h4>
+      <div class="small opacity-75">What the observed pest &amp; disease records actually show — counts, seasons, maps. No forecasting here.</div>
+    </div>
+  </div>
+
+  <!-- ── STEP 2: Dynamic historical charts ────────────────────────────────── -->
+  <div class="d-flex align-items-center gap-2 mb-1 mt-2 text-success section-head">
+    <span class="badge bg-success module-badge">Trends</span>
+    <h5 class="fw-bold mb-0 text-dark">Historical Patterns (Live)</h5>
+    <span class="cat-chip cat-hist ms-1"><i class="bi bi-clipboard-data me-1"></i>Historical</span>
+  </div>
+  <div class="section-sub mb-1">Charts recompute from the filtered records above — they count actual recorded observations.</div>
+  <div class="module-rule text-success mb-3"></div>
+
+  <!-- Row 1 — the first questions users ask (always visible) -->
+  <div class="row g-4 mb-3">
+    <div class="col-12 col-lg-6">
+      <div class="card chart-card shadow-sm h-100"><div class="card-body">
+        <h6 class="chart-title mb-0"><i class="bi bi-bug text-success me-1"></i>Pest / Disease Frequency</h6>
+        <p class="graph-help mb-2"><strong>What this chart shows:</strong> how many times each pest or disease appears in the selected records. Longer bars = more often observed.</p>
+        <div class="chart-box" style="height:300px"><canvas id="dynPestChart"></canvas></div>
+        <div class="takeaway mt-3"><i class="bi bi-lightbulb-fill me-1"></i><strong>Key takeaway:</strong> the top bar is the pest to watch most closely for your current selection.</div>
+      </div></div>
+    </div>
+    <div class="col-12 col-lg-6">
+      <div class="card chart-card shadow-sm h-100"><div class="card-body">
+        <h6 class="chart-title mb-0"><i class="bi bi-calendar3 text-success me-1"></i>Monthly Distribution</h6>
+        <p class="graph-help mb-2"><strong>What this chart shows:</strong> in which months the selected observations were recorded. The darkest bar is the busiest month.</p>
+        <div class="chart-box" style="height:300px"><canvas id="dynMonthlyChart"></canvas></div>
+        <div class="takeaway mt-3"><i class="bi bi-lightbulb-fill me-1"></i><strong>Key takeaway:</strong> plan to scout fields more often in the busiest months shown here.</div>
+      </div></div>
+    </div>
+  </div>
+
+  <!-- Row 2 — supporting analytics, tucked behind a toggle so they don't compete -->
+  <button class="btn btn-outline-success w-100 d-flex justify-content-between align-items-center collapsed mb-3 disclose-btn" type="button"
+          data-bs-toggle="collapse" data-bs-target="#moreHistPatterns" aria-expanded="false">
+    <span class="fw-semibold"><i class="bi bi-graph-up me-1"></i>More Historical Patterns — Yearly Trend &amp; Wet vs Dry Season</span>
+    <i class="bi bi-chevron-down tf-chevron"></i>
+  </button>
+  <div class="collapse" id="moreHistPatterns">
+    <div class="row g-4 mb-3">
+      <div class="col-12 col-lg-6">
+        <div class="card chart-card shadow-sm h-100"><div class="card-body">
+          <h6 class="chart-title mb-0"><i class="bi bi-graph-up text-primary me-1"></i>Yearly Trend</h6>
+          <p class="graph-help mb-2"><strong>What this chart shows:</strong> how the number of recorded observations changes from year to year for the current selection.</p>
+          <div class="chart-box" style="height:300px"><canvas id="dynYearlyChart"></canvas></div>
+          <div class="takeaway mt-3"><i class="bi bi-lightbulb-fill me-1"></i><strong>Key takeaway:</strong> a rising line means more activity was recorded in recent years — keep monitoring up.</div>
+        </div></div>
+      </div>
+      <div class="col-12 col-lg-6">
+        <div class="card chart-card shadow-sm h-100"><div class="card-body">
+          <h6 class="chart-title mb-0"><i class="bi bi-cloud-rain text-primary me-1"></i>Wet vs Dry Season</h6>
+          <p class="graph-help mb-2"><strong>What this chart shows:</strong> how the selected observations split between the wet (Jun–Nov) and dry (Dec–May) seasons. Hover for average severity.</p>
+          <div class="chart-box" style="height:300px"><canvas id="dynWetDryChart"></canvas></div>
+          <div class="takeaway mt-3"><i class="bi bi-lightbulb-fill me-1"></i><strong>Key takeaway:</strong> the taller bar is the season needing the most attention for your selection.</div>
+        </div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Heatmap — its own full-width section, nothing beside it (strongest visual) -->
+  <div class="card chart-card shadow-sm mb-4"><div class="card-body">
+    <h6 class="chart-title mb-0"><i class="bi bi-grid-3x3-gap text-success me-1"></i>When Each Pest or Disease Is Most Active (Heatmap)</h6>
+    <p class="graph-help mb-2"><strong>What this chart shows:</strong> each <strong>row is a pest or disease</strong>, each <strong>column a month</strong>. Darker cells = more observations that month; a dot (·) means none.</p>
+    <div class="hm-wrap" id="dynHeatmap"></div>
+    <div class="d-flex align-items-center gap-2 small text-muted mt-3 flex-wrap">
+      <span class="fw-semibold">Fewer</span><span>0</span>
+      <span style="display:inline-block;height:.75rem;width:140px;border-radius:3px;background:linear-gradient(90deg,hsl(50,88%,94%),hsl(25,88%,69%),hsl(0,88%,44%));"></span>
+      <span id="dynHeatmapMax">—</span><span class="fw-semibold">More</span>
+    </div>
+    <div class="takeaway mt-3"><i class="bi bi-lightbulb-fill me-1"></i><strong>Key takeaway:</strong> the darkest cells show the pest-and-month combinations that need the earliest preparation.</div>
+  </div></div>
+
+  <!-- ── STEP 5 & 6 (merged): one decision-support panel ──────────────────────
+       Per the redesign, the repeated metric tiles (already shown in the Filtered
+       Snapshot above) are dropped here; this panel is now advice-focused. The
+       ho-* / fi-* ids the JS populates are preserved — the duplicated metric ones
+       (fi-pest/sev/rain/hum, ho-pest/sev/rain/hum) are kept in a hidden island so
+       the dashboard engine still has its render targets, no functional change. ── -->
+  <div class="card chart-card shadow-sm ho-card mb-4"><div class="card-body p-3 p-lg-4">
+    <div class="d-flex align-items-center gap-2 mb-3 flex-wrap">
+      <i class="bi bi-clipboard2-check fs-5"></i>
+      <h6 class="chart-title mb-0 text-white">Decision Support — Historical Outlook</h6>
+      <span class="cat-chip cat-dss ms-1"><i class="bi bi-clipboard-check me-1"></i>Advice</span>
+      <span class="small opacity-75 ms-auto">A look back at the selected records — <strong>not a forecast</strong>.</span>
+    </div>
+    <div class="row g-3 align-items-stretch">
+      <!-- Left: executive read of the non-duplicated fields -->
+      <div class="col-12 col-lg-5">
+        <div class="row g-2">
+          <div class="col-6"><div class="ho-tile"><div class="ho-l">Dominant Pest / Disease</div><div class="ho-v" style="font-size:1rem" id="ho-pest">—</div></div></div>
+          <div class="col-6"><div class="ho-tile"><div class="ho-l">Average Severity</div><div class="ho-v" id="ho-sev">—</div></div></div>
+          <div class="col-6"><div class="ho-tile"><div class="ho-l">Dominant Growth Stage</div><div class="ho-v" style="font-size:1rem" id="fi-stage">—</div></div></div>
+          <div class="col-6"><div class="ho-tile"><div class="ho-l">Records Used</div><div class="ho-v" id="fi-count">—</div></div></div>
+        </div>
+      </div>
+      <!-- Right: the practical recommendation -->
+      <div class="col-12 col-lg-7">
+        <div class="alert alert-light border-0 small mb-0 h-100 d-flex align-items-start gap-2" style="background:rgba(255,255,255,.92)">
+          <i class="bi bi-chat-left-text text-success mt-1"></i>
+          <div><strong class="text-dark">Practical recommendation:</strong>
+            <span class="text-dark" id="fi-rec">—</span></div>
+        </div>
+      </div>
+    </div>
+    <!-- Hidden render targets: kept so analytics_dashboard.js still resolves every id
+         it writes to (the duplicated metrics now live only in the Filtered Snapshot). -->
+    <div class="d-none">
+      <span id="fi-pest"></span><span id="fi-sev"></span><span id="fi-rain"></span><span id="fi-hum"></span>
+      <span id="ho-stage"></span><span id="ho-rain"></span><span id="ho-hum"></span>
+    </div>
+  </div></div>
+
+  <!-- ── STEP 3 & 4: Interactive GIS map (moved below the core charts) ─────── -->
+  <div class="d-flex align-items-center gap-2 mb-1 mt-2 section-head" style="color:#0a7d92">
+    <span class="badge module-badge" style="background:#0a7d92">GIS</span>
+    <h5 class="fw-bold mb-0 text-dark">Barangay Map &amp; Flood Hazard Overlays</h5>
+    <span class="cat-chip cat-gis ms-1"><i class="bi bi-geo-alt me-1"></i>Spatial</span>
+  </div>
+  <div class="section-sub mb-1">Official Balanga barangay boundaries. Polygons are coloured only by <strong>genuine logged prediction history</strong> — barangays with no records stay grey.</div>
+  <div class="module-rule mb-3" style="color:#0a7d92"></div>
+
+  <div class="row g-4 mb-4">
+    <div class="col-12 col-xl-8">
+      <div class="card chart-card shadow-sm h-100"><div class="card-body">
+        <div id="gisMap"></div>
+        <div class="d-flex flex-wrap align-items-center gap-3 mt-3">
+          <div class="d-flex align-items-center gap-2 small">
+            <span class="fw-semibold">Latest risk:</span>
+            <span class="d-inline-flex align-items-center gap-1"><span class="map-legend-dot dot-low"></span>Low</span>
+            <span class="d-inline-flex align-items-center gap-1"><span class="map-legend-dot dot-mod"></span>Moderate</span>
+            <span class="d-inline-flex align-items-center gap-1"><span class="map-legend-dot dot-high"></span>High</span>
+            <span class="d-inline-flex align-items-center gap-1"><span class="map-legend-dot" style="background:#adb5bd"></span>No records</span>
+          </div>
+          <div class="ms-auto d-flex flex-wrap gap-3 small">
+            <span class="fw-semibold"><i class="bi bi-water text-primary me-1"></i>Flood hazard:</span>
+            <div class="form-check form-check-inline m-0"><input class="form-check-input" type="checkbox" id="flood-5yr"><label class="form-check-label" for="flood-5yr">5-year</label></div>
+            <div class="form-check form-check-inline m-0"><input class="form-check-input" type="checkbox" id="flood-25yr"><label class="form-check-label" for="flood-25yr">25-year</label></div>
+            <div class="form-check form-check-inline m-0"><input class="form-check-input" type="checkbox" id="flood-100yr"><label class="form-check-label" for="flood-100yr">100-year</label></div>
+          </div>
+        </div>
+        <div class="flood-note p-2 px-3 mt-2" id="floodNote" style="display:none">
+          <i class="bi bi-exclamation-triangle-fill me-1"></i><strong>Decision support:</strong> where a high pest-risk
+          barangay overlaps a flood-hazard zone, increase field monitoring — flood-prone conditions can add crop stress and
+          complicate access. Flood data is shown as context only and is <strong>never used by the prediction models</strong>.
+        </div>
+        <p class="graph-help mb-0 mt-2"><strong>What this map shows:</strong> the official barangay boundaries of Balanga City.
+          Click any barangay to see its latest recorded prediction. Toggle the flood layers (DENR/Project NOAH hazard maps,
+          clipped to Balanga) to see flood-prone areas. <strong>Key takeaway:</strong> use the map to spot which barangays have
+          recent high-risk predictions and whether they also sit in flood-prone zones.</p>
+      </div></div>
+    </div>
+    <div class="col-12 col-xl-4">
+      <div class="card chart-card shadow-sm h-100"><div class="card-body">
+        <h6 class="chart-title mb-2"><i class="bi bi-pin-map text-danger me-1"></i>Barangay Details</h6>
+        <div class="bgy-panel p-3" id="bgyPanel">
+          <div class="text-muted small"><i class="bi bi-hand-index me-1"></i>Click a barangay on the map, or pick one in the filter, to see its recorded prediction history here.</div>
+        </div>
+      </div></div>
+    </div>
+  </div>
+
+  <!-- ── STEP 8: Compare mode (Month A vs Month B) — collapsed (niche) ─────── -->
+  <button class="btn btn-outline-success w-100 d-flex justify-content-between align-items-center collapsed mb-4 disclose-btn" type="button"
+          data-bs-toggle="collapse" data-bs-target="#compareMonths" aria-expanded="false">
+    <span class="fw-semibold"><i class="bi bi-arrow-left-right me-1"></i>Compare Two Months — side-by-side seasonal change</span>
+    <i class="bi bi-chevron-down tf-chevron"></i>
+  </button>
+  <div class="collapse mb-4" id="compareMonths">
+    <div class="card chart-card shadow-sm"><div class="card-body">
+      <div class="d-flex align-items-center gap-2 mb-2 flex-wrap">
+        <i class="bi bi-arrow-left-right text-success fs-5"></i>
+        <h6 class="chart-title mb-0">Compare Two Months</h6>
+        <span class="cat-chip cat-hist ms-1"><i class="bi bi-clipboard-data me-1"></i>Historical</span>
+        <div class="ms-auto d-flex align-items-center gap-2">
+          <select id="cmp-a" class="form-select form-select-sm" style="width:auto"></select>
+          <span class="text-muted small">vs</span>
+          <select id="cmp-b" class="form-select form-select-sm" style="width:auto"></select>
+        </div>
+      </div>
+      <p class="graph-help mb-2"><strong>What this shows:</strong> side-by-side history for two months (using your current Crop and Year filters), so seasonal change is easy to see. Arrows show how month B differs from month A.</p>
+      <div class="table-responsive" id="cmp-table"></div>
+    </div></div>
+  </div>
+
+  <!-- ════════════════════════════════════════════════════════════════════════
+       GROUP 2 — FORECAST & PREDICTION. Everything below is a model PREDICTION or a
+       statistical PROJECTION (clearly labelled per section), not observed history.
+       ════════════════════════════════════════════════════════════════════════ -->
+  <div class="group-banner group-forecast d-flex align-items-center gap-2 p-3 mb-4">
+    <i class="bi bi-graph-up-arrow fs-4"></i>
+    <div>
+      <h4 class="fw-bold mb-0">Forecast &amp; Prediction</h4>
+      <div class="small opacity-75">Machine-learning outlooks and statistical projections — predictions, not observed records.</div>
+    </div>
+  </div>
+
+  <!-- ── STEP 7: Machine Learning Outlook (existing trained models, read-only) ─ -->
+  <div id="t-ml" class="card ml-card shadow-sm mb-4"><div class="card-body p-3 p-lg-4">
+    <div class="d-flex align-items-center gap-2 mb-2">
+      <i class="bi bi-cpu-fill text-primary fs-5"></i>
+      <h5 class="fw-bold mb-0">Machine Learning Outlook</h5>
+      <span class="cat-chip cat-ml ms-1"><i class="bi bi-cpu me-1"></i>ML output</span>
+    </div>
+    <!-- Long paragraph condensed to a scannable basis list (same facts, less reading) -->
+    <div class="row g-2 small text-muted mb-2">
+      <div class="col-sm-6 col-lg-4"><i class="bi bi-bullseye text-primary me-1"></i><strong>Prediction basis:</strong> most likely pest/disease for your filtered records.</div>
+      <div class="col-sm-6 col-lg-4"><i class="bi bi-cloud-sun text-primary me-1"></i><strong>Climate used:</strong> representative conditions from the selected history.</div>
+      <div class="col-sm-6 col-lg-4"><i class="bi bi-cpu text-primary me-1"></i><strong>Model:</strong> trained Decision Tree (Rice) / Random Forest (Mango · Eggplant).</div>
+      <div class="col-sm-6 col-lg-4"><i class="bi bi-shield-check text-primary me-1"></i><strong>Integrity:</strong> used exactly as trained — nothing retrained, no records changed.</div>
+      <div class="col-sm-6 col-lg-4"><i class="bi bi-arrows-angle-expand text-primary me-1"></i><strong>No records?</strong> offers an explicit <em>Broaden Analysis</em> — never changes scope silently.</div>
+      <div class="col-sm-6 col-lg-4"><i class="bi bi-clipboard-check text-primary me-1"></i><strong>Recommendation:</strong> see the result panel below for the why.</div>
+    </div>
+    <div class="small text-secondary mb-3" id="ml-meta">—</div>
+    <div id="ml-body"><div class="text-muted small">Apply a filter to generate the outlook.</div></div>
+  </div></div>
+
+  <!-- ════════ EXECUTIVE SUMMARY (forecast + dataset composition) ════════ -->
+  <div class="exec-wrap exec-compact p-3 mb-4">
+    <div class="d-flex align-items-center gap-2 mb-3">
+      <i class="bi bi-clipboard2-data fs-5"></i>
+      <div>
+        <h5 class="fw-bold mb-0">System-Wide Outlook</h5>
+        <div class="small opacity-75">Whole-system overview — Rice modelling dataset, December&nbsp;outlook (not affected by the filters)</div>
+      </div>
+    </div>
+
+    <!-- SCOPE DISCLOSURE (Part 3 — Option B): this block is a deliberate system-wide
+         overview computed once from the Rice modelling dataset. It is NOT recomputed
+         for the Crop/Pest/Month/Year filters above; the filtered view is the green
+         "Filtered Analysis Summary" card near the top of the page. Stated plainly so
+         a Mango/Eggplant filter never appears to drive these Rice figures. -->
+    <div class="exec-scope-note d-flex align-items-start gap-2 p-2 mb-3">
+      <i class="bi bi-info-circle-fill mt-1"></i>
+      <div class="small">
+        <strong>Whole-system overview — not affected by the filters above.</strong>
+        These figures summarise the <strong>Rice</strong> modelling dataset and 12-month
+        Decision-Tree outlook for the city as a whole. To see results for a specific crop,
+        pest/disease, month or year, use the green <em>Filtered Snapshot</em> and the
+        per-crop <em>Risk&nbsp;Outlook</em> / <em>Forecast</em> sections, which do follow your selection.
+      </div>
+    </div>
+
+    <!-- Headline finding: highest predicted risk month (forecast peak × Decision-Tree pest/risk) -->
+    {% if executive.highest_risk_month and executive.highest_risk_month != '—' %}
+    <div class="hrm-banner d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3">
+      <div class="d-flex align-items-center gap-3">
+        <i class="bi bi-exclamation-octagon-fill fs-2" style="opacity:.9;"></i>
+        <div>
+          <div class="hb-l">Month to Watch Most Closely</div>
+          <div class="hb-m">{{ executive.highest_risk_month }}</div>
+          <div class="hb-p"><i class="bi bi-bug me-1"></i>{{ executive.highest_risk_pest }}</div>
+        </div>
+      </div>
+      <div class="text-end">
+        {% if executive.highest_risk_level == 'High' %}
+          <span class="badge bg-danger fs-6 px-3 py-2"><i class="bi bi-exclamation-octagon-fill me-1"></i>High Risk</span>
+        {% elif executive.highest_risk_level == 'Moderate' %}
+          <span class="badge bg-warning text-dark fs-6 px-3 py-2"><i class="bi bi-exclamation-triangle-fill me-1"></i>Moderate Risk</span>
+        {% else %}
+          <span class="badge bg-success fs-6 px-3 py-2"><i class="bi bi-check-circle-fill me-1"></i>{{ executive.highest_risk_level }} Risk</span>
+        {% endif %}
+        <div class="small mt-1" style="opacity:.8;">illustrative observation-frequency peak (~{{ executive.peak_forecast_value | round | int }} records/month, estimate only)</div>
+      </div>
+    </div>
+
+    <!-- Farmer-focused seasonal advisory (plain language, non-deterministic) -->
+    <div class="dss-advisory p-3 mb-3 d-flex align-items-start gap-2">
+      <i class="bi bi-megaphone-fill text-success mt-1"></i>
+      <div class="small">
+        <strong>Seasonal advisory.</strong> Historical patterns indicate that conditions most favor
+        <strong>{{ executive.highest_risk_pest }}</strong> activity around <strong>{{ executive.highest_risk_month }}</strong>.
+        Begin field monitoring in the one to two months beforehand, scout fields weekly as the wet season builds,
+        and coordinate early with the Balanga City Agriculture Office. This is advisory guidance based on past
+        seasonal repetition — it does not guarantee that an outbreak will occur.
+      </div>
+    </div>
+    {% endif %}
+
+    <!-- Dataset composition (academic transparency): real + generated = total -->
+    <div class="small fw-semibold mb-2 opacity-90"><i class="bi bi-database-fill me-1"></i>What the Data Is Made Of
+      <span class="fw-normal opacity-75">— real field records plus computer-generated records</span></div>
+    <div class="comp-strip mb-2">
+      <div class="comp-tile">
+        <div class="ct-v">{{ executive.ground_truth_records }}{% if executive.total_dataset %}
+          <span class="ct-pct">({{ (100 * executive.ground_truth_records / executive.total_dataset) | round(1) }}%)</span>{% endif %}</div>
+        <div class="ct-l">Real Field Records</div>
+        <div class="ct-s">actual observations · {{ executive.real_year_range }}</div>
+      </div>
+      <div class="comp-op">+</div>
+      <div class="comp-tile">
+        <div class="ct-v">{{ executive.synthetic_records }}{% if executive.total_dataset %}
+          <span class="ct-pct">({{ (100 * executive.synthetic_records / executive.total_dataset) | round(1) }}%)</span>{% endif %}</div>
+        <div class="ct-l">Generated Records</div>
+        <div class="ct-s">added to fill data gaps · {{ executive.synth_year_range }}</div>
+      </div>
+      <div class="comp-op">=</div>
+      <div class="comp-tile total">
+        <div class="ct-v">{{ executive.total_dataset }}</div>
+        <div class="ct-l">Total Records Used</div>
+        <div class="ct-s">real + generated</div>
+      </div>
+    </div>
+    <div class="small mb-3" style="opacity:.82;"><i class="bi bi-info-circle me-1"></i>The real records are kept exactly
+      as they are. The generated records only fill in missing history so the charts have enough data to show clear patterns.</div>
+
+    <!-- Key analytical findings -->
+    <div class="row g-2 g-lg-3 mb-3">
+      <div class="col-6 col-lg-4">
+        <div class="exec-tile">
+          <div class="d-flex justify-content-between"><span class="et-label">Most Common Pest / Disease</span><i class="bi bi-bug et-icon"></i></div>
+          <div class="et-val" style="font-size:1.1rem;">{{ executive.dominant_pest }}</div>
+          <div class="et-sub">appears most often in the records</div>
+        </div>
+      </div>
+      <div class="col-6 col-lg-4">
+        <div class="exec-tile">
+          <div class="d-flex justify-content-between"><span class="et-label">Most Likely Pest or Disease</span><i class="bi bi-diagram-3 et-icon"></i></div>
+          <div class="et-val" style="font-size:1.1rem;">{{ executive.most_likely_pest }}</div>
+          <div class="et-sub">from the Rice risk-prediction model</div>
+        </div>
+      </div>
+      <div class="col-6 col-lg-4">
+        <div class="exec-tile">
+          <div class="d-flex justify-content-between"><span class="et-label">Busiest Forecast Month</span><i class="bi bi-calendar-event et-icon"></i></div>
+          <div class="et-val">{{ executive.peak_forecast_month }}</div>
+          <div class="et-sub">about {{ executive.peak_forecast_value | round | int }} records/month (estimated)</div>
+        </div>
+      </div>
+      <div class="col-6 col-lg-4">
+        <div class="exec-tile">
+          <div class="d-flex justify-content-between"><span class="et-label">Highest Risk Level Reached</span><i class="bi bi-exclamation-octagon et-icon"></i></div>
+          <div class="et-val">{{ executive.highest_risk }}</div>
+          <div class="et-sub">{{ executive.outbreak_months }} of 12 months show conditions that favor an outbreak</div>
+        </div>
+      </div>
+      <div class="col-6 col-lg-4">
+        <div class="exec-tile">
+          <div class="d-flex justify-content-between"><span class="et-label">Forecast Covers</span><i class="bi bi-calendar-range et-icon"></i></div>
+          <div class="et-val" style="font-size:1.0rem;">{{ executive.forecast_period }}</div>
+          <div class="et-sub">continues right after {{ meta.hist_end }}</div>
+        </div>
+      </div>
+      <div class="col-6 col-lg-4">
+        <div class="exec-tile">
+          <div class="d-flex justify-content-between"><span class="et-label">Forecast Length</span><i class="bi bi-clock-history et-icon"></i></div>
+          <div class="et-val">{{ executive.forecast_months }} <span class="fs-6 fw-normal">months</span></div>
+          <div class="et-sub">about {{ meta.n_seasonal_cycles }} years ahead</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Illustrative annual observation frequency (2024–2028) — collapsed (estimates only) -->
+    {% if executive.annual_area %}
+    <button class="btn btn-sm btn-outline-light w-100 d-flex justify-content-between align-items-center collapsed disclose-btn" type="button"
+            data-bs-toggle="collapse" data-bs-target="#annualYearStrip" aria-expanded="false">
+      <span class="fw-semibold"><i class="bi bi-bar-chart-steps me-1"></i>Illustrative Seasonal Activity by Year
+        <span class="fw-normal opacity-75">— scenario projection, estimates only</span></span>
+      <i class="bi bi-chevron-down tf-chevron"></i>
+    </button>
+    <div class="collapse mt-3" id="annualYearStrip">
+    <div class="yr-strip">
+      {% for a in executive.annual_area %}
+      <div class="yr-chip {% if a.year in executive.highlight_years %}key-year{% endif %}">
+        <div class="d-flex justify-content-between align-items-baseline">
+          <span class="yc-y">{{ a.year }}</span>
+          {% if a.year in executive.highlight_years %}
+            <span class="badge bg-danger yc-tag">key year</span>
+          {% else %}
+            <span class="badge bg-light text-dark border yc-tag">forecast</span>
+          {% endif %}
+        </div>
+        <div class="yc-v">{{ a.total | round | int }} <span class="fs-6 fw-normal text-muted">records</span></div>
+        <div class="text-muted" style="font-size:.72rem;">busiest month: {{ a.peak_month }}</div>
+      </div>
+      {% endfor %}
+    </div>
+    </div><!-- /#annualYearStrip -->
+    {% endif %}
+  </div>
+
+  {# ── Legacy static Rice-only (area-based) trend charts — SUPERSEDED by the
+       live, all-crop interactive "Historical Patterns" charts near the top of the
+       page. Disabled from render (kept for reference / easy rollback). ── #}
+  {# ── end legacy static charts ── #}
+
+  <!-- ════════ PER-CROP MACHINE-LEARNING RISK OUTLOOK (follows the Crop filter) ════════ -->
+  <!-- Section 3/9 — re-rendered by analytics_dashboard.js from /api/analytics/crop-modules.
+       Rice → Decision Tree, Mango/Eggplant → Random Forest. Existing models, no retraining. -->
+  <div id="t-ml-risk" class="d-flex align-items-center gap-2 mb-1 mt-2 text-info section-head">
+    <span class="badge bg-info text-dark module-badge">Risk Outlook</span>
+    <h5 class="fw-bold mb-0 text-dark">Machine-Learning Risk Outlook</h5>
+    <span class="cat-chip cat-ml ms-1"><i class="bi bi-cpu me-1"></i>ML output</span>
+  </div>
+  <div class="section-sub mb-1">Twelve-month outbreak-risk outlook for <strong id="risk-crop-label">the selected crop</strong>
+    (<strong id="risk-model-label">trained model</strong>). Follows the Crop filter. Advisory, not deterministic.</div>
+  <div class="module-rule text-info mb-3"></div>
+
+  {{ crop_required('risk-requires-crop', '#t-ml-risk') }}
+
+  <div class="card chart-card shadow-sm mb-4" id="risk-card"><div class="card-body">
+    <button class="btn btn-sm btn-link text-decoration-none collapsed disclose-btn p-0 mb-2" type="button"
+            data-bs-toggle="collapse" data-bs-target="#riskHow" aria-expanded="false">
+      <i class="bi bi-question-circle me-1"></i>How this prediction works <i class="bi bi-chevron-down tf-chevron"></i></button>
+    <div class="collapse mb-2" id="riskHow">
+      <div class="ml-basis small text-muted">
+        Each month's class is predicted by the crop's <strong>existing trained model</strong> (Rice → Decision Tree;
+        Mango / Eggplant → Random Forest) under that month's <em>representative historical climate</em>. The model is
+        used exactly as trained — nothing is retrained and no records are changed. The result is advisory decision
+        support, not a deterministic forecast.
+      </div>
+    </div>
+    <div class="d-flex flex-wrap gap-2 mb-2 small" id="risk-meta"></div>
+    <div class="legend-row mb-3">
+      <span class="legend-key"><span class="legend-dot dot-low"></span>Low</span>
+      <span class="legend-key"><span class="legend-dot dot-mod"></span>Moderate</span>
+      <span class="legend-key"><span class="legend-dot dot-high"></span>High</span>
+    </div>
+    <div class="row g-3 mb-3" id="risk-count-cards"></div>
+    <div class="row g-4 align-items-center">
+      <div class="col-12 col-lg-7">
+        <div class="fw-semibold small mb-1"><i class="bi bi-bar-chart text-info me-1"></i>Risk Level Through the Year</div>
+        <div class="chart-box" style="height:260px"><canvas id="riskChart"></canvas></div>
+      </div>
+      <div class="col-12 col-lg-5">
+        <div class="fw-semibold small mb-1 text-center"><i class="bi bi-pie-chart text-info me-1"></i>Distribution of Monthly Risk Levels</div>
+        <div class="chart-box mx-auto" style="height:230px;max-width:300px"><canvas id="riskDonut"></canvas></div>
+      </div>
+    </div>
+    <div class="table-responsive mt-3">
+      <table class="table table-sm dt-tbl align-middle mb-0">
+        <thead class="table-light"><tr><th>Month</th><th>Most Likely Pest / Disease</th><th class="text-center">Conditions Favor Outbreak</th><th class="text-center">Risk Level</th><th class="text-end">Model Confidence</th></tr></thead>
+        <tbody id="risk-table-body"></tbody>
+      </table>
+    </div>
+    <!-- Confidence-behaviour disclosure (Part 7): the numbers in the Model
+         Confidence column are the model's OWN predict_proba — never hand-tuned.
+         Honest explanation of why they may look stable or stepped, rather than
+         fabricating artificial variation. -->
+    <details class="conf-note small text-muted mt-2">
+      <summary class="fw-semibold"><i class="bi bi-question-circle me-1"></i>How to read "Model Confidence" (why some values repeat)</summary>
+      <div class="mt-2">
+        Each confidence figure is the trained model's own probability for that month
+        (<code>predict_proba</code>) — it is <strong>not</strong> adjusted, smoothed or invented.
+        Two patterns are expected and genuine:
+        <ul class="mb-1 mt-1 ps-3">
+          <li><strong>Decision Tree (Rice):</strong> confidence is <em>stepped</em> (e.g. 51.9% / 59.1% / 100%)
+            because a tree assigns the same leaf-probability to every month that lands in the same leaf —
+            this is a property of the model, not a bug.</li>
+          <li><strong>Random Forest (Eggplant):</strong> values cluster near a high, similar level because
+            Eggplant has a <em>single</em> pest class (Fruit Borer), so the model is consistently certain about
+            <em>which</em> class — the figure shown is the <em>severity</em> confidence.</li>
+        </ul>
+        We deliberately do not manufacture month-to-month variation, which would misrepresent the model.
+      </div>
+    </details>
+    <p class="graph-help mb-0 mt-2" id="risk-source"></p>
+    <div class="takeaway mt-3" id="risk-takeaway"></div>
+  </div></div>
+
+  <!-- ════════ STATISTICAL ACTIVITY PROJECTION (active approved forecast) ════════
+       Served from the ACTIVE APPROVED forecast version produced by the Forecast
+       Model Lifecycle (/admin/forecast) — the page does NOT re-run model
+       selection on every request. Filled by analytics_dashboard.js from the
+       `package` block of /api/analytics/crop-modules.
+
+       This section is ALWAYS crop-level: an approved version covers every
+       recorded pest and disease for its crop. Three mutually exclusive states,
+       exactly one of which is visible at a time:
+         #fcpkg-wrap    → a version is active for the selected crop
+         #fcpkg-empty   → no version is active (status card, never a blank chart)
+         #fcpkg-compare → Crop = "All Crops" (one card per crop, no merged forecast)
+       Filter-driven, unapproved output lives further down in "Exploratory
+       Filtered Projection" and is never mixed into this section. ─────────── -->
+  <div id="t-projection" class="d-flex align-items-center gap-2 mb-1 text-primary section-head">
+    <span class="badge bg-primary module-badge">Approved</span>
+    <h5 class="fw-bold mb-0 text-dark">Statistical Activity Projection</h5>
+    <span class="cat-chip cat-stat ms-1"><i class="bi bi-graph-up-arrow me-1"></i>Statistical</span>
+    <span class="badge bg-success ms-1 d-none" id="fcpkg-approved-badge">Approved version</span>
+  </div>
+  <div class="section-sub mb-1">
+    Administrator-approved crop-level projection based on a versioned and historically
+    backtested forecasting method.
+  </div>
+  <div class="small text-muted mb-2">
+    Crop and approved scope: <strong id="fcpkg-crop-label">select a crop</strong>
+  </div>
+  <div class="module-rule text-primary mb-2"></div>
+
+  <!-- Always-visible explanation (compact; must never be collapsed or removed).
+       The collapsible "Full note" carries the longer caveats that used to sit in
+       a separate, near-duplicate disclaimer block higher up the page. -->
+  <div class="alert alert-secondary py-2 px-3 small mb-3" id="fcpkg-disclaimer">
+    <div class="d-flex flex-wrap align-items-start gap-2">
+      <div class="flex-grow-1">
+        <div class="fw-semibold mb-1"><i class="bi bi-info-circle me-1"></i>What is being projected?</div>
+        <p class="mb-1">
+          This section estimates how many pest or disease observation records may appear
+          each month based on patterns in the project dataset. It does not estimate
+          affected hectares or guarantee that the same number of real outbreaks will occur.
+        </p>
+        <p class="mb-0">
+          Historical backtesting evaluates previous dataset periods. Field validation
+          requires future confirmed outbreak records.
+        </p>
+      </div>
+      <button class="btn btn-sm btn-link text-decoration-none collapsed disclose-btn p-0" type="button"
+              data-bs-toggle="collapse" data-bs-target="#scenarioDetail" aria-expanded="false">
+        Full note <i class="bi bi-chevron-down tf-chevron"></i></button>
+    </div>
+    <div class="collapse mt-2" id="scenarioDetail">
+      <p class="mb-2">
+        Both the approved and the exploratory projections estimate <strong>monthly observation
+        frequency</strong> (how many pest records tend to occur each month) using only the
+        <strong>actual historical observation records</strong> for the crop — the <em>same</em>
+        metric for Rice, Mango and Eggplant. Both continue the timeline after
+        {{ meta.hist_end }} with no gap, to illustrate how the historical seasonal pattern
+        would repeat — the approved package over its own versioned horizon, and the
+        exploratory projection over the horizon you select in that section.
+        <strong>No affected-area (hectare) figures are forecast.</strong>
+      </p>
+      <p class="mb-0">
+        Future environmental changes — such as typhoons, droughts, policy changes, new pest
+        introductions, and farmer interventions — are <strong>not modeled</strong>. The dependable
+        signal is the <em>relative</em> seasonal intensity (which months tend to be busier), not the
+        exact number of records. When a filter selection is too thin for a statistically meaningful
+        projection, the exploratory scope is <strong>never widened without your explicit
+        confirmation</strong>, and no synthetic observations are ever generated.
+      </p>
+    </div>
+  </div>
+
+  <!-- Crop-level disclosure — shown only when a specific pest/disease is filtered, so an
+       approved crop-level version can never be mistaken for a pest-specific forecast. -->
+  <div class="fc-scope-note mb-3 d-none" id="fcpkg-scope-note">
+    <i class="bi bi-diagram-3 me-1"></i><span id="fcpkg-scope-note-text"></span>
+  </div>
+
+  <div id="fcpkg-wrap" class="d-none">
+    <!-- Stale-dataset disclosure -->
+    <div class="alert alert-warning py-2 px-3 small mb-3 d-none" id="fcpkg-stale"></div>
+
+    <!-- Compact Forecast Readiness Summary -->
+    <div class="card chart-card shadow-sm mb-3 border-start border-success border-3">
+      <div class="card-body py-2 px-3">
+        <div class="fw-semibold small mb-2">
+          <i class="bi bi-clipboard-check text-success me-1"></i>Forecast Readiness Summary
+        </div>
+        <div class="row g-2 small" id="fcpkg-readiness"></div>
+      </div>
+    </div>
+
+    <!-- Active-version / validation strip -->
+    <div class="card chart-card shadow-sm mb-3">
+      <div class="card-body py-2 px-3">
+        <div class="d-flex flex-wrap gap-2 align-items-center" id="fcpkg-meta"></div>
+      </div>
+    </div>
+
+    <!-- Fan chart + annual cards + horizon selector -->
+    <div class="card chart-card shadow-sm mb-4"><div class="card-body">
+      <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+        <h6 class="chart-title mb-0">
+          <i class="bi bi-graph-up-arrow text-primary me-1"></i>Projected Monthly Observation Frequency
+        </h6>
+        <div class="ms-auto d-flex align-items-center gap-2">
+          <label class="small text-muted mb-0" for="fcpkg-horizon">Horizon</label>
+          <select class="form-select form-select-sm w-auto" id="fcpkg-horizon"></select>
+        </div>
+      </div>
+      <p class="graph-help mb-3">
+        <strong>What this graph shows:</strong> the recorded history in
+        <span class="text-success fw-semibold">green</span>, the projected central estimate in
+        <span class="text-primary fw-semibold">blue</span>, and two uncertainty bands — a darker
+        <strong>80%</strong> range and a lighter <strong>95%</strong> range. The bands widen further
+        ahead because looking further into the future is less certain.
+      </p>
+      <div class="row g-3 mb-3" id="fcpkg-annual"></div>
+      <div class="chart-box" style="height:400px"><canvas id="fcpkgChart"></canvas></div>
+      <p class="text-muted small mt-2 mb-0" id="fcpkg-uncertainty"></p>
+
+      <button class="btn btn-sm btn-link text-muted text-decoration-none ps-0 mt-1" type="button"
+              data-bs-toggle="collapse" data-bs-target="#fcpkgTable">
+        <i class="bi bi-table me-1"></i>Month-by-month table</button>
+      <div class="collapse" id="fcpkgTable">
+        <div class="fc-scroll mt-2">
+          <table class="table table-sm fc-table align-middle mb-0">
+            <thead class="table-light position-sticky top-0"><tr>
+              <th>Month</th><th class="text-end">Estimate</th>
+              <th class="text-end">80% range</th><th class="text-end">95% range</th>
+            </tr></thead>
+            <tbody id="fcpkg-table-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </div></div>
+
+    <!-- Scouting Calendar -->
+    <div class="card chart-card shadow-sm mb-4"><div class="card-body">
+      <h6 class="chart-title mb-1"><i class="bi bi-calendar-check text-success me-1"></i>Scouting Calendar</h6>
+      <p class="graph-help mb-3">
+        The approved 12-month projection turned into monitoring guidance. This tells you
+        <strong>when to look</strong>, combining projected activity, the machine-learning risk outlook
+        where available, and seasonal climate context. It is monitoring guidance only — it does not
+        recommend any pesticide, dosage, or treatment.
+      </p>
+      <div class="row g-2" id="fcpkg-scouting"></div>
+    </div></div>
+
+    <!-- Data composition + limitations -->
+    <div class="card chart-card shadow-sm mb-4"><div class="card-body">
+      <button class="btn btn-sm btn-link text-muted text-decoration-none ps-0" type="button"
+              data-bs-toggle="collapse" data-bs-target="#fcpkgLimits">
+        <i class="bi bi-exclamation-triangle me-1"></i>Data composition and limitations</button>
+      <div class="collapse" id="fcpkgLimits">
+        <ul class="small text-muted mt-2 mb-0" id="fcpkg-limitations"></ul>
+      </div>
+    </div></div>
+  </div>
+
+  <!-- ════════ NO APPROVED FORECAST — status card ════════
+       Shown INSTEAD of #fcpkg-wrap when no version is active for the selected
+       crop. Deliberately a status card and not a blank chart: no empty fan
+       chart, monthly table, readiness panel or annual cards are rendered. -->
+  <div class="fc-empty-card p-3 mb-4 d-none" id="fcpkg-empty">
+    <div class="d-flex align-items-start gap-2">
+      <i class="bi bi-clipboard-x text-secondary fs-5"></i>
+      <div class="flex-grow-1">
+        <h6 class="fw-bold mb-1">No Approved Forecast Available</h6>
+        <p class="small text-muted mb-2">
+          Historical analytics are available, but an administrator has not yet activated
+          a backtested forecast version for this crop.
+        </p>
+        <div class="d-flex flex-wrap gap-2">
+          {# Administrator-only: staff never receive this markup at all. #}
+          {% if current_user and current_user.role == 'admin' %}
+          <a href="{{ url_for('admin.forecast_page') }}" class="btn btn-sm btn-dark">
+            <i class="bi bi-sliders me-1"></i>Manage Forecast Model</a>
+          {% endif %}
+          <button type="button" class="btn btn-sm btn-outline-primary" id="btn-view-exploratory">
+            <i class="bi bi-compass me-1"></i>View Exploratory Projection</button>
+        </div>
+        <p class="small text-muted mb-0 mt-2" id="fcpkg-empty-note"></p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ════════ APPROVED CROP FORECAST COMPARISON (Crop = "All Crops") ════════
+       One compact card per crop, built by analytics_dashboard.js from the
+       `comparison` block of /api/analytics/crop-modules. Each crop keeps its own
+       dataset, historical period, method and version — raw observation counts
+       are NEVER combined into a single all-crop forecast, which is precisely why
+       this is a comparison and not a merged projection. A detailed approved
+       chart requires one specific crop. ──────────────────────────────────── -->
+  <div class="d-none" id="fcpkg-compare">
+    <div class="d-flex align-items-center gap-2 mb-2">
+      <i class="bi bi-columns-gap text-primary"></i>
+      <h6 class="fw-bold mb-0">Approved Crop Forecast Comparison</h6>
+    </div>
+    <p class="small text-muted mb-3">
+      Each crop is forecast separately from its own dataset. Observation counts from
+      different crops are never added together, so there is no combined all-crop
+      forecast. Select a crop to see its detailed approved projection.
+    </p>
+    <div class="row g-3 mb-4" id="fcpkg-compare-cards"></div>
+  </div>
+
+  <!-- ════════ EXPLORATORY FILTERED PROJECTION (unapproved, on-demand) ════════
+       Linear-Regression + SARIMA, driven by the MAIN filter zone at the top of
+       the page. There are deliberately NO crop / outbreak-type / specific-outbreak
+       controls inside these tabs — duplicating them would let the exploratory
+       output drift out of sync with the filters it claims to reflect.
+       Pest-specific projections live here and ONLY here; the approved crop-level
+       version above is never relabelled as pest-specific. Canvas IDs and
+       renderer contracts are unchanged. ─────────────────────────────────── -->
+  <div id="t-exploratory" class="d-flex align-items-center gap-2 mb-1 text-primary section-head">
+    <span class="badge bg-secondary module-badge">Exploratory</span>
+    <h5 class="fw-bold mb-0 text-dark">Exploratory Filtered Projection</h5>
+    <span class="cat-chip cat-stat ms-1"><i class="bi bi-graph-up-arrow me-1"></i>Statistical</span>
+    <span class="badge bg-light text-muted border ms-1">Not an approved version</span>
+  </div>
+  <div class="section-sub mb-2">Exploratory filtered projection — not an approved forecast version.
+    On-demand Trend Direction and Seasonal Projection generated from the filters above,
+    over a horizon you choose below.</div>
+  <div class="small text-muted mb-2">
+    Basis: <strong id="lr-crop-label">the selected crop</strong>
+  </div>
+  <div class="module-rule text-primary mb-3"></div>
+
+  {{ crop_required('exploratory-requires-crop', '#t-exploratory') }}
+
+  <!-- ════════ EXPLORATORY SCOPE / BASIS PANEL (transparent fallback + consent gate) ════════
+       Filled by analytics_dashboard.js from /api/analytics/crop-modules. Shows the
+       requested filters, the effective scope actually used, and any filters that
+       were broadened/dropped (with reasons). No runtime synthetic data is ever
+       generated and the scope is NEVER widened without an explicit click — this
+       panel hosts that consent button. It belongs to the exploratory section
+       because it describes the exploratory basis, not the approved version. -->
+  <div class="card chart-card shadow-sm mb-3 border-start border-info border-3" id="fc-scope-card">
+    <div class="card-body py-2 px-3">
+      <div class="d-flex align-items-center flex-wrap gap-2 mb-1">
+        <span class="fw-semibold small"><i class="bi bi-bullseye text-info me-1"></i>Exploratory Scope</span>
+        <span class="badge bg-secondary" id="fc-scope-badge">—</span>
+        <span class="ms-auto small text-muted" id="fc-scope-effective">—</span>
+      </div>
+      <div class="small text-muted" id="fc-scope-detail">Loading the projection basis…</div>
+    </div>
+  </div>
+
+  <div class="card chart-card shadow-sm mb-4" id="exploratory-card"><div class="card-body">
+
+    <!-- ════════ EXPLORATORY FORECAST HORIZON ════════
+         Governs BOTH tabs (Trend Direction and Seasonal Projection) so the two
+         always describe the same window, and switching tabs cannot change it.
+         It is INDEPENDENT of the approved package's horizon selector above: the
+         approved version's horizon is never copied down here, so a long
+         research-demonstration view can only appear because the user asked for
+         it. autocomplete="off" stops the browser restoring a previous session's
+         60-month choice on reload — the JS re-asserts the 12-month default on
+         every page open. -->
+    <div class="border rounded-3 p-3 mb-3 bg-body-tertiary" id="exp-horizon-panel">
+      <div class="d-flex flex-wrap align-items-center gap-2">
+        <label class="fw-semibold small mb-0" for="exp-horizon">
+          <i class="bi bi-calendar-range text-secondary me-1"></i>Exploratory Forecast Horizon
+        </label>
+        <select class="form-select form-select-sm w-auto" id="exp-horizon" autocomplete="off">
+          <option value="12" selected>12 months — Operational</option>
+          <option value="24">24 months — Extended</option>
+          <option value="36">36 months — Advanced</option>
+          <option value="60">60 months — Research demonstration</option>
+        </select>
+        <span class="badge bg-light text-muted border" id="exp-horizon-range">—</span>
+      </div>
+      <div class="small text-muted mt-2">
+        This horizon applies only to the exploratory filtered projection. The
+        administrator-approved forecast above uses its own versioned forecast package.
+      </div>
+      <div class="small text-warning-emphasis mt-2 d-none" id="exp-horizon-caution">
+        <i class="bi bi-exclamation-triangle me-1"></i>Longer projections carry greater
+        uncertainty. The 60-month view is intended for research demonstration and
+        long-range pattern exploration.
+      </div>
+    </div>
+
+    <ul class="nav nav-tabs forecast-tabs mb-3" id="forecastTabs" role="tablist">
+      <li class="nav-item" role="presentation">
+        <button class="nav-link active" id="tab-lr" data-bs-toggle="tab" data-bs-target="#pane-lr"
+                type="button" role="tab" aria-controls="pane-lr" aria-selected="true">
+          <i class="bi bi-graph-up text-primary me-1"></i>Trend Direction</button>
+      </li>
+      <li class="nav-item" role="presentation">
+        <button class="nav-link" id="tab-sa" data-bs-toggle="tab" data-bs-target="#pane-sa"
+                type="button" role="tab" aria-controls="pane-sa" aria-selected="false">
+          <i class="bi bi-graph-up-arrow text-dark me-1"></i>Seasonal Projection</button>
+      </li>
+    </ul>
+    <div class="tab-content" id="forecastTabContent">
+      <div class="tab-pane fade show active" id="pane-lr" role="tabpanel" aria-labelledby="tab-lr">
+        <div id="lr-available">
+      <p class="graph-help mb-3">
+        <strong>What this graph shows:</strong> This chart projects the historical seasonal pattern of <em>how many pest
+        records occur each month</em> forward to illustrate the <em>relative</em> intensity of activity. The
+        <span class="text-success fw-semibold">green</span> line is the recorded history; the
+        <span class="text-orange fw-semibold">orange</span> line is an illustrative projection (records/month, estimates only).
+      </p>
+      <div class="row g-3 mb-4" id="lr-annual"></div>
+      <div class="row g-4">
+        <div class="col-12 col-xl-8">
+          <div class="chart-box" style="height:380px"><canvas id="lrChart"></canvas></div>
+          <div class="d-flex flex-wrap gap-2 mt-3 small" id="lr-pills"></div>
+          <button class="btn btn-sm btn-link text-muted text-decoration-none ps-0 mt-1" type="button"
+                  data-bs-toggle="collapse" data-bs-target="#lrTech">
+            <i class="bi bi-sliders me-1"></i>Technical details (for the panel)</button>
+          <div class="collapse" id="lrTech"><div class="d-flex flex-wrap gap-2 small" id="lr-tech"></div></div>
+        </div>
+        <div class="col-12 col-xl-4">
+          <div class="border rounded-3 p-2 h-100">
+            <div class="fw-semibold small mb-2"><i class="bi bi-table text-primary me-1"></i>Projected Monthly Observation Frequency <span id="lr-table-range"></span></div>
+            <div class="fc-scroll">
+              <table class="table table-sm fc-table align-middle mb-0">
+                <thead class="table-light position-sticky top-0"><tr><th>Month</th><th class="text-end">Projected Records / Month</th></tr></thead>
+                <tbody id="lr-table-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="takeaway mt-3" id="lr-takeaway"></div>
+    </div>
+    <p class="text-muted mb-0 d-none" id="lr-unavailable"><i class="bi bi-info-circle me-1"></i></p>
+      </div><!-- /pane-lr -->
+      <div class="tab-pane fade" id="pane-sa" role="tabpanel" aria-labelledby="tab-sa">
+
+  <!-- ════════ FORECAST 2: SEASONAL OBSERVATION PROJECTION (SARIMA) ════════ -->
+        <div class="section-sub mb-2">A seasonal (SARIMA) projection of the <strong>monthly observation frequency</strong> (records/month) for
+          <strong id="sa-crop-label">the selected crop</strong>. It repeats the recorded yearly rhythm forward as
+          <strong>decision support, not a guaranteed outcome</strong> — future conditions may differ. No hectare figures are projected.</div>
+        <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-2">
+          <h6 class="chart-title mb-0"><i class="bi bi-graph-up-arrow text-danger me-1"></i>Projected Monthly Observation Frequency <span id="sa-title-range"></span></h6>
+        </div>
+        <div id="sa-available">
+      <p class="graph-help mb-3">
+        <strong>What this graph shows:</strong> This chart projects the seasonal pattern of monthly observation frequency
+        forward by repeating the yearly rhythm seen in past records. The shaded band shows the <strong>plausible range</strong>;
+        it widens further ahead because looking further into the future is less certain. A scenario projection, not a guarantee.
+      </p>
+      <div class="row g-3 mb-4" id="sa-annual"></div>
+      <div class="row g-4">
+        <div class="col-12 col-xl-8">
+          <div class="chart-box" style="height:400px"><canvas id="sarimaChart"></canvas></div>
+          <div class="d-flex flex-wrap gap-2 mt-3 small" id="sa-pills"></div>
+          <button class="btn btn-sm btn-link text-muted text-decoration-none ps-0 mt-1" type="button"
+                  data-bs-toggle="collapse" data-bs-target="#saTech">
+            <i class="bi bi-sliders me-1"></i>Technical details (for the panel)</button>
+          <div class="collapse" id="saTech">
+            <div class="d-flex flex-wrap gap-2 small" id="sa-tech"></div>
+            <p class="text-muted small mt-2 mb-0"><i class="bi bi-info-circle me-1"></i>
+              The shaded band is a 95% confidence interval; it widens with the horizon, so the later estimates
+              carry more uncertainty than the near-term ones.</p>
+          </div>
+        </div>
+        <div class="col-12 col-xl-4">
+          <div class="border rounded-3 p-2 h-100">
+            <div class="fw-semibold small mb-2"><i class="bi bi-table text-dark me-1"></i>Projected Monthly Observation Frequency (records/month)</div>
+            <div class="fc-scroll">
+              <table class="table table-sm fc-table align-middle mb-0">
+                <thead class="table-light position-sticky top-0"><tr><th>Month</th><th class="text-end">Estimate</th><th class="text-end">Likely range</th></tr></thead>
+                <tbody id="sa-table-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="takeaway mt-3" id="sa-takeaway"></div>
+    </div>
+    <p class="text-muted mb-0 d-none" id="sa-unavailable"><i class="bi bi-info-circle me-1"></i></p>
+      </div><!-- /pane-sa -->
+    </div><!-- /tab-content -->
+  </div></div>
+
+  {# ── Legacy Rice-only Decision-Tree Risk Outlook — SUPERSEDED by the per-crop
+       "Machine-Learning Risk Outlook" card above (which follows the Crop filter,
+       Rice→DT / Mango·Eggplant→RF). Disabled from render; kept for rollback. ── #}
+  {# ── end legacy Decision-Tree Risk Outlook ── #}
+
+  <!-- ════════ TECHNICAL NOTES & METHODOLOGY (moved to the bottom) ════════ -->
+  <!-- Academic integrity lives here in full, in plain English first, with the
+       detailed disclosure and the real ground-truth records behind a "read more". -->
+  <div id="methodNotes" class="d-flex align-items-center gap-2 mb-1 mt-5 text-secondary section-head">
+    <span class="badge bg-secondary module-badge">Notes</span>
+    <h5 class="fw-bold mb-0 text-dark">Technical Notes &amp; Methodology</h5>
+  </div>
+  <div class="section-sub mb-1">How the data and forecasts were prepared — for reference.</div>
+  <div class="module-rule text-secondary mb-3"></div>
+
+  <div class="card method-card shadow-sm mb-4"><div class="card-body p-3 p-lg-4">
+    <div class="d-flex flex-wrap gap-2 mb-3">
+      <span class="method-badge mb-blue"><i class="bi bi-database-fill-gear me-1"></i>Hybrid Dataset · Real + Synthetic Augmentation</span>
+      <span class="method-badge mb-cyan"><i class="bi bi-cloud-drizzle-fill me-1"></i>Weather · Real NASA POWER, PAGASA-Validated</span>
+      <span class="method-badge mb-green"><i class="bi bi-shield-check me-1"></i>Models Unchanged · No Retraining</span>
+      <span class="method-badge mb-amber"><i class="bi bi-graph-up-arrow me-1"></i>Forecasts · Demonstration Only</span>
+      <span class="method-badge mb-cyan"><i class="bi bi-geo-alt-fill me-1"></i>GIS · Official Boundaries + DENR Flood Maps</span>
+    </div>
+
+    <!-- Collapsed by default: most panelists skim the badges; researchers expand. -->
+    <button class="btn btn-outline-secondary w-100 d-flex justify-content-between align-items-center collapsed disclose-btn" type="button"
+            data-bs-toggle="collapse" data-bs-target="#methodBody" aria-expanded="false">
+      <span class="fw-semibold"><i class="bi bi-journal-text me-1"></i>Show technical notes &amp; methodology</span>
+      <i class="bi bi-chevron-down tf-chevron"></i>
+    </button>
+    <div class="collapse mt-3" id="methodBody">
+    <div class="fw-semibold mb-2"><i class="bi bi-check2-circle text-success me-1"></i>In plain terms</div>
+    <ul class="small text-muted plain-list mb-3">
+      <li><strong>{{ executive.ground_truth_records }} records are real</strong> field observations from the Balanga City
+        Agriculture Office{% if executive.real_year_range %} ({{ executive.real_year_range }}){% endif %}.</li>
+      <li><strong>{{ executive.synthetic_records }} records were generated by computer</strong> to fill in missing history,
+        because very few official records have been digitised so far. They follow realistic Philippine farming seasons and
+        never overwrite or contradict the real records.</li>
+      <li><strong>The weather data is real</strong> — NASA POWER historical observations (2014–2024) for Balanga City
+        (temperature, humidity and rainfall), validated against the official PAGASA normals with sub-degree agreement.</li>
+      <li><strong>The two forecasts (through {{ meta.fcast_end_year }}) are demonstration examples.</strong> They continue
+        the timeline after {{ meta.hist_end }} to show what the system can do — not guaranteed predictions.</li>
+      <li><strong>The risk-prediction models were retrained to cover both pests and diseases.</strong> Every outbreak class
+        shown (e.g. Rice Bacterial Leaf Blight; Mango Powdery Mildew &amp; Sooty Mold; Eggplant Aphids, Bacterial Wilt,
+        Phomopsis Blight &amp; Cercospora Leaf Spot) is a class the models can actually predict — no display-only labels.
+        New classes were added only after a documented data search (no compatible real dataset existed) using conservative,
+        agronomically-grounded synthetic observations over real NASA POWER weather, with realistic class imbalance preserved.
+        Inference stays 100% model-driven (no runtime rules). See <code>DATA_SOURCING_REPORT.md</code>,
+        <code>NEW_CLASS_AGRONOMY.md</code> and <code>MODEL_RETRAIN_REPORT.md</code>.</li>
+      <li><strong>The map boundaries are official.</strong> Barangay and city polygons come from the PSA/OCHA administrative
+        GeoJSON for the City of Balanga; flood layers are <strong>DENR / Project NOAH</strong> hazard maps (5/25/100-year),
+        clipped to Balanga and simplified for the web. Barangay polygons are coloured only by <strong>genuine logged
+        predictions</strong> — barangays without records stay grey and show an explicit "no records" message. No barangay
+        outbreak statistics are fabricated, and flood data is decision-support context only — it is never fed to any model.</li>
+    </ul>
+
+    <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#methodFull">
+      <i class="bi bi-journal-text me-1"></i>Read the full methodology &amp; data sources</button>
+
+    <div class="collapse mt-3" id="methodFull">
+      <p class="small text-muted">
+        This dashboard uses a <strong>hybrid dataset</strong> — available historical pest records from the
+        Balanga City Agriculture Office{% if provenance.real_year_range %} ({{ provenance.real_year_range }}){% endif %}
+        <strong>supplemented with synthetic data augmentation</strong> to address data scarcity, preserving realistic
+        seasonality and pest-occurrence patterns without contradicting the real observations. Weather features come from
+        <strong>real NASA POWER historical observations (2014&ndash;2024)</strong> for Balanga City &mdash; temperature,
+        humidity and rainfall &mdash; validated against the official <strong>PAGASA CLIMAP</strong> monthly normals
+        (sub-degree agreement, so no bias correction was applied). The trend &amp; pattern charts are honest
+        <em>summaries of the actual recorded history</em>; the
+        forecasting modules (Linear Regression and SARIMA) are <strong>demonstration-only</strong> illustrations of
+        system capability — not validated real-world forecasts — continuing chronologically{% if meta.hist_end %}
+        from {{ meta.hist_end }}{% endif %}{% if meta.fcast_end %} through {{ meta.fcast_end }}{% endif %}. The
+        classification model (Decision Tree) is used <strong>exactly as trained — never modified or retrained.</strong>
+      </p>
+
+      {% if provenance.has_real %}
+      <div class="prov-card mt-3"><div class="p-3">
+        <div class="d-flex align-items-center gap-2 mb-2">
+          <i class="bi bi-database-check text-primary fs-5"></i>
+          <div>
+            <div class="fw-bold">Real Ground-Truth Observations (Official Source Records)</div>
+            <div class="small text-muted">{{ provenance.n_real }} genuine Balanga City Agriculture Office field records. The {{ provenance.n_real_anchors }} that fit the rice modelling schema and the modelled years were injected into the {{ provenance.n_table_total }}-row analytics table as anchors (<code>is_real=1</code>); the rest are non-rice or off-schema and are shown here for transparency only.</div>
+          </div>
+        </div>
+        <p class="small mb-2">{{ provenance.augmentation_note }}</p>
+        <div class="table-responsive">
+          <table class="table table-sm real-tbl align-middle mb-1">
+            <thead class="table-light">
+              <tr><th>Year</th><th>Month</th><th>Barangay</th><th>Crop</th><th>Pest</th><th class="text-end">Area Affected (ha)</th><th></th></tr>
+            </thead>
+            <tbody>
+              {% for r in provenance.real_records %}
+              <tr>
+                <td class="fw-semibold">{{ r.year if r.year else '—' }}</td>
+                <td>{{ r.month }}</td>
+                <td>{{ r.barangay }}</td>
+                <td>{% if r.crop and r.crop != 'Rice' %}<span class="badge bg-light text-dark border">{{ r.crop }}</span>{% else %}{{ r.crop }}{% endif %}</td>
+                <td>{{ r.pest }}</td>
+                <td class="text-end fw-semibold">{{ r.area if r.area is not none else '—' }}</td>
+                <td><span class="badge bg-primary-subtle text-primary border border-primary-subtle tag-real">REAL</span></td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        <div class="small text-muted mt-2">
+          <i class="bi bi-info-circle me-1"></i>Genuine field records, treated as ground truth and preserved unchanged.
+          Non-rice entries (e.g. the Okra record) are listed for transparency but excluded from the rice trend analysis;
+          the synthetic augmentation ({{ provenance.synth_year_range }}) extends these anchors to enable the charts above.
+        </div>
+      </div></div>
+      {% endif %}
+    </div>
+    </div><!-- /#methodBody -->
+  </div></div>
+
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<!-- Data island: Flask serialises every dashboard object to JSON in the
+     application/json block below (the browser never executes it). That keeps the
+     real script block beneath it pure JavaScript with no template tags inside JS,
+     so the editor's HTML/JS validator has nothing to choke on. The payload is
+     identical to the previous per-variable tojson assignments, and tojson stays
+     autoescape-safe (it escapes the closing script tag, ampersands, U+2028/9). -->
+<script type="application/json" id="analytics-data">
+{{ {
+  "historical":      historical,
+  "monthly":         monthly,
+  "seasonal":        seasonal,
+  "lr_forecast":     lr_forecast,
+  "dt_outlook":      dt_outlook,
+  "sarima_forecast": sarima_forecast,
+  "meta":            meta
+} | tojson }}
+</script>
+
+<!-- Interactive layer data islands (pure JSON; no JS template tags). -->
+<!-- Central Crop → Outbreak Type → Specific taxonomy (drives the filter cascade). -->
+<script type="application/json" id="taxonomy-data">{{ crop_outbreaks | tojson }}</script>
+<script type="application/json" id="records-data">{{ crop_records | tojson }}</script>
+<script type="application/json" id="barangay-history-data">{{ barangay_history | tojson }}</script>
+<script type="application/json" id="gis-config">
+{{ {
+  "barangays":     gis_barangays,
+  "barangaysUrl":  url_for('static', filename='gis/balanga_barangays.geojson'),
+  "cityUrl":       url_for('static', filename='gis/balanga_city.geojson'),
+  "flood5Url":     url_for('static', filename='gis/flood_5yr.geojson'),
+  "flood25Url":    url_for('static', filename='gis/flood_25yr.geojson'),
+  "flood100Url":   url_for('static', filename='gis/flood_100yr.geojson'),
+  "predictApiUrl": url_for('main.api_predict'),
+  "cropModulesUrl": url_for('main.api_crop_modules')
+} | tojson }}
+</script>
+
+<script>
+// Dashboard data, parsed once from the JSON island above (keeps this block pure
+// JS). Variable names are unchanged, so every chart/render call below is untouched.
+const ANALYTICS    = JSON.parse(document.getElementById('analytics-data').textContent);
+const histData     = ANALYTICS.historical;
+const monthlyData  = ANALYTICS.monthly;
+const seasonalData = ANALYTICS.seasonal;
+const lrData       = ANALYTICS.lr_forecast;
+const dtData       = ANALYTICS.dt_outlook;
+const sarimaData   = ANALYTICS.sarima_forecast;
+const metaData     = ANALYTICS.meta;
+
+const PALETTE = ['#198754', '#0d6efd', '#fd7e14', '#dc3545', '#6610f2', '#0dcaf0', '#6c757d'];
+const $ = function (id) { return document.getElementById(id); };
+
+// ── Apply data-driven inline styles ─────────────────────────────────────────
+// Continuous, per-row values (heatmap cell colours, confidence-bar widths and the
+// pest-damage share bars) are emitted on data-* attributes instead of
+// Jinja-interpolated style="" strings, so the template carries no template syntax
+// inside CSS. Applied here, after the DOM is parsed. Discrete choices (bold text,
+// risk colour) are handled by CSS classes.
+document.querySelectorAll('.hm-cell[data-bg]').forEach(function (el) {
+  el.style.background = el.getAttribute('data-bg');
+});
+document.querySelectorAll('.conf-fill[data-width], .pbar-fill[data-width]').forEach(function (el) {
+  el.style.width = el.getAttribute('data-width') + '%';
+});
+
+if (window.Chart) {
+  Chart.defaults.font.family = "'Inter', system-ui, sans-serif";
+  Chart.defaults.color = '#495057';
+  Chart.defaults.plugins.tooltip.backgroundColor = 'rgba(33,37,41,.93)';
+  Chart.defaults.plugins.tooltip.padding = 10;
+  Chart.defaults.plugins.tooltip.cornerRadius = 6;
+  Chart.defaults.plugins.tooltip.titleFont = { weight: '600' };
+  Chart.defaults.plugins.tooltip.boxPadding = 4;
+}
+
+// ── Inline plugins (no external dependency) ─────────────────────────────────
+// Draw a value label above each (non-stacked) bar.
+const barValueLabels = {
+  id: 'barValueLabels',
+  afterDatasetsDraw: function (chart, args, opts) {
+    const ctx = chart.ctx;
+    ctx.save();
+    ctx.font = '600 10px Inter, sans-serif';
+    ctx.fillStyle = (opts && opts.color) || '#495057';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    chart.data.datasets.forEach(function (ds, di) {
+      const meta = chart.getDatasetMeta(di);
+      if (meta.hidden) return;
+      meta.data.forEach(function (el, i) {
+        const v = ds.data[i];
+        if (v == null || v === 0) return;
+        ctx.fillText((Math.round(v * 10) / 10), el.x, el.y - 2);
+      });
+    });
+    ctx.restore();
+  }
+};
+
+// Shade the forecast region, draw a divider + labels at the history/forecast seam.
+const forecastRegion = {
+  id: 'forecastRegion',
+  beforeDatasetsDraw: function (chart, args, opts) {
+    if (!opts || opts.startIndex == null) return;
+    const ctx = chart.ctx, area = chart.chartArea, x = chart.scales.x;
+    const xa = x.getPixelForValue(opts.startIndex - 1);
+    const xb = x.getPixelForValue(opts.startIndex);
+    if (xa == null || xb == null || isNaN(xa) || isNaN(xb)) return;
+    const xPos = (xa + xb) / 2;
+    ctx.save();
+    ctx.fillStyle = opts.fill || 'rgba(13,110,253,.05)';
+    ctx.fillRect(xPos, area.top, area.right - xPos, area.bottom - area.top);
+    ctx.strokeStyle = opts.lineColor || 'rgba(108,117,125,.7)';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.moveTo(xPos, area.top);
+    ctx.lineTo(xPos, area.bottom);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // "Historical data" caption, left of the seam.
+    if (opts.histLabel) {
+      ctx.font = '600 11px Inter, sans-serif';
+      const tw = ctx.measureText(opts.histLabel).width + 12;
+      const hx = Math.max(area.left + 4, xPos - 6 - tw);
+      ctx.fillStyle = 'rgba(25,135,84,.92)';
+      if (ctx.roundRect) { ctx.beginPath(); ctx.roundRect(hx, area.top + 4, tw, 18, 4); ctx.fill(); }
+      else ctx.fillRect(hx, area.top + 4, tw, 18);
+      ctx.fillStyle = '#fff';
+      ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      ctx.fillText(opts.histLabel, hx + 6, area.top + 13);
+    }
+    // "Forecast starts here" caption, right of the seam.
+    if (opts.label) {
+      const txt = opts.label;
+      ctx.font = '600 11px Inter, sans-serif';
+      const w = ctx.measureText(txt).width + 12;
+      let lx = xPos + 6;
+      if (lx + w > area.right) lx = xPos - 6 - w;   // flip left if no room
+      ctx.fillStyle = opts.labelBg || 'rgba(108,117,125,.92)';
+      if (ctx.roundRect) { ctx.beginPath(); ctx.roundRect(lx, area.top + 4, w, 18, 4); ctx.fill(); }
+      else ctx.fillRect(lx, area.top + 4, w, 18);
+      ctx.fillStyle = '#fff';
+      ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      ctx.fillText(txt, lx + 6, area.top + 13);
+    }
+    ctx.restore();
+  }
+};
+
+// Mark + label the peak point on dataset 0 (historical trend).
+const peakMarker = {
+  id: 'peakMarker',
+  afterDatasetsDraw: function (chart, args, opts) {
+    if (!opts || opts.index == null) return;
+    const meta = chart.getDatasetMeta(0);
+    const el = meta && meta.data[opts.index];
+    if (!el) return;
+    const ctx = chart.ctx, area = chart.chartArea;
+    ctx.save();
+    ctx.beginPath(); ctx.arc(el.x, el.y, 5, 0, Math.PI * 2);
+    ctx.fillStyle = '#dc3545'; ctx.fill();
+    ctx.lineWidth = 2; ctx.strokeStyle = '#fff'; ctx.stroke();
+    const txt = opts.label || 'Peak';
+    ctx.font = '600 11px Inter, sans-serif';
+    const w = ctx.measureText(txt).width + 12;
+    let lx = el.x - w / 2, ly = el.y - 26;
+    if (ly < area.top) ly = el.y + 10;
+    if (lx < area.left) lx = area.left;
+    if (lx + w > area.right) lx = area.right - w;
+    ctx.fillStyle = 'rgba(220,53,69,.95)';
+    if (ctx.roundRect) { ctx.beginPath(); ctx.roundRect(lx, ly, w, 18, 4); ctx.fill(); }
+    else ctx.fillRect(lx, ly, w, 18);
+    ctx.fillStyle = '#fff'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillText(txt, lx + 6, ly + 9);
+    ctx.restore();
+  }
+};
+
+// NOTE: The legacy server-side descriptive charts (histChart / monthlyChart /
+// seasonalChart) were Area_Affected-based and are retired. Their live, all-crop,
+// observation-COUNT replacements (dynPestChart / dynMonthlyChart / dynYearlyChart /
+// dynWetDryChart / dynHeatmap) are rendered by analytics_dashboard.js.
+
+// NOTE: The Linear-Regression and SARIMA forecast charts (lrChart / sarimaChart)
+// are now rendered client-side by analytics_dashboard.js from the read-only
+// /api/analytics/crop-modules endpoint, on MONTHLY OBSERVATION FREQUENCY
+// (records/month) for the selected crop — they are no longer drawn here from the
+// legacy server-side Area_Affected data.
+
+// ── Decision-Tree risk outlook (bar) ────────────────────────────────────────
+if ($('dtChart') && dtData && dtData.available) {
+  const sevColor = { 1: '#198754', 2: '#ffc107', 3: '#dc3545' };
+  new Chart($('dtChart'), {
+    type: 'bar',
+    data: { labels: dtData.labels, datasets: [{
+      label: 'Risk level', data: dtData.sev_values, borderRadius: 4, maxBarThickness: 46,
+      backgroundColor: dtData.sev_values.map(function (v) { return sevColor[v] || '#6c757d'; }),
+    }] },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: { label: function (c) {
+          return dtData.sev_labels[c.dataIndex] + ' risk — ' + dtData.pests[c.dataIndex]
+                 + ' (outbreak: ' + dtData.outbreak_flags[c.dataIndex] + ')';
+        } } },
+      },
+      scales: {
+        x: { grid: { display: false } },
+        y: { beginAtZero: true, max: 3, title: { display: true, text: 'Risk level' },
+             ticks: { stepSize: 1, callback: function (v) { return { 1: 'Low', 2: 'Moderate', 3: 'High' }[v] || ''; } } },
+      },
+    },
+  });
+}
+
+// ── Risk distribution donut ──────────────────────────────────────────────────
+if ($('dtDonut') && dtData && dtData.available && dtData.risk_counts) {
+  const rc = dtData.risk_counts;
+  new Chart($('dtDonut'), {
+    type: 'doughnut',
+    data: { labels: ['High', 'Moderate', 'Low'], datasets: [{
+      data: [rc.High || 0, rc.Moderate || 0, rc.Low || 0],
+      backgroundColor: ['#dc3545', '#ffc107', '#198754'], borderColor: '#fff', borderWidth: 2,
+    }] },
+    options: {
+      responsive: true, maintainAspectRatio: false, cutout: '60%',
+      plugins: {
+        legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } },
+        tooltip: { callbacks: { label: function (c) {
+          return c.label + ': ' + c.parsed + ' month' + (c.parsed === 1 ? '' : 's');
+        } } },
+      },
+    },
+  });
+}
+
+// (SARIMA chart is rendered client-side by analytics_dashboard.js — see note above.)
+</script>
+
+<!-- Leaflet (interactive GIS map) — loaded only on this page -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" />
+<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+<!-- Interactive Decision-Support engine (filtering, dynamic charts, GIS, ML outlook) -->
+<script src="{{ url_for('static', filename='js/analytics_dashboard.js') }}"></script>
+<script>
+// Forecast tabs: a Chart.js chart created inside a hidden tab pane measures 0px,
+// so redraw it at its real size the first time its tab is shown. Uses Chart.js v4
+// Chart.getChart(); purely presentational — no data or model logic touched.
+document.querySelectorAll('#forecastTabs button[data-bs-toggle="tab"]').forEach(function (btn) {
+  btn.addEventListener('shown.bs.tab', function () {
+    var id = btn.getAttribute('data-bs-target') === '#pane-sa' ? 'sarimaChart' : 'lrChart';
+    var c = (window.Chart && Chart.getChart) ? Chart.getChart(id) : null;
+    if (c) c.resize();
+  });
+});
+</script>
+{% endblock %}

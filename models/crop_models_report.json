@@ -1,0 +1,449 @@
+{
+  "note": "Mango/Eggplant Random Forests bootstrap the validated expert rules over REAL NASA POWER weather (2014-2024), anchored by real outbreak records. class_weight=balanced preserves natural imbalance. Accuracy reflects fidelity to the documented rules, not independent field validation; models can be re-fit on more real records later.",
+  "feature_cols": [
+    "Month",
+    "temp",
+    "tempmax",
+    "tempmin",
+    "humidity",
+    "rainfall",
+    "temp_range",
+    "humidity_risk",
+    "season",
+    "growth_stage_enc"
+  ],
+  "mango": {
+    "n_rows": 836,
+    "n_real_anchors": 5,
+    "pest_classes": [
+      "Anthracnose",
+      "Fruit Fly",
+      "Mealybugs",
+      "Powdery Mildew",
+      "Sooty Mold"
+    ],
+    "pest_class_counts": {
+      "Anthracnose": 404,
+      "Fruit Fly": 180,
+      "Powdery Mildew": 137,
+      "Sooty Mold": 87,
+      "Mealybugs": 28
+    },
+    "severity_classes": [
+      "Low",
+      "Moderate",
+      "High"
+    ],
+    "pest_model": {
+      "n_train": 668,
+      "n_test": 168,
+      "accuracy": 0.9762,
+      "precision": 0.9767,
+      "recall": 0.9762,
+      "f1_score": 0.9762,
+      "confusion_matrix": [
+        [
+          79,
+          1,
+          1,
+          0,
+          0
+        ],
+        [
+          0,
+          36,
+          0,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          5,
+          0,
+          0
+        ],
+        [
+          0,
+          1,
+          0,
+          27,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          17
+        ]
+      ],
+      "cross_validation": {
+        "available": true,
+        "n_folds": 5,
+        "fold_scores": [
+          0.9821,
+          0.976,
+          0.9701,
+          0.9641,
+          0.9641
+        ],
+        "mean_accuracy": 0.9713,
+        "std": 0.007
+      },
+      "calibration": {
+        "method": "sigmoid",
+        "log_loss_before": 0.1189,
+        "log_loss_after": 0.1148,
+        "brier_before": 0.0466,
+        "brier_after": 0.0406
+      },
+      "feature_importance": [
+        {
+          "feature": "humidity",
+          "importance": 0.2268
+        },
+        {
+          "feature": "season",
+          "importance": 0.1348
+        },
+        {
+          "feature": "tempmax",
+          "importance": 0.1313
+        },
+        {
+          "feature": "Month",
+          "importance": 0.1186
+        },
+        {
+          "feature": "temp",
+          "importance": 0.0911
+        },
+        {
+          "feature": "temp_range",
+          "importance": 0.0806
+        },
+        {
+          "feature": "rainfall",
+          "importance": 0.07
+        },
+        {
+          "feature": "tempmin",
+          "importance": 0.0664
+        },
+        {
+          "feature": "growth_stage_enc",
+          "importance": 0.0565
+        },
+        {
+          "feature": "humidity_risk",
+          "importance": 0.0239
+        }
+      ]
+    },
+    "severity_model": {
+      "n_train": 668,
+      "n_test": 168,
+      "accuracy": 0.994,
+      "precision": 0.9941,
+      "recall": 0.994,
+      "f1_score": 0.9941,
+      "confusion_matrix": [
+        [
+          25,
+          0,
+          0
+        ],
+        [
+          0,
+          60,
+          0
+        ],
+        [
+          0,
+          1,
+          82
+        ]
+      ],
+      "cross_validation": {
+        "available": true,
+        "n_folds": 5,
+        "fold_scores": [
+          1.0,
+          0.9461,
+          0.9641,
+          0.976,
+          0.9701
+        ],
+        "mean_accuracy": 0.9713,
+        "std": 0.0175
+      },
+      "calibration": {
+        "method": "sigmoid",
+        "log_loss_before": 0.0952,
+        "log_loss_after": 0.0658,
+        "brier_before": 0.0362,
+        "brier_after": 0.0212
+      },
+      "feature_importance": [
+        {
+          "feature": "humidity",
+          "importance": 0.3431
+        },
+        {
+          "feature": "tempmax",
+          "importance": 0.164
+        },
+        {
+          "feature": "humidity_risk",
+          "importance": 0.0959
+        },
+        {
+          "feature": "temp",
+          "importance": 0.0954
+        },
+        {
+          "feature": "season",
+          "importance": 0.0737
+        },
+        {
+          "feature": "temp_range",
+          "importance": 0.0603
+        },
+        {
+          "feature": "rainfall",
+          "importance": 0.0592
+        },
+        {
+          "feature": "tempmin",
+          "importance": 0.0434
+        },
+        {
+          "feature": "Month",
+          "importance": 0.0384
+        },
+        {
+          "feature": "growth_stage_enc",
+          "importance": 0.0266
+        }
+      ]
+    }
+  },
+  "eggplant": {
+    "n_rows": 613,
+    "n_real_anchors": 4,
+    "pest_classes": [
+      "Aphids",
+      "Bacterial Wilt",
+      "Cercospora Leaf Spot",
+      "Fruit Borer",
+      "Phomopsis Blight"
+    ],
+    "pest_class_counts": {
+      "Fruit Borer": 238,
+      "Phomopsis Blight": 155,
+      "Cercospora Leaf Spot": 116,
+      "Bacterial Wilt": 68,
+      "Aphids": 36
+    },
+    "severity_classes": [
+      "Low",
+      "Moderate",
+      "High"
+    ],
+    "pest_model": {
+      "n_train": 490,
+      "n_test": 123,
+      "accuracy": 0.9837,
+      "precision": 0.985,
+      "recall": 0.9837,
+      "f1_score": 0.9838,
+      "confusion_matrix": [
+        [
+          7,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          14,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          23,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          48,
+          0
+        ],
+        [
+          0,
+          0,
+          2,
+          0,
+          29
+        ]
+      ],
+      "cross_validation": {
+        "available": true,
+        "n_folds": 5,
+        "fold_scores": [
+          0.9675,
+          0.9837,
+          0.9837,
+          0.9918,
+          0.9672
+        ],
+        "mean_accuracy": 0.9788,
+        "std": 0.0098
+      },
+      "calibration": {
+        "method": "sigmoid",
+        "log_loss_before": 0.0905,
+        "log_loss_after": 0.0972,
+        "brier_before": 0.0337,
+        "brier_after": 0.0244
+      },
+      "feature_importance": [
+        {
+          "feature": "Month",
+          "importance": 0.2063
+        },
+        {
+          "feature": "season",
+          "importance": 0.1305
+        },
+        {
+          "feature": "humidity",
+          "importance": 0.1293
+        },
+        {
+          "feature": "tempmax",
+          "importance": 0.1266
+        },
+        {
+          "feature": "rainfall",
+          "importance": 0.1174
+        },
+        {
+          "feature": "temp",
+          "importance": 0.0906
+        },
+        {
+          "feature": "tempmin",
+          "importance": 0.0629
+        },
+        {
+          "feature": "growth_stage_enc",
+          "importance": 0.0533
+        },
+        {
+          "feature": "temp_range",
+          "importance": 0.0474
+        },
+        {
+          "feature": "humidity_risk",
+          "importance": 0.0358
+        }
+      ]
+    },
+    "severity_model": {
+      "n_train": 490,
+      "n_test": 123,
+      "accuracy": 0.9431,
+      "precision": 0.9463,
+      "recall": 0.9431,
+      "f1_score": 0.9436,
+      "confusion_matrix": [
+        [
+          27,
+          0,
+          1
+        ],
+        [
+          4,
+          62,
+          1
+        ],
+        [
+          0,
+          1,
+          27
+        ]
+      ],
+      "cross_validation": {
+        "available": true,
+        "n_folds": 5,
+        "fold_scores": [
+          0.935,
+          0.9675,
+          0.9675,
+          0.9426,
+          0.9672
+        ],
+        "mean_accuracy": 0.956,
+        "std": 0.0142
+      },
+      "calibration": {
+        "method": "sigmoid",
+        "log_loss_before": 0.1314,
+        "log_loss_after": 0.1465,
+        "brier_before": 0.061,
+        "brier_after": 0.0652
+      },
+      "feature_importance": [
+        {
+          "feature": "season",
+          "importance": 0.1871
+        },
+        {
+          "feature": "humidity",
+          "importance": 0.1832
+        },
+        {
+          "feature": "tempmax",
+          "importance": 0.1734
+        },
+        {
+          "feature": "temp",
+          "importance": 0.0865
+        },
+        {
+          "feature": "Month",
+          "importance": 0.0831
+        },
+        {
+          "feature": "humidity_risk",
+          "importance": 0.0793
+        },
+        {
+          "feature": "rainfall",
+          "importance": 0.0777
+        },
+        {
+          "feature": "temp_range",
+          "importance": 0.0572
+        },
+        {
+          "feature": "tempmin",
+          "importance": 0.0497
+        },
+        {
+          "feature": "growth_stage_enc",
+          "importance": 0.0229
+        }
+      ]
+    }
+  }
+}

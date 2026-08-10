@@ -1,0 +1,180 @@
+# =============================================================================
+# PestDSS Bataan — repository ignore policy
+#
+# Principle: the repository must be able to RUN and be DEFENDED after a clean
+# clone. So the live classifier artifacts, the four registered datasets, the
+# derived GIS layers and all source/docs are COMMITTED. What is excluded is
+# private runtime state, archival duplicates, regenerable output and bulk
+# source material that the committed derivatives already replace.
+#
+# Each block says WHY. Do not add a blanket `models/` or `data/` rule.
+# =============================================================================
+
+# ── Python ───────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.pyd
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+*.egg-info/
+.eggs/
+build/
+dist/
+
+# ── Virtual environments ─────────────────────────────────────────────────────
+.venv/
+venv/
+env/
+ENV/
+.env/
+virtualenv/
+pyvenv.cfg
+
+# ── Secrets and local configuration ──────────────────────────────────────────
+# The app reads PESTDSS_SECRET_KEY, PESTDSS_ADMIN_PASSWORD, PESTDSS_DB_PATH and
+# VISUAL_CROSSING_API_KEY from the environment. Never commit a file holding them.
+.env
+.env.*
+!.env.example
+*.env
+secrets.json
+credentials.json
+*.pem
+*.key
+*.pfx
+.netrc
+
+# ── LIVE DATABASE — private records, never publish ───────────────────────────
+# predictions.db holds real user accounts (password hashes), 113 saved
+# predictions and the full audit log. app/__init__.py :: _init_db() recreates
+# every table and seeds an admin on first run, so a clone works without it.
+predictions.db
+predictions.db-journal
+predictions.db-wal
+predictions.db-shm
+*.sqlite
+*.sqlite3
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Empty historical placeholder; the real database lives at the project root.
+database/
+
+# ── Backups — 145 MB, and they contain copies of the live database ───────────
+# Also holds STALE COPIES OF LIVE MODULES (app/, src/, templates/) from earlier
+# build phases; publishing them invites importing the wrong version.
+# Rejected-upload CSVs land in backups/datasets/<key>/rejected_*.csv.
+backups/
+
+# ── Logs and dev-server capture ──────────────────────────────────────────────
+logs/
+*.log
+flask_stdout.log
+flask_stderr.log
+
+# ── Model version ARCHIVES ───────────────────────────────────────────────────
+# models/versions/<track>_v<ts>/ are byte-identical archival copies of what is
+# already committed in models/. They are addressed through the model_versions
+# table, which is not published (it lives in predictions.db), so on a clean
+# clone they have no runtime role at all — only duplication (~95 MB).
+#
+# EXCEPTION: the forecast packages are kept, for EVERY track (rice, mango,
+# eggplant and any future one following the same forecast_<track>_v<ts> naming).
+# They are ~65-80 KB each, they are the statistical evidence behind the thesis
+# (backtest folds, MASE, candidate comparison, the 60-month forecast), and they
+# are what a reviewer needs to reproduce or reactivate an approved forecast.
+#
+# Committing a package does NOT make it active: activation lives in the
+# forecast_versions table inside the deliberately excluded predictions.db, so a
+# clean clone has no active forecast until an administrator activates one.
+#
+# The leading-underscore names below can never match forecast_*_v* — pytest and
+# the sandbox script prefix their throw-away directories with _pytest_ /
+# _sandbox_ precisely so they stay on the excluded side of this line.
+models/versions/*
+!models/versions/forecast_*_v*/
+
+# Belt and braces: these come AFTER the negation, so they win outright. pytest
+# and the sandbox script nest their forecast runs one level deeper
+# (models/versions/_pytest_<hex>/forecast_rice_v.../), which the negation above
+# cannot reach anyway — but a scratch directory must never be publishable.
+models/versions/_pytest_*/
+models/versions/_sandbox_*/
+models/versions/*/_pytest_*/
+models/versions/*/_sandbox_*/
+
+# ── Model COMPARISON binaries — not runtime, 36 MB ───────────────────────────
+# Read only by src/compare_models.py (an offline study, not an /admin/ml task).
+# The comparison RESULT that the UI shows is models/model_comparison.json, which
+# IS committed. Regenerate the binaries with `python run_rf_pipeline.py`.
+models/pest_model_rf.pkl
+models/severity_model_rf.pkl
+
+# ── Bulk GIS SOURCE material — the derived layers are committed ──────────────
+# static/gis/*.geojson (2 MB, produced by scripts/prepare_gis.py) is what the
+# application actually reads and it IS committed. These shapefiles are the
+# 96 MB DENR/PSA originals behind them, including a single 44 MB .shp.
+# Re-obtain from DENR-MGB / PSA if the flood layers ever need regenerating.
+Addons DATA/bataan flood data/
+Bataan (2)/
+
+# ── Bulk climate-portal downloads — not referenced by any code ───────────────
+# PAGASA CLIMAP / CMIP6 projection bundles (PDF/PNG/XLSX, ~73 MB). The PAGASA
+# evidence actually cited by the project — the municipal and regional monthly
+# CSVs, the NASA POWER daily CSVs and weather_validation_vs_pagasa.csv — is
+# committed and stays in data/raw/weather ds/.
+data/raw/weather ds/climap_download (3)/
+data/raw/weather ds/climap_download (4)/
+
+# ── Private research source data ─────────────────────────────────────────────
+# Un-anonymised field-interview material. The committed
+# data/raw/farmer_interview_dataset.csv carries the same 18 responses with the
+# Interviewee column replaced by neutral labels; the originals stay here, local
+# only. Respondents consented to a thesis interview, not to publication.
+data/raw/_private/
+
+# ── Runtime dataset state ────────────────────────────────────────────────────
+# Written by the Replace & Prepare flow; describes THIS machine's last import.
+# app/datasets.py :: read_state() returns {} when absent, so a clone is fine.
+data/processed/_dataset_state/
+
+# ── Temporary / working files ────────────────────────────────────────────────
+*.tmp
+*.temp
+*.bak
+*.orig
+*.rej
+*~
+.tmp/
+tmp/
+scratch/
+
+# ── IDE and OS metadata ──────────────────────────────────────────────────────
+.vscode/
+.idea/
+*.iml
+*.swp
+*.swo
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+desktop.ini
+$RECYCLE.BIN/
+
+# ── Assistant-local tooling settings ─────────────────────────────────────────
+.claude/settings.local.json
+
+# ── Jupyter ──────────────────────────────────────────────────────────────────
+.ipynb_checkpoints/

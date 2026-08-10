@@ -1,0 +1,51 @@
+{
+  "candidate_specification": "OLS: intercept + t + 11 monthly indicators",
+  "training_period": "January 2014 – December 2026",
+  "training_months": 156,
+  "validation_periods": [
+    "36 – 48",
+    "48 – 60",
+    "60 – 72",
+    "72 – 84",
+    "84 – 96",
+    "96 – 108",
+    "108 – 120",
+    "120 – 132",
+    "132 – 144",
+    "144 – 156"
+  ],
+  "fold_count": 10,
+  "forecast_horizon": 60,
+  "missing_month_treatment": "Calendar months with no record are reindexed to a true zero. A zero-filled month means no record was present in the dataset. It does not prove that no pest activity occurred.",
+  "convergence_status": "Converged",
+  "convergence_warnings": [],
+  "residuals": {
+    "residual_mean": -0.0,
+    "residual_std": 4.0703,
+    "residual_acf1": -0.0123,
+    "aic": null,
+    "n_residuals": 156,
+    "aic_note": "AIC measures in-sample fit with a complexity penalty. It is NOT an out-of-sample accuracy metric and is not used to select the champion.",
+    "r2_insample": 0.3667,
+    "trend_per_month": 0.0167,
+    "specification": "OLS: intercept + t + 11 monthly indicators",
+    "differencing": "None (trend modelled explicitly)"
+  },
+  "backtest_metrics": {
+    "mae": 3.547981601731602,
+    "rmse": 4.373425705904456,
+    "smape": 26.346014256561425,
+    "mase": 0.7469932689813299,
+    "mase_sd": 0.20478051861570556,
+    "coverage80": 0.825,
+    "coverage95": 0.95
+  },
+  "interval_coverage": {
+    "p80": 0.825,
+    "p95": 0.95
+  },
+  "dataset_fingerprint": "7a55c2bd5e864cf6",
+  "series_fingerprint": "d4569b8bb54e19a5",
+  "generated_at": "2026-07-30T22:57:38",
+  "aic_note": "AIC, where shown, measures in-sample fit with a complexity penalty. It is NOT an out-of-sample accuracy metric and was not used to select the champion."
+}

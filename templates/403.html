@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}403 — Access Restricted | Pest DSS{% endblock %}
+
+{% block content %}
+<div class="container py-5">
+  <div class="row justify-content-center">
+    <div class="col-md-6 col-lg-5">
+      <div class="card border-0 shadow-sm text-center fade-rise">
+        <div class="card-body p-5">
+          <i class="bi bi-shield-lock text-warning" style="font-size: 3.5rem;"></i>
+          <h2 class="fw-bold mt-3 mb-2">403 — <span data-i18n="err403-title">Access Restricted</span></h2>
+          <p class="text-muted mb-4" data-i18n="err403-desc">
+            This page is reserved for system administrators of the
+            Municipal Agriculture Office. If you believe you need access,
+            please contact your administrator.
+          </p>
+          <a href="{{ url_for('main.dashboard') }}" class="btn btn-success px-4 fw-semibold">
+            <i class="bi bi-bar-chart-line me-2"></i><span data-i18n="err403-btn">Back to Dashboard</span>
+          </a>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

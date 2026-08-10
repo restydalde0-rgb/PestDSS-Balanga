@@ -1,0 +1,136 @@
+{
+  "note": "Per-crop training envelope of the user-entered inputs. Used ONLY to attach an out-of-distribution reliability warning at inference; the ML model still produces the prediction (no rule override).",
+  "input_features": [
+    "Month",
+    "temp",
+    "tempmax",
+    "tempmin",
+    "humidity",
+    "rainfall"
+  ],
+  "ranges": {
+    "Rice": {
+      "n_rows": 2153,
+      "features": {
+        "Month": {
+          "min": 1.0,
+          "max": 12.0,
+          "p01": 1.0,
+          "p99": 12.0
+        },
+        "temp": {
+          "min": 24.48,
+          "max": 37.98,
+          "p01": 25.28,
+          "p99": 37.23
+        },
+        "tempmax": {
+          "min": 27.0,
+          "max": 43.04,
+          "p01": 27.74,
+          "p99": 41.26
+        },
+        "tempmin": {
+          "min": 21.22,
+          "max": 32.33,
+          "p01": 21.89,
+          "p99": 31.21
+        },
+        "humidity": {
+          "min": 45.02,
+          "max": 97.89,
+          "p01": 47.31,
+          "p99": 96.68
+        },
+        "rainfall": {
+          "min": 0.19,
+          "max": 1342.16,
+          "p01": 4.58,
+          "p99": 1259.98
+        }
+      }
+    },
+    "Mango": {
+      "n_rows": 836,
+      "features": {
+        "Month": {
+          "min": 1.0,
+          "max": 12.0,
+          "p01": 1.0,
+          "p99": 12.0
+        },
+        "temp": {
+          "min": 23.02,
+          "max": 37.93,
+          "p01": 23.73,
+          "p99": 36.58
+        },
+        "tempmax": {
+          "min": 24.52,
+          "max": 42.42,
+          "p01": 26.93,
+          "p99": 40.45
+        },
+        "tempmin": {
+          "min": 19.51,
+          "max": 32.66,
+          "p01": 21.14,
+          "p99": 30.24
+        },
+        "humidity": {
+          "min": 47.8,
+          "max": 97.19,
+          "p01": 55.19,
+          "p99": 94.89
+        },
+        "rainfall": {
+          "min": 1.58,
+          "max": 1347.41,
+          "p01": 4.0,
+          "p99": 1229.23
+        }
+      }
+    },
+    "Eggplant": {
+      "n_rows": 613,
+      "features": {
+        "Month": {
+          "min": 1.0,
+          "max": 12.0,
+          "p01": 1.0,
+          "p99": 12.0
+        },
+        "temp": {
+          "min": 23.02,
+          "max": 37.94,
+          "p01": 24.34,
+          "p99": 36.23
+        },
+        "tempmax": {
+          "min": 25.73,
+          "max": 42.89,
+          "p01": 27.16,
+          "p99": 40.35
+        },
+        "tempmin": {
+          "min": 19.51,
+          "max": 31.33,
+          "p01": 21.75,
+          "p99": 29.81
+        },
+        "humidity": {
+          "min": 45.22,
+          "max": 97.49,
+          "p01": 48.68,
+          "p99": 95.71
+        },
+        "rainfall": {
+          "min": 0.92,
+          "max": 1342.3,
+          "p01": 4.9,
+          "p99": 1208.53
+        }
+      }
+    }
+  }
+}

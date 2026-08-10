@@ -1,0 +1,55 @@
+{
+  "note": "Baseline = current pest_data.csv; candidate = rainfall-anomaly augmentation (build_pest_dataset.py). Identical 80/20 split + 5-fold CV, production DT config. In-memory only; no production artifact written.",
+  "datasets": {
+    "baseline": {
+      "pest_label": {
+        "accuracy": 0.4167,
+        "precision": 0.4137,
+        "recall": 0.4167,
+        "f1_score": 0.402,
+        "rainfall_importance": 0.0173,
+        "cross_validation": {
+          "mean_accuracy": 0.3611,
+          "std": 0.0465
+        }
+      },
+      "severity": {
+        "accuracy": 0.5278,
+        "precision": 0.5495,
+        "recall": 0.5278,
+        "f1_score": 0.5273,
+        "rainfall_importance": 0.0088,
+        "cross_validation": {
+          "mean_accuracy": 0.5222,
+          "std": 0.1
+        }
+      },
+      "cond_mi_rainfall_pest_given_month": 0.0
+    },
+    "candidate": {
+      "pest_label": {
+        "accuracy": 0.6111,
+        "precision": 0.4994,
+        "recall": 0.6111,
+        "f1_score": 0.5386,
+        "rainfall_importance": 0.1285,
+        "cross_validation": {
+          "mean_accuracy": 0.5778,
+          "std": 0.0619
+        }
+      },
+      "severity": {
+        "accuracy": 0.5556,
+        "precision": 0.5722,
+        "recall": 0.5556,
+        "f1_score": 0.5608,
+        "rainfall_importance": 0.3193,
+        "cross_validation": {
+          "mean_accuracy": 0.6278,
+          "std": 0.1133
+        }
+      },
+      "cond_mi_rainfall_pest_given_month": 0.0781
+    }
+  }
+}

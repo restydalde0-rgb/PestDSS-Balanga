@@ -1,0 +1,151 @@
+{% extends "base.html" %}
+{% block title %}Backup &amp; Restore — Pest DSS{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+
+  <!-- Header -->
+  <div class="mb-4 fade-rise">
+    <h2 class="fw-bold mb-1">
+      <i class="bi bi-hdd-stack text-success me-2"></i><span data-i18n="bk-title">Database Backup &amp; Restore</span>
+    </h2>
+    <p class="text-muted mb-0" data-i18n="bk-subtitle">
+      Protect the system database (predictions, user accounts, audit trail, model registry).
+    </p>
+  </div>
+
+  <div class="row g-4 fade-rise-2">
+    <!-- Backup card -->
+    <div class="col-lg-5">
+      <div class="card border-0 shadow-sm h-100">
+        <div class="card-header bg-success text-white py-3">
+          <h5 class="mb-0"><i class="bi bi-cloud-arrow-down me-2"></i><span data-i18n="bk-create-title">Create Backup</span></h5>
+        </div>
+        <div class="card-body p-4">
+          <p class="text-muted small" data-i18n="bk-create-desc">
+            Creates a consistent, timestamped snapshot of the live database and
+            stores it on the server. You can download any backup from the list.
+          </p>
+          <form method="POST" action="{{ url_for('admin.backups_create') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+            <button type="submit" class="btn btn-success w-100 py-2 fw-semibold">
+              <i class="bi bi-database-down me-2"></i><span data-i18n="bk-create-btn">Create Backup Now</span>
+            </button>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    <!-- Restore card -->
+    <div class="col-lg-7">
+      <div class="card border-0 shadow-sm h-100">
+        <div class="card-header bg-warning py-3">
+          <h5 class="mb-0"><i class="bi bi-cloud-arrow-up me-2"></i><span data-i18n="bk-restore-title">Restore Database</span></h5>
+        </div>
+        <div class="card-body p-4">
+          <div class="alert alert-warning d-flex align-items-start gap-2 small">
+            <i class="bi bi-exclamation-triangle-fill mt-1"></i>
+            <span data-i18n="bk-restore-warning">
+              Restoring <strong>replaces the entire live database</strong>.
+              Before anything is replaced, the uploaded file is validated as a
+              healthy SQLite database and a safety backup of the current
+              database is created automatically.
+            </span>
+          </div>
+          <form method="POST" action="{{ url_for('admin.backups_restore') }}"
+                enctype="multipart/form-data" id="restoreForm">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+            <div class="mb-3">
+              <label class="form-label fw-semibold" data-i18n="bk-restore-file">Backup file (.db)</label>
+              <input type="file" class="form-control" name="file" accept=".db" required id="restoreFile" />
+            </div>
+            <button type="button" class="btn btn-warning w-100 py-2 fw-semibold"
+                    data-bs-toggle="modal" data-bs-target="#restoreConfirmModal">
+              <i class="bi bi-arrow-counterclockwise me-2"></i><span data-i18n="bk-restore-btn">Restore Database…</span>
+            </button>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Backup history -->
+  <div class="card border-0 shadow-sm mt-4 fade-rise-3">
+    <div class="card-header bg-white py-3">
+      <h5 class="mb-0 fw-bold"><i class="bi bi-clock-history text-success me-2"></i><span data-i18n="bk-history-title">Backup History</span></h5>
+    </div>
+    <div class="card-body p-0">
+      {% if backups %}
+      <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0 small">
+          <thead class="table-light">
+            <tr>
+              <th class="ps-3" data-i18n="bk-th-file">Filename</th>
+              <th data-i18n="bk-th-date">Created</th>
+              <th data-i18n="bk-th-size">Size</th>
+              <th class="text-end pe-3" data-i18n="users-th-actions">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for b in backups %}
+            <tr>
+              <td class="ps-3"><i class="bi bi-file-earmark-zip text-muted me-2"></i>{{ b.filename }}</td>
+              <td class="text-muted">{{ b.created }}</td>
+              <td class="text-muted">{{ b.size_kb }} KB</td>
+              <td class="text-end pe-3">
+                <a href="{{ url_for('admin.backups_download', filename=b.filename) }}"
+                   class="btn btn-outline-success btn-sm">
+                  <i class="bi bi-download me-1"></i><span data-i18n="bk-btn-download">Download</span>
+                </a>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <div class="text-center text-muted py-5">
+        <i class="bi bi-inbox display-4 opacity-25 d-block mb-2"></i>
+        <span data-i18n="bk-empty">No backups yet. Create your first backup above.</span>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+<!-- ── Restore confirmation modal ── -->
+<div class="modal fade" id="restoreConfirmModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-0 shadow">
+      <div class="modal-header bg-danger text-white border-0">
+        <h5 class="modal-title fw-bold"><i class="bi bi-exclamation-octagon me-2"></i><span data-i18n="bk-confirm-title">Confirm Database Restore</span></h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body px-4">
+        <p class="mb-2" data-i18n="bk-confirm-msg">
+          You are about to replace the live database with the uploaded file.
+          All current predictions, accounts and logs will be replaced by the
+          contents of the backup.
+        </p>
+        <p class="text-muted small mb-3" data-i18n="bk-confirm-note">
+          A safety backup of the current database is created automatically first.
+          If the backup predates the login system, missing tables are recreated
+          and the default administrator account is restored.
+        </p>
+        <label class="form-label fw-semibold small" data-i18n="bk-confirm-type">Type <strong>RESTORE</strong> to confirm:</label>
+        <input type="text" class="form-control" id="restoreConfirmInput" autocomplete="off" />
+      </div>
+      <div class="modal-footer border-top bg-light">
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal" data-i18n="btn-cancel">Cancel</button>
+        <button type="button" class="btn btn-danger btn-sm px-4 fw-semibold" id="restoreConfirmBtn" disabled>
+          <i class="bi bi-arrow-counterclockwise me-1"></i><span data-i18n="bk-confirm-submit">Restore Now</span>
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/admin_backups.js') }}"></script>
+{% endblock %}

@@ -1,0 +1,415 @@
+{% extends "base.html" %}
+{% from "partials/workflow.html" import workflow_map %}
+{% block title %}ML Management — Pest DSS{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+
+  <!-- Header -->
+  <div class="mb-4 fade-rise d-flex flex-wrap justify-content-between align-items-start gap-2">
+    <div>
+      <h2 class="fw-bold mb-1">
+        <i class="bi bi-cpu-fill text-success me-2"></i><span data-i18n="ml-title">Machine Learning Management</span>
+      </h2>
+      <p class="text-muted mb-0" data-i18n="ml-subtitle">
+        Train the prediction models from the imported datasets, watch each run as it happens,
+        and keep a version history you can compare. Every run reuses the repository's own
+        pipeline scripts — no training logic is duplicated here.
+      </p>
+    </div>
+    <a class="btn btn-outline-success btn-sm text-nowrap" href="{{ url_for('admin.model_understanding_page') }}">
+      <i class="bi bi-diagram-2 me-1"></i><span data-i18n="nav-model">Model Understanding</span>
+    </a>
+  </div>
+
+  {{ workflow_map('train') }}
+
+  <!-- ══════════════ Run Console (live execution panel) ══════════════ -->
+  <div class="card border-0 shadow-sm mb-4 d-none" id="runConsole">
+    <div class="card-header bg-dark text-light py-3">
+      <div class="d-flex flex-wrap align-items-center gap-3">
+        <i class="bi bi-terminal-fill text-success fs-5"></i>
+        <h5 class="fw-bold mb-0 text-light" id="rcTitle">—</h5>
+        <span class="badge" id="rcStatus">Idle</span>
+        <span class="text-secondary small" id="rcMeta"></span>
+        <span class="ms-auto font-monospace text-warning" id="rcTimer" title="Execution time">
+          <i class="bi bi-stopwatch me-1"></i>00:00
+        </span>
+      </div>
+    </div>
+    <div class="card-body p-4">
+      <!-- progress -->
+      <div class="d-flex justify-content-between align-items-center mb-1">
+        <span class="small text-muted" id="rcStepLabel" data-i18n="ml-waiting">Waiting for output…</span>
+        <span class="small text-muted" id="rcStepCount"></span>
+      </div>
+      <div class="progress mb-4 ml-progress">
+        <div class="progress-bar progress-bar-striped progress-bar-animated bg-success"
+             id="rcProgressBar" role="progressbar"></div>
+      </div>
+
+      <div class="row g-4">
+        <!-- step timeline -->
+        <div class="col-lg-4">
+          <h6 class="fw-bold text-muted small text-uppercase mb-3">
+            <i class="bi bi-list-check me-1"></i><span data-i18n="ml-steps-title">Execution Steps</span>
+          </h6>
+          <ul class="list-unstyled mb-0 ml-steps" id="rcSteps"></ul>
+        </div>
+        <!-- live console -->
+        <div class="col-lg-8">
+          <div class="d-flex align-items-center gap-2 mb-2">
+            <h6 class="fw-bold text-muted small text-uppercase mb-0">
+              <i class="bi bi-terminal me-1"></i><span data-i18n="ml-console-title">Live Console</span>
+            </h6>
+            <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2 ms-auto"
+                    id="rcAutoscroll" aria-pressed="true">
+              <i class="bi bi-arrow-down-square me-1"></i><span data-i18n="ml-autoscroll">Auto-scroll</span>
+            </button>
+            <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2"
+                    data-bs-toggle="collapse" data-bs-target="#rcLogWrap">
+              <i class="bi bi-chevron-expand me-1"></i><span data-i18n="ml-collapse-log">Collapse</span>
+            </button>
+          </div>
+          <div class="collapse show" id="rcLogWrap">
+            <pre class="ml-console mb-0" id="rcLog" aria-live="polite"></pre>
+          </div>
+        </div>
+      </div>
+
+      <!-- failure alert (filled by JS) -->
+      <div class="alert alert-danger d-none mt-4 mb-0" id="rcError"></div>
+    </div>
+  </div>
+
+  <!-- ══════════════ Run Results (real outputs, filled by JS) ══════════════ -->
+  <div class="card border-0 shadow-sm mb-4 d-none" id="resultsPanel">
+    <div class="card-header bg-white py-3 d-flex flex-wrap align-items-center gap-2">
+      <h5 class="mb-0 fw-bold">
+        <i class="bi bi-box-seam text-success me-2"></i><span data-i18n="ml-results-title">Run Results</span>
+      </h5>
+      <span class="badge bg-success-subtle text-success border border-success d-none" id="resVerified">
+        <i class="bi bi-patch-check-fill me-1"></i><span data-i18n="ml-verified">Outputs verified</span>
+      </span>
+      <span class="text-muted small ms-auto" id="resFinishedAt"></span>
+    </div>
+    <div class="card-body p-4">
+      <!-- summary chips -->
+      <div class="d-flex flex-wrap gap-2 mb-4" id="resSummary"></div>
+      <!-- task-specific content -->
+      <div id="resBody"></div>
+    </div>
+  </div>
+
+  <!-- Last result banner (server-rendered for page loads after a finished run) -->
+  <div id="lastResultSlot">
+    {% if job.last_result and not job.running %}
+    <div class="alert {{ 'alert-success' if job.last_result.status == 'Success' else 'alert-danger' }} d-flex flex-wrap align-items-center gap-2 fade-rise-2">
+      <i class="bi {{ 'bi-check-circle-fill' if job.last_result.status == 'Success' else 'bi-x-circle-fill' }}"></i>
+      <div>
+        <strong>{{ job.last_result.label }}</strong> — {{ job.last_result.status }}
+        ({{ job.last_result.finished_at }}){% if job.last_result.detail %} · {{ job.last_result.detail }}{% endif %}
+      </div>
+      {% if job.last_result.status == 'Success' %}
+      <button type="button" class="btn btn-outline-success btn-sm ms-auto" id="viewLastRunBtn"
+              data-task="{{ job.last_result.task }}">
+        <i class="bi bi-eye me-1"></i><span data-i18n="ml-view-last">View Results</span>
+      </button>
+      {% endif %}
+    </div>
+    {% endif %}
+  </div>
+
+  <!-- ══════════════ Model Training — the everyday workflow ══════════════
+       ONE button per model track. Each button runs the single mlops task that
+       already trains every sub-model in that track, re-evaluates it and archives
+       a version, so there is never a second button to hunt for. The individual
+       pipeline steps live in Advanced / Developer Tools further down. -->
+  {% set model_style = {
+       'Active':          ('success', 'bi-check-circle-fill'),
+       'Needs Retraining':('warning', 'bi-arrow-repeat'),
+       'Training':        ('info',    'bi-hourglass-split'),
+       'Training Failed': ('danger',  'bi-x-circle-fill')
+     } %}
+  {% set ds_style = {
+       'Current':          ('secondary','bi-check2-circle'),
+       'Ready to Retrain': ('warning',  'bi-arrow-repeat'),
+       'Validation Failed':('danger',   'bi-x-octagon'),
+       'Ready for Analytics':('primary','bi-graph-up')
+     } %}
+
+  {# Shared tile shell. The caller supplies the sub-model lines, which are placed
+     OUTSIDE [data-readiness-datasets] on purpose: the poll handler empties that
+     container every second, so anything static inside it would vanish. #}
+  {% macro train_tile(track, title, task, train_label, retrain_label, footnote) %}
+  {% set rd = readiness[track] %}
+  {% set mstyle = model_style.get(rd.model_status, ('secondary','bi-question-circle')) %}
+  <div class="col-md-6">
+    <div class="border rounded p-3 h-100 d-flex flex-column" data-readiness-track="{{ track }}">
+      <div class="d-flex align-items-center gap-2 mb-2">
+        <h6 class="fw-bold mb-0">{{ title|safe }}</h6>
+        <span class="badge bg-{{ mstyle[0] }}-subtle text-{{ mstyle[0] }} border border-{{ mstyle[0] }} ms-auto"
+              data-readiness-model>
+          <i class="bi {{ mstyle[1] }} me-1"></i>{{ rd.model_status }}
+        </span>
+      </div>
+
+      <ul class="list-unstyled small text-muted mb-3 ms-1">{{ caller() }}</ul>
+
+      <div class="d-flex flex-wrap gap-2 mb-3" data-readiness-datasets>
+        {% for d in rd.datasets %}
+        {% set dstyle = ds_style.get(d.status, ('secondary','bi-check2-circle')) %}
+        <span class="badge bg-{{ dstyle[0] }}-subtle text-{{ dstyle[0] }} border border-{{ dstyle[0] }}">
+          {{ d.label.split(' ')[0] }}: <i class="bi {{ dstyle[1] }} mx-1"></i>{{ d.status }}
+        </span>
+        {% endfor %}
+      </div>
+
+      <form method="POST" action="{{ url_for('admin.ml_run', task=task) }}"
+            class="mt-auto ml-run-form" data-task="{{ task }}" data-label="{{ train_label }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+        {# data-train-label / data-retrain-label are the single source for BOTH the
+           server's first paint and the live repaint in admin_ml.js. #}
+        <button type="submit"
+                class="btn btn-sm w-100 fw-semibold ml-run-btn {{ 'btn-warning' if rd.needs_retrain else 'btn-outline-success' }}"
+                data-train-label="{{ train_label }}" data-retrain-label="{{ retrain_label }}"
+                {% if job.running %}disabled{% endif %}>
+          <i class="bi bi-cpu me-1"></i>{{ retrain_label if rd.needs_retrain else train_label }}
+        </button>
+      </form>
+      <p class="text-muted small mb-0 mt-2">{{ footnote }}</p>
+    </div>
+  </div>
+  {% endmacro %}
+
+  <div class="card border-0 shadow-sm mb-4 fade-rise-2" id="readinessCard">
+    <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <h5 class="mb-0 fw-bold"><i class="bi bi-cpu text-success me-2"></i><span data-i18n="ml-workflow-title">Model Training</span></h5>
+      <a class="btn btn-outline-secondary btn-sm text-nowrap" href="{{ url_for('admin.datasets_page') }}">
+        <i class="bi bi-database me-1"></i><span data-i18n="ml-open-datasets">Open Dataset Management</span>
+      </a>
+    </div>
+    <div class="card-body p-4">
+      <p class="text-muted small mb-3" data-i18n="ml-workflow-sub">
+        Datasets are validated, cleaned and prepared automatically when they are imported in
+        Dataset Management. Once a dataset is marked <strong>Ready to Retrain</strong>, one
+        button here trains every model that dataset feeds, evaluates them, and archives a new
+        version. There is no second step.
+      </p>
+      <div class="row g-3" id="readinessGrid" data-readiness-grid>
+
+        {% call train_tile('rice', 'Rice Prediction Models', 'train_rice',
+                           'Train Rice Prediction Models', 'Retrain Rice Prediction Models',
+                           'Trains both models, re-evaluates them, and archives a new version — in one step.') %}
+          <li>
+            <i class="bi bi-dot"></i><span data-i18n="result-pd-method-pest">Pest Model</span>
+            — <span class="fw-semibold text-body">{{ algos.rice.pest|algorithm_name or 'Unknown' }}</span>
+          </li>
+          <li>
+            <i class="bi bi-dot"></i><span data-i18n="result-pd-method-severity">Severity Model</span>
+            — <span class="fw-semibold text-body">{{ algos.rice.severity|algorithm_name or 'Unknown' }}</span>
+          </li>
+        {% endcall %}
+
+        {# Title is rendered with |safe (entity), the button labels are not (plain &). #}
+        {% call train_tile('crops', 'Mango &amp; Eggplant Prediction Models', 'train_crops',
+                           'Train Mango & Eggplant Models', 'Retrain Mango & Eggplant Models',
+                           'Both crops are trained by the same script, so they are retrained together.') %}
+          {% set mu = algos.mango %}{% set eu = algos.eggplant %}
+          {% if mu.uniform and eu.uniform and mu.pest == eu.pest %}
+          <li>
+            <i class="bi bi-dot"></i><span data-i18n="result-pd-method-pest">Pest Model</span> &amp;
+            <span data-i18n="result-pd-method-severity">Severity Model</span>
+            — <span class="fw-semibold text-body">{{ mu.pest|algorithm_name }}</span>
+          </li>
+          {% else %}
+          <li><i class="bi bi-dot"></i>Mango — <span class="fw-semibold text-body">{{ mu.combined or 'Unknown' }}</span></li>
+          <li><i class="bi bi-dot"></i>Eggplant — <span class="fw-semibold text-body">{{ eu.combined or 'Unknown' }}</span></li>
+          {% endif %}
+        {% endcall %}
+
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════════ Current model metrics ══════════════ -->
+  <div class="card border-0 shadow-sm mb-4 fade-rise-2" id="metricsCard">
+    <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <h5 class="mb-0 fw-bold"><i class="bi bi-clipboard-data text-success me-2"></i><span data-i18n="ml-metrics-title">Current Model Performance</span></h5>
+      <div class="text-muted small">
+        <span data-i18n="ml-last-trained">Last trained</span> —
+        Rice: <span class="fw-semibold" id="ltRice">{{ last_trained.rice }}</span> ·
+        Mango &amp; Eggplant: <span class="fw-semibold" id="ltCrops">{{ last_trained.crops }}</span>
+      </div>
+    </div>
+    <div class="card-body p-0">
+      <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0 small">
+          <thead class="table-light">
+            <tr>
+              <th class="ps-3" data-i18n="ml-th-model">Model</th>
+              <th data-i18n="ml-th-accuracy">Accuracy</th>
+              <th data-i18n="ml-th-precision">Precision</th>
+              <th data-i18n="ml-th-recall">Recall</th>
+              <th data-i18n="ml-th-f1">F1 Score</th>
+              <th data-i18n="ml-th-cv">Cross-Validation</th>
+            </tr>
+          </thead>
+          <tbody id="metricsTbody">
+            {% for name, m in metrics %}
+            <tr>
+              <td class="ps-3 fw-semibold">{{ name }}</td>
+              <td>{{ '%.1f%%'|format(m.accuracy * 100) if m.accuracy is not none else '—' }}</td>
+              <td>{{ '%.1f%%'|format(m.precision * 100) if m.precision is not none else '—' }}</td>
+              <td>{{ '%.1f%%'|format(m.recall * 100) if m.recall is not none else '—' }}</td>
+              <td>{{ '%.1f%%'|format(m.f1 * 100) if m.f1 is not none else '—' }}</td>
+              <td>
+                {% if m.cv_mean is not none %}
+                {{ '%.1f%%'|format(m.cv_mean * 100) }}{% if m.cv_std is not none %} <span class="text-muted">± {{ '%.1f'|format(m.cv_std * 100) }}</span>{% endif %}
+                {% else %}—{% endif %}
+              </td>
+            </tr>
+            {% else %}
+            <tr><td colspan="6" class="text-center text-muted py-4" data-i18n="ml-no-metrics">No evaluation reports found. Run the pipeline first.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════════ Model versions ══════════════ -->
+  <div class="card border-0 shadow-sm fade-rise-3" id="versionsCard">
+    <div class="card-header bg-white py-3 d-flex align-items-center gap-2">
+      <h5 class="mb-0 fw-bold"><i class="bi bi-layers text-success me-2"></i><span data-i18n="ml-versions-title">Model Version History</span></h5>
+      <span class="small text-success fw-semibold d-none" id="versionAnim"></span>
+    </div>
+    <div class="card-body p-0">
+      <div class="table-responsive {% if not versions %}d-none{% endif %}" id="versionsTableWrap">
+        <table class="table table-hover align-middle mb-0 small">
+          <thead class="table-light">
+            <tr>
+              <th class="ps-3" data-i18n="ml-th-version">Version</th>
+              <th data-i18n="ml-th-track">Models</th>
+              <th data-i18n="ml-th-date">Trained</th>
+              <th data-i18n="ml-th-by">Trained By</th>
+              <th data-i18n="ml-th-metrics">Key Metrics (accuracy)</th>
+              <th data-i18n="ml-th-status">Status</th>
+            </tr>
+          </thead>
+          <tbody id="versionsTbody">
+            {% for v in versions %}
+            <tr>
+              <td class="ps-3"><code class="small">{{ v.version_label }}</code></td>
+              <td>
+                {% if v.track == 'rice' %}
+                <span class="badge bg-success-subtle text-success border border-success">Rice ({{ algos.rice.badge or '—' }})</span>
+                {% else %}
+                <span class="badge bg-warning-subtle text-warning border border-warning">Mango &amp; Eggplant ({{ algos.mango.badge or '—' }})</span>
+                {% endif %}
+              </td>
+              <td class="text-muted">{{ v.created_at }}</td>
+              <td><i class="bi bi-person-fill text-muted me-1"></i>{{ v.trained_by or '—' }}</td>
+              <td class="text-muted">
+                {% set parts = [] %}
+                {% for group, mm in v.metrics.items() %}
+                  {% for sub, m in mm.items() %}
+                    {% if m.accuracy is not none %}
+                      {% set _ = parts.append(group ~ ' ' ~ sub ~ ': ' ~ '%.1f%%'|format(m.accuracy * 100)) %}
+                    {% endif %}
+                  {% endfor %}
+                {% endfor %}
+                {{ parts|join(' · ') if parts else '—' }}
+              </td>
+              <td>
+                {% if v.active %}
+                <span class="badge bg-success" data-i18n="ml-active">Active</span>
+                {% else %}
+                <span class="badge bg-secondary-subtle text-secondary border border-secondary" data-i18n="ml-archived">Archived</span>
+                {% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <div class="text-center text-muted py-5 {% if versions %}d-none{% endif %}" id="versionsEmpty">
+        <i class="bi bi-layers display-4 opacity-25 d-block mb-2"></i>
+        <span data-i18n="ml-versions-empty">No archived versions yet. Versions are recorded automatically after each successful training run.</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════════ Advanced / Developer Tools ══════════════
+       The individual CRISP-DM pipeline steps. Collapsed because a normal
+       retrain needs NONE of them — Train … above already runs training and
+       evaluation and archives a version. The cards are server-rendered inside
+       the collapse (never injected by JS) so their run forms stay wired to the
+       live console exactly like every other run control on this page. -->
+  <div class="card border-0 shadow-sm mb-4 fade-rise-3" id="advancedCard">
+    <div class="card-header bg-white py-2">
+      <button class="btn btn-link text-decoration-none text-body fw-bold w-100 text-start d-flex align-items-center gap-2 py-2 collapsed"
+              type="button" data-bs-toggle="collapse" data-bs-target="#advancedTools"
+              aria-expanded="false" aria-controls="advancedTools" id="advancedToggle">
+        <i class="bi bi-tools text-success"></i>
+        <span data-i18n="ml-advanced-title">Advanced / Developer Tools</span>
+        <i class="bi bi-chevron-down ms-auto small ml-adv-chevron"></i>
+      </button>
+    </div>
+    <div class="collapse" id="advancedTools">
+      <div class="card-body p-4 pt-3">
+        <p class="text-muted small mb-3" data-i18n="ml-advanced-sub">
+          Individual pipeline steps for development and troubleshooting. You do
+          <strong>not</strong> need any of these for a normal retrain — use Model Training above.
+        </p>
+        <div class="row g-3">
+          {% for key, t in advanced_tasks %}
+          <div class="col-md-6 col-xl-3">
+            <div class="card border h-100 ml-op-card" data-task="{{ key }}">
+              <div class="card-body p-3 d-flex flex-column">
+                <div class="d-flex align-items-center gap-2 mb-2">
+                  <i class="bi {{ t.icon }} fs-5 text-success"></i>
+                  <h6 class="fw-bold mb-0 small">{{ t.label }}</h6>
+                </div>
+                <p class="text-muted small mb-2">{{ t.description }}</p>
+                <p class="text-muted small mb-2"><i class="bi bi-file-code me-1"></i><code class="small">{{ t.script }}</code></p>
+                {% if key == 'eda' %}
+                <p class="small mb-2">
+                  <i class="bi bi-arrow-right-short"></i>
+                  <a href="{{ url_for('admin.eda_page') }}" data-i18n="ml-eda-crosslink">For interactive exploration, use Data Understanding</a>
+                </p>
+                {% endif %}
+                {% if t.warning %}
+                <div class="alert alert-warning py-2 px-3 small mb-2">
+                  <i class="bi bi-exclamation-triangle me-1"></i>{{ t.warning }}
+                </div>
+                {% endif %}
+                <form method="POST" action="{{ url_for('admin.ml_run', task=key) }}"
+                      class="mt-auto ml-run-form" data-task="{{ key }}" data-label="{{ t.label }}">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+                  <button type="submit" class="btn btn-outline-success btn-sm w-100 fw-semibold ml-run-btn"
+                          data-rest-label="Run" {% if job.running %}disabled{% endif %}>
+                    <i class="bi bi-play-fill me-1"></i><span data-i18n="ml-run-btn">Run</span>
+                  </button>
+                </form>
+              </div>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Initial job state for the page script (data island — never executed). -->
+<script type="application/json" id="ml-init-data">{{ job | tojson }}</script>
+<!-- Live algorithm names, so JS-rendered labels match the server-rendered ones
+     instead of hardcoding a second (and third) copy. Separate island: the shape
+     of #ml-init-data is read directly by the mid-run reattach and must not move. -->
+<script type="application/json" id="ml-algo-data">{{ algos | tojson }}</script>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/admin_ml.js') }}"></script>
+{% endblock %}

@@ -1,0 +1,272 @@
+{% extends "base.html" %}
+{% block title %}User Management — Pest DSS{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+
+  <!-- Header -->
+  <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2 fade-rise">
+    <div>
+      <h2 class="fw-bold mb-1">
+        <i class="bi bi-people-fill text-success me-2"></i><span data-i18n="users-title">User Management</span>
+      </h2>
+      <p class="text-muted mb-0" data-i18n="users-subtitle">
+        Manage system accounts for the Municipal Agriculture Office.
+      </p>
+    </div>
+    <button class="btn btn-success fw-semibold" data-bs-toggle="modal" data-bs-target="#addUserModal">
+      <i class="bi bi-person-plus me-2"></i><span data-i18n="users-add-btn">Add User</span>
+    </button>
+  </div>
+
+  <!-- KPI strip -->
+  <div class="row g-3 mb-4 fade-rise-2">
+    <div class="col-4">
+      <div class="insight-card h-100">
+        <div class="insight-icon text-success"><i class="bi bi-people"></i></div>
+        <div class="insight-value">{{ stats.total }}</div>
+        <div class="insight-label" data-i18n="users-kpi-total">Total Accounts</div>
+      </div>
+    </div>
+    <div class="col-4">
+      <div class="insight-card h-100">
+        <div class="insight-icon text-success"><i class="bi bi-person-check"></i></div>
+        <div class="insight-value">{{ stats.active }}</div>
+        <div class="insight-label" data-i18n="users-kpi-active">Active</div>
+      </div>
+    </div>
+    <div class="col-4">
+      <div class="insight-card h-100">
+        <div class="insight-icon text-warning"><i class="bi bi-shield-check"></i></div>
+        <div class="insight-value">{{ stats.admins }}</div>
+        <div class="insight-label" data-i18n="users-kpi-admins">Administrators</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Users table -->
+  <div class="card border-0 shadow-sm fade-rise-3">
+    <div class="card-body p-0">
+      <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0 small">
+          <thead class="table-light">
+            <tr>
+              <th class="ps-3" data-i18n="users-th-fullname">Full Name</th>
+              <th data-i18n="users-th-username">Username</th>
+              <th data-i18n="users-th-role">Role</th>
+              <th data-i18n="users-th-status">Status</th>
+              <th data-i18n="users-th-created">Created</th>
+              <th class="text-end pe-3" data-i18n="users-th-actions">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for u in users %}
+            {% set is_self = u.id == current_user.id %}
+            <tr>
+              <td class="ps-3 fw-semibold">
+                {{ u.fullname }}
+                {% if is_self %}<span class="badge bg-info-subtle text-info border border-info ms-1" data-i18n="users-you">You</span>{% endif %}
+              </td>
+              <td><i class="bi bi-person-fill text-muted me-1"></i>{{ u.username }}</td>
+              <td>
+                {% if u.role == 'admin' %}
+                <span class="badge bg-success-subtle text-success border border-success" data-i18n="role-admin">Administrator</span>
+                {% else %}
+                <span class="badge bg-secondary-subtle text-secondary border border-secondary" data-i18n="role-user">Agriculture Staff</span>
+                {% endif %}
+              </td>
+              <td>
+                {% if u.status == 'active' %}
+                <span class="badge bg-success-subtle text-success border border-success" data-i18n="users-status-active">Active</span>
+                {% else %}
+                <span class="badge bg-danger-subtle text-danger border border-danger" data-i18n="users-status-inactive">Inactive</span>
+                {% endif %}
+              </td>
+              <td class="text-muted">{{ u.created_at }}</td>
+              <td class="text-end pe-3">
+                <div class="btn-group btn-group-sm" role="group">
+                  <button class="btn btn-outline-success user-edit-btn"
+                          data-user-id="{{ u.id }}" data-fullname="{{ u.fullname }}"
+                          data-username="{{ u.username }}" data-role="{{ u.role }}"
+                          data-is-self="{{ 1 if is_self else 0 }}"
+                          title="Edit user">
+                    <i class="bi bi-pencil"></i>
+                  </button>
+                  <button class="btn btn-outline-warning user-reset-btn"
+                          data-user-id="{{ u.id }}" data-username="{{ u.username }}"
+                          title="Reset password">
+                    <i class="bi bi-key"></i>
+                  </button>
+                  <button class="btn btn-outline-secondary user-toggle-btn"
+                          data-user-id="{{ u.id }}" data-username="{{ u.username }}"
+                          data-status="{{ u.status }}"
+                          {% if is_self %}disabled title="You cannot deactivate your own account"
+                          {% else %}title="{{ 'Deactivate' if u.status == 'active' else 'Reactivate' }} user"{% endif %}>
+                    <i class="bi {{ 'bi-person-dash' if u.status == 'active' else 'bi-person-check' }}"></i>
+                  </button>
+                  <button class="btn btn-outline-danger user-delete-btn"
+                          data-user-id="{{ u.id }}" data-username="{{ u.username }}"
+                          {% if is_self %}disabled title="You cannot delete your own account"
+                          {% else %}title="Delete user"{% endif %}>
+                    <i class="bi bi-trash"></i>
+                  </button>
+                </div>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ── Add User Modal ── -->
+<div class="modal fade" id="addUserModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-0 shadow">
+      <form method="POST" action="{{ url_for('admin.users_add') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+        <div class="modal-header bg-success text-white border-0">
+          <h5 class="modal-title fw-bold"><i class="bi bi-person-plus me-2"></i><span data-i18n="users-add-title">Add New User</span></h5>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body p-4">
+          <div class="mb-3">
+            <label class="form-label fw-semibold" data-i18n="users-f-fullname">Full Name</label>
+            <input type="text" class="form-control" name="fullname" required />
+          </div>
+          <div class="mb-3">
+            <label class="form-label fw-semibold" data-i18n="users-f-username">Username</label>
+            <input type="text" class="form-control" name="username" autocomplete="off" required />
+          </div>
+          <div class="mb-3">
+            <label class="form-label fw-semibold" data-i18n="users-f-password">Password</label>
+            <input type="password" class="form-control" name="password" minlength="6" autocomplete="new-password" required />
+            <div class="form-text" data-i18n="users-f-password-hint">At least 6 characters.</div>
+          </div>
+          <div class="mb-1">
+            <label class="form-label fw-semibold" data-i18n="users-f-role">Role</label>
+            <select class="form-select" name="role">
+              <option value="user" selected>Agriculture Staff (User)</option>
+              <option value="admin">Administrator</option>
+            </select>
+          </div>
+        </div>
+        <div class="modal-footer border-top bg-light">
+          <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal" data-i18n="btn-cancel">Cancel</button>
+          <button type="submit" class="btn btn-success btn-sm px-4 fw-semibold" data-i18n="users-add-submit">Create User</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- ── Edit User Modal (shared, populated by JS) ── -->
+<div class="modal fade" id="editUserModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-0 shadow">
+      <form method="POST" id="editUserForm" action="">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+        <div class="modal-header bg-success text-white border-0">
+          <h5 class="modal-title fw-bold"><i class="bi bi-pencil me-2"></i><span data-i18n="users-edit-title">Edit User</span> — <span id="editUserName"></span></h5>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body p-4">
+          <div class="mb-3">
+            <label class="form-label fw-semibold" data-i18n="users-f-fullname">Full Name</label>
+            <input type="text" class="form-control" name="fullname" id="editFullname" required />
+          </div>
+          <div class="mb-1">
+            <label class="form-label fw-semibold" data-i18n="users-f-role">Role</label>
+            <select class="form-select" name="role" id="editRole">
+              <option value="user">Agriculture Staff (User)</option>
+              <option value="admin">Administrator</option>
+            </select>
+            <div class="form-text d-none" id="editRoleSelfNote" data-i18n="users-edit-self-note">You cannot change your own role.</div>
+          </div>
+        </div>
+        <div class="modal-footer border-top bg-light">
+          <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal" data-i18n="btn-cancel">Cancel</button>
+          <button type="submit" class="btn btn-success btn-sm px-4 fw-semibold" data-i18n="btn-save">Save Changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- ── Reset Password Modal (shared) ── -->
+<div class="modal fade" id="resetPwModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-0 shadow">
+      <form method="POST" id="resetPwForm" action="">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+        <div class="modal-header bg-warning border-0">
+          <h5 class="modal-title fw-bold"><i class="bi bi-key me-2"></i><span data-i18n="users-reset-title">Reset Password</span> — <span id="resetPwName"></span></h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body p-4">
+          <div class="mb-1">
+            <label class="form-label fw-semibold" data-i18n="users-f-newpassword">New Password</label>
+            <input type="password" class="form-control" name="password" minlength="6" autocomplete="new-password" required />
+            <div class="form-text" data-i18n="users-f-password-hint">At least 6 characters.</div>
+          </div>
+        </div>
+        <div class="modal-footer border-top bg-light">
+          <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal" data-i18n="btn-cancel">Cancel</button>
+          <button type="submit" class="btn btn-warning btn-sm px-4 fw-semibold" data-i18n="users-reset-submit">Reset Password</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- ── Toggle Status Modal (shared) ── -->
+<div class="modal fade" id="toggleUserModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-0 shadow">
+      <form method="POST" id="toggleUserForm" action="">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+        <div class="modal-header border-0">
+          <h5 class="modal-title fw-bold"><i class="bi bi-person-dash me-2"></i><span id="toggleUserTitle" data-i18n="users-toggle-title">Change Account Status</span></h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body px-4">
+          <p class="mb-0" id="toggleUserMsg"></p>
+        </div>
+        <div class="modal-footer border-top bg-light">
+          <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal" data-i18n="btn-cancel">Cancel</button>
+          <button type="submit" class="btn btn-secondary btn-sm px-4 fw-semibold" id="toggleUserSubmit" data-i18n="btn-confirm">Confirm</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- ── Delete User Modal (shared) ── -->
+<div class="modal fade" id="deleteUserModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-0 shadow">
+      <form method="POST" id="deleteUserForm" action="">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+        <div class="modal-header bg-danger text-white border-0">
+          <h5 class="modal-title fw-bold"><i class="bi bi-trash me-2"></i><span data-i18n="users-delete-title">Delete User</span></h5>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body px-4">
+          <p class="mb-1"><span data-i18n="users-delete-msg">This will permanently delete the account</span> <strong id="deleteUserName"></strong>.</p>
+          <p class="text-muted small mb-0" data-i18n="users-delete-note">Past predictions made by this user remain in the history. This action cannot be undone.</p>
+        </div>
+        <div class="modal-footer border-top bg-light">
+          <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal" data-i18n="btn-cancel">Cancel</button>
+          <button type="submit" class="btn btn-danger btn-sm px-4 fw-semibold" data-i18n="users-delete-submit">Delete User</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/admin_users.js') }}"></script>
+{% endblock %}

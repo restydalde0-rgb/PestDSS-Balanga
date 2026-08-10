@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% block title %}Prediction Intelligence — Pest DSS{% endblock %}
+
+{# Section registry drives the jump-nav and the section shells. Bodies are filled
+   by static/js/prediction_intelligence_dashboard.js from
+   /admin/prediction-intelligence/<id>/data. #}
+{% set pi_sections = [
+     ('summary',      1,  'bi-clipboard-check',   'Prediction Summary'),
+     ('explanation',  2,  'bi-chat-square-quote', 'Prediction Explanation'),
+     ('contribution', 3,  'bi-bar-chart-line',    'Feature Contribution'),
+     ('confidence',   4,  'bi-speedometer2',      'Prediction Confidence'),
+     ('similar',      5,  'bi-diagram-2',         'Similar Historical Records'),
+     ('decision',     6,  'bi-clipboard-heart',   'Decision Support'),
+     ('reliability',  7,  'bi-shield-check',      'Prediction Reliability'),
+     ('lineage',      8,  'bi-signpost-split',    'Prediction Lineage'),
+     ('research',     9,  'bi-mortarboard',       'Research Notes'),
+     ('export',       10, 'bi-download',          'Export')
+   ] %}
+
+{% set pi_open = ['summary', 'explanation', 'decision'] %}
+{% block content %}
+<div class="container py-4" id="piRoot"
+     data-pi-list-url="{{ url_for('admin.prediction_intelligence_list') }}"
+     data-pi-data-base="{{ url_for('admin.prediction_intelligence_data', pid=0) }}">
+
+  <!-- Header -->
+  <div class="mb-3 fade-rise">
+    <h2 class="fw-bold mb-1">
+      <i class="bi bi-search-heart text-success me-2"></i>Prediction Intelligence
+    </h2>
+    <p class="text-muted mb-0">
+      CRISP-DM <strong>Evaluation</strong> phase — a read-only explanation of <em>why</em> the model produced
+      each recorded prediction, with decision support for the field. Nothing here re-runs a model or changes a
+      prediction.
+    </p>
+  </div>
+
+  <div class="dss-advisory mb-4 fade-rise-2">
+    <i class="bi bi-shield-check me-2"></i>
+    Every explanation is generated from the recorded prediction and the project's own agronomic rules and stored
+    model metrics — the model is never re-run, and no prediction, dataset or model is changed.
+  </div>
+
+  <!-- Prediction selector -->
+  <div class="pi-selector mb-4 fade-rise-2">
+    <label class="form-label small fw-semibold mb-1"><i class="bi bi-search me-1"></i>Choose a recorded prediction</label>
+    <input type="text" class="form-control form-control-sm mb-2" id="piSearch"
+           placeholder="Search by crop, pest or barangay…" autocomplete="off">
+    <div class="pi-pred-list" id="piList">
+      <div class="text-muted small p-3">Loading predictions…</div>
+    </div>
+  </div>
+
+  <!-- In-page jump navigation -->
+  <div class="next-action mb-4 fade-rise-3">
+    <i class="bi bi-arrow-right-circle na-icon"></i>
+    <div><strong>What to do next:</strong> Choose a stored prediction to explain, then read its Summary and Decision Support. Expand Feature Contribution, Confidence and the rest for the full reasoning. Nothing is re-run.</div>
+  </div>
+  <nav class="eda-jumpnav fade-rise-3 d-none" id="piJumpNav" aria-label="Prediction-intelligence sections">
+    {% for anchor, num, icon, title in pi_sections %}
+    <a href="#pi-{{ anchor }}" data-jump="{{ anchor }}"><i class="bi {{ icon }} me-1"></i>{{ num }}. {{ title }}</a>
+    {% endfor %}
+  </nav>
+
+  <!-- Loading / error / empty banners -->
+  <div id="piLoading" class="text-center text-muted py-4 d-none">
+    <div class="spinner-border text-success mb-2" role="status"><span class="visually-hidden">Loading…</span></div>
+    <div>Interpreting prediction…</div>
+  </div>
+  <div id="piEmpty" class="alert alert-light border text-muted">
+    <i class="bi bi-arrow-up me-2"></i>Select a prediction above to see its explanation.
+  </div>
+  <div id="piError" class="alert alert-danger d-none" role="alert"></div>
+
+  <!-- Section shells (bodies injected by prediction_intelligence_dashboard.js) -->
+  <div id="piSections" class="d-none">
+    {% for anchor, num, icon, title in pi_sections %}
+    <section class="card border-0 shadow-sm mb-3 eda-section" id="pi-{{ anchor }}" data-section="{{ anchor }}">
+      <div class="card-header bg-white border-0 py-3 d-flex align-items-center gap-2 eda-toggle"
+           role="button" data-bs-toggle="collapse" data-bs-target="#pibody-{{ anchor }}"
+           aria-expanded="{{ 'true' if anchor in pi_open else 'false' }}" aria-controls="pibody-{{ anchor }}">
+        <span class="eda-num">{{ num }}</span>
+        <h5 class="fw-bold mb-0 eda-section-title"><i class="bi {{ icon }} text-success me-2"></i>{{ title }}</h5>
+        <span class="badge bg-light text-muted ms-2 d-none" data-section-badge></span>
+        <i class="bi bi-chevron-down ms-auto text-muted eda-chevron"></i>
+      </div>
+      <div class="collapse{{ ' show' if anchor in pi_open else '' }}" id="pibody-{{ anchor }}">
+        <div class="card-body pt-0" data-section-body>
+          <div class="text-muted small">Loading…</div>
+        </div>
+      </div>
+    </section>
+    {% endfor %}
+  </div>
+
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/prediction_intelligence_dashboard.js') }}"></script>
+{% endblock %}

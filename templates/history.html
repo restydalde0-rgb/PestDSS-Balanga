@@ -1,0 +1,367 @@
+{% extends "base.html" %}
+{% block title %}Prediction History — Pest DSS Bataan{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+
+  <!-- Page Header -->
+  <div class="d-flex align-items-center gap-2 mb-3">
+    <i class="bi bi-clock-history text-success fs-3"></i>
+    <div>
+      <h3 class="fw-bold mb-0" data-i18n="hist-title">Prediction History</h3>
+      <p class="text-muted mb-0 small" data-i18n="hist-subtitle">Recent pest predictions — Balanga City, Bataan</p>
+    </div>
+    <div class="ms-auto">
+      <a href="{{ url_for('main.predict_view') }}" class="btn btn-success btn-sm px-3">
+        <i class="bi bi-plus-circle me-1"></i><span data-i18n="hist-btn-new">New Prediction</span>
+      </a>
+    </div>
+  </div>
+
+  <!-- Filter Card -->
+  <div class="card border-0 shadow-sm mb-4">
+    <div class="card-body py-3">
+      <form method="GET" action="{{ url_for('main.history') }}"
+            class="row g-2 align-items-end flex-wrap">
+        <div class="col-12 col-sm-auto filter-form-col">
+          <label class="form-label fw-semibold small mb-1" data-i18n="hist-label-crop">Crop Type</label>
+          <select name="crop" class="form-select form-select-sm" style="min-width:130px;">
+            <option value="All" {% if crop_filter == 'All' %}selected{% endif %}
+                    data-i18n="hist-all-crops">All Crops</option>
+            {% for ct in crop_types %}
+            <option value="{{ ct }}" {% if crop_filter == ct %}selected{% endif %}>{{ ct }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-12 col-sm-auto filter-form-col">
+          <label class="form-label fw-semibold small mb-1" data-i18n="hist-label-barangay">Barangay</label>
+          <select name="barangay" class="form-select form-select-sm" style="min-width:160px;">
+            <option value="All" {% if barangay_filter == 'All' %}selected{% endif %}
+                    data-i18n="hist-all-barangays">All Barangays</option>
+            {% for b in barangays %}
+            <option value="{{ b }}" {% if barangay_filter == b %}selected{% endif %}>{{ b }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-12 col-sm-auto filter-form-col">
+          <label class="form-label fw-semibold small mb-1" data-i18n="hist-label-severity">Severity</label>
+          <select name="severity" class="form-select form-select-sm" style="min-width:130px;">
+            <option value="All" {% if severity_filter == 'All' %}selected{% endif %}
+                    data-i18n="hist-all-severities">All Severities</option>
+            <option value="Low"      {% if severity_filter == 'Low'      %}selected{% endif %}>Low</option>
+            <option value="Moderate" {% if severity_filter == 'Moderate' %}selected{% endif %}>Moderate</option>
+            <option value="High"     {% if severity_filter == 'High'     %}selected{% endif %}>High</option>
+          </select>
+        </div>
+        <div class="col-12 col-sm-auto filter-form-col">
+          <button type="submit" class="btn btn-success btn-sm px-4" data-i18n="hist-filter-label">
+            <i class="bi bi-funnel me-1"></i>Apply Filter
+          </button>
+          {% if crop_filter != 'All' or barangay_filter != 'All' or severity_filter != 'All' %}
+          <a href="{{ url_for('main.history') }}"
+             class="btn btn-outline-secondary btn-sm ms-1" data-i18n="hist-filter-clear">
+            <i class="bi bi-x-circle me-1"></i>Clear
+          </a>
+          {% endif %}
+        </div>
+        <div class="col-12 col-sm-auto ms-sm-auto text-muted small d-flex align-items-end filter-form-col">
+          <span>
+            <span data-i18n="hist-showing">Showing</span>
+            <strong>{{ records|length }}</strong> /
+            <strong>{{ total }}</strong>
+            <span data-i18n="hist-total-records">records</span>
+          </span>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  {% if records %}
+  <!-- Quick statistics (over the full filtered set) -->
+  <div class="row g-2 g-md-3 mb-3">
+    <div class="col-6 col-lg-2">
+      <div class="insight-card p-2 p-md-3 text-center h-100">
+        <div class="insight-value">{{ stats.total }}</div>
+        <div class="insight-label" data-i18n="hist-stat-total">Total Predictions</div>
+      </div>
+    </div>
+    <div class="col-6 col-lg-2">
+      <div class="insight-card p-2 p-md-3 text-center h-100">
+        <div class="insight-value text-success">{{ stats.low }}</div>
+        <div class="insight-label" data-i18n="hist-stat-low">Low</div>
+      </div>
+    </div>
+    <div class="col-6 col-lg-2">
+      <div class="insight-card p-2 p-md-3 text-center h-100">
+        <div class="insight-value text-warning">{{ stats.moderate }}</div>
+        <div class="insight-label" data-i18n="hist-stat-mod">Moderate</div>
+      </div>
+    </div>
+    <div class="col-6 col-lg-2">
+      <div class="insight-card p-2 p-md-3 text-center h-100">
+        <div class="insight-value text-danger">{{ stats.high }}</div>
+        <div class="insight-label" data-i18n="hist-stat-high">High</div>
+      </div>
+    </div>
+    <div class="col-6 col-lg-2">
+      <div class="insight-card p-2 p-md-3 text-center h-100">
+        <div class="insight-value" style="font-size:1rem;">{{ stats.top_pest }}</div>
+        <div class="insight-label" data-i18n="hist-stat-pest">Most Predicted Pest</div>
+      </div>
+    </div>
+    <div class="col-6 col-lg-2">
+      <div class="insight-card p-2 p-md-3 text-center h-100">
+        <div class="insight-value" style="font-size:1rem;">{{ stats.top_barangay }}</div>
+        <div class="insight-label" data-i18n="hist-stat-bgy">Most Predicted Barangay</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Search + export toolbar (operates on the current page view) -->
+  <div class="d-flex flex-wrap gap-2 align-items-center mb-3">
+    <div class="input-group input-group-sm" style="max-width:320px;">
+      <span class="input-group-text bg-white"><i class="bi bi-search"></i></span>
+      <input type="text" id="histSearch" class="form-control" data-i18n-ph="hist-search-ph"
+             placeholder="Search this page (pest, barangay, month)…">
+    </div>
+    <div class="ms-auto d-flex gap-2">
+      <button type="button" id="exportCsvBtn" class="btn btn-outline-success btn-sm">
+        <i class="bi bi-filetype-csv me-1"></i><span data-i18n="hist-export-csv">Export CSV</span>
+      </button>
+      <button type="button" id="exportXlsBtn" class="btn btn-outline-success btn-sm">
+        <i class="bi bi-file-earmark-excel me-1"></i><span data-i18n="hist-export-xls">Export Excel</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Table — desktop -->
+  <div class="card border-0 shadow-sm d-none d-md-block">
+    <div class="card-body p-0">
+      <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0 small" id="histTable">
+          <thead class="table-light">
+            <tr>
+              <th class="ps-3" data-i18n="hist-th-date">Date</th>
+              <th data-i18n="hist-th-crop">Crop</th>
+              <th data-i18n="hist-th-barangay">Barangay</th>
+              <th data-i18n="hist-th-month">Month</th>
+              <th data-i18n="hist-th-pest">Predicted Pest</th>
+              <th data-i18n="hist-th-severity">Severity</th>
+              <th data-i18n="hist-th-temp">Temp (°C)</th>
+              <th data-i18n="hist-th-humidity">Humidity (%)</th>
+              <th data-i18n="hist-th-rainfall">Rainfall (mm)</th>
+              <th data-i18n="hist-th-stage">Growth Stage</th>
+              <th><span data-i18n="hist-th-wsrc">Weather Source</span><span class="help-dot" data-help="weather_source" aria-label="Where did the weather come from?">&#9432;</span></th>
+              <th data-i18n="hist-th-user">Predicted By</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for rec in records %}
+            {% set rc = 'success' if rec.severity == 'Low' else ('warning' if rec.severity == 'Moderate' else 'danger') %}
+            <tr>
+              <td class="ps-3 text-muted">{{ rec.created_at_fmt }}</td>
+              <td>
+                {% if rec.crop_type == 'Rice' %}
+                <span class="badge bg-success-subtle text-success border border-success">Rice</span>
+                {% elif rec.crop_type == 'Mango' %}
+                <span class="badge bg-warning-subtle text-warning border border-warning">Mango</span>
+                {% else %}
+                <span class="badge text-white" style="background:#7c3aed;">Eggplant</span>
+                {% endif %}
+              </td>
+              <td><i class="bi bi-geo-alt-fill text-danger me-1"></i>{{ rec.barangay }}</td>
+              <td>{{ month_names[rec.month] if rec.month else '—' }}</td>
+              <td class="fw-semibold">{{ rec.predicted_pest }}</td>
+              <td>
+                <span class="badge bg-{{ rc }}
+                  {% if rc == 'warning' %}text-dark{% endif %}">
+                  {{ rec.severity }}
+                </span>
+              </td>
+              <td>{{ rec.temp }}°C</td>
+              <td>{{ rec.humidity }}%</td>
+              <td>{% if rec.rainfall is not none %}{{ rec.rainfall }} mm{% else %}—{% endif %}</td>
+              <td>{{ rec.growth_stage }}</td>
+              {# Weather PROVENANCE — how the environmental values were entered.
+                 Audit metadata only; it played no part in the prediction.
+                 Rows saved before this was recorded render as '—'. #}
+              <td>
+                {% if rec.weather_mode == 'current' %}
+                <span class="badge bg-primary-subtle text-primary border border-primary" data-i18n="hist-wsrc-current">Current (Online)</span>
+                {% if rec.weather_reference_date %}
+                <div class="text-muted" style="font-size:0.7rem;">{{ rec.weather_reference_date }}{% if rec.rainfall_is_partial == 1 %} · <span data-i18n="hist-wsrc-partial">partial month</span>{% endif %}</div>
+                {% endif %}
+                {% elif rec.weather_mode == 'historical' %}
+                <span class="badge bg-info-subtle text-info border border-info" data-i18n="hist-wsrc-historical">Historical</span>
+                {% if rec.weather_reference_year %}
+                <div class="text-muted" style="font-size:0.7rem;">{{ month_names[rec.weather_reference_month] if rec.weather_reference_month else '' }} {{ rec.weather_reference_year }}</div>
+                {% endif %}
+                {% elif rec.weather_mode == 'manual' %}
+                <span class="badge bg-secondary-subtle text-secondary border" data-i18n="hist-wsrc-manual">Manual</span>
+                {% else %}
+                —
+                {% endif %}
+                {% if rec.weather_modified_by_user == 1 %}
+                <div class="text-warning" style="font-size:0.7rem;"><i class="bi bi-pencil-square me-1"></i><span data-i18n="hist-wsrc-edited">edited</span></div>
+                {% endif %}
+              </td>
+              <td>{% if rec.predicted_by %}<i class="bi bi-person-fill text-muted me-1"></i>{{ rec.predicted_by }}{% else %}—{% endif %}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Cards — mobile -->
+  <div class="d-md-none">
+    {% for rec in records %}
+    {% set rc = 'success' if rec.severity == 'Low' else ('warning' if rec.severity == 'Moderate' else 'danger') %}
+    <div class="card border-0 shadow-sm mb-2 border-start border-{{ rc }} border-3">
+      <div class="card-body py-2 px-3">
+        <div class="d-flex align-items-start justify-content-between gap-2">
+          <div>
+            <div class="fw-semibold small">{{ rec.predicted_pest }}</div>
+            <div class="text-muted" style="font-size:0.72rem;">
+              <i class="bi bi-geo-alt-fill text-danger me-1"></i>{{ rec.barangay }}
+              &nbsp;·&nbsp;
+              {% if rec.crop_type == 'Rice' %}<span class="text-success">Rice</span>
+              {% elif rec.crop_type == 'Mango' %}<span class="text-warning">Mango</span>
+              {% else %}<span style="color:#7c3aed">Eggplant</span>{% endif %}
+              &nbsp;·&nbsp;{{ month_names[rec.month] if rec.month else '—' }}
+            </div>
+            <div class="text-muted mt-1" style="font-size:0.7rem;">
+              {{ rec.temp }}°C &nbsp;·&nbsp; {{ rec.humidity }}% RH &nbsp;·&nbsp;
+              {% if rec.rainfall is not none %}{{ rec.rainfall }} mm &nbsp;·&nbsp; {% endif %}{{ rec.growth_stage }}
+            </div>
+            {% if rec.weather_mode %}
+            <div class="text-muted mt-1" style="font-size:0.65rem;">
+              <i class="bi bi-cloud-sun me-1"></i>{{ rec.weather_source }}{% if rec.weather_modified_by_user == 1 %} · <span data-i18n="hist-wsrc-edited">edited</span>{% endif %}
+            </div>
+            {% endif %}
+          </div>
+          <div class="text-end flex-shrink-0">
+            <span class="badge bg-{{ rc }} {% if rc == 'warning' %}text-dark{% endif %}">{{ rec.severity }}</span>
+            <div class="text-muted mt-1" style="font-size:0.65rem;">{{ rec.created_at_fmt }}</div>
+            <div class="text-muted" style="font-size:0.65rem;"><i class="bi bi-person-fill me-1"></i>{{ rec.predicted_by or '—' }}</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+
+  <!-- Pagination -->
+  {% if total_pages > 1 %}
+  <div class="d-flex justify-content-center mt-4">
+    <nav aria-label="History pagination">
+      <ul class="pagination pagination-sm mb-0">
+        <li class="page-item {% if page == 1 %}disabled{% endif %}">
+          <a class="page-link" href="?page={{ page-1 }}&crop={{ crop_filter }}&barangay={{ barangay_filter }}&severity={{ severity_filter }}">&laquo;</a>
+        </li>
+        {% for p in range(1, total_pages + 1) %}
+          {% if p == page %}
+          <li class="page-item active"><span class="page-link">{{ p }}</span></li>
+          {% elif (p - page)|abs <= 2 or p == 1 or p == total_pages %}
+          <li class="page-item">
+            <a class="page-link" href="?page={{ p }}&crop={{ crop_filter }}&barangay={{ barangay_filter }}&severity={{ severity_filter }}">{{ p }}</a>
+          </li>
+          {% elif (p - page)|abs == 3 %}
+          <li class="page-item disabled"><span class="page-link">&hellip;</span></li>
+          {% endif %}
+        {% endfor %}
+        <li class="page-item {% if page == total_pages %}disabled{% endif %}">
+          <a class="page-link" href="?page={{ page+1 }}&crop={{ crop_filter }}&barangay={{ barangay_filter }}&severity={{ severity_filter }}">&raquo;</a>
+        </li>
+      </ul>
+    </nav>
+  </div>
+  {% endif %}
+
+  {% else %}
+  <!-- Empty state -->
+  <div class="card border-0 shadow-sm">
+    <div class="card-body text-center py-5">
+      <i class="bi bi-clock-history display-1 text-muted opacity-25 d-block mb-3"></i>
+      <h5 class="text-muted fw-semibold" data-i18n="hist-no-records">No prediction records found.</h5>
+      <p class="text-muted small">
+        <a href="{{ url_for('main.predict_view') }}" class="text-success fw-semibold">
+          <i class="bi bi-plus-circle me-1"></i><span data-i18n="hist-make-prediction">Make a prediction to see it here.</span>
+        </a>
+      </p>
+    </div>
+  </div>
+  {% endif %}
+
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  // ── Client-side search over the current page's table rows ──
+  var search = document.getElementById('histSearch');
+  var table  = document.getElementById('histTable');
+  if (search && table) {
+    search.addEventListener('input', function () {
+      var q = this.value.toLowerCase();
+      table.querySelectorAll('tbody tr').forEach(function (tr) {
+        tr.style.display = tr.textContent.toLowerCase().indexOf(q) > -1 ? '' : 'none';
+      });
+    });
+  }
+
+  // Collect VISIBLE rows as a 2D array (headers + data) for export.
+  function gatherData() {
+    if (!table) return [];
+    var rows = [];
+    var heads = [];
+    table.querySelectorAll('thead th').forEach(function (th) { heads.push(th.textContent.trim()); });
+    rows.push(heads);
+    table.querySelectorAll('tbody tr').forEach(function (tr) {
+      if (tr.style.display === 'none') return;
+      var cells = [];
+      tr.querySelectorAll('td').forEach(function (td) { cells.push(td.textContent.trim().replace(/\s+/g, ' ')); });
+      rows.push(cells);
+    });
+    return rows;
+  }
+
+  function download(filename, mime, content) {
+    var blob = new Blob([content], { type: mime });
+    var url  = URL.createObjectURL(blob);
+    var a    = document.createElement('a');
+    a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click();
+    document.body.removeChild(a); URL.revokeObjectURL(url);
+  }
+
+  var stamp = new Date().toISOString().slice(0, 10);
+
+  var csvBtn = document.getElementById('exportCsvBtn');
+  if (csvBtn) csvBtn.addEventListener('click', function () {
+    var data = gatherData();
+    var csv = data.map(function (row) {
+      return row.map(function (c) { return '"' + String(c).replace(/"/g, '""') + '"'; }).join(',');
+    }).join('\r\n');
+    download('pest-history-' + stamp + '.csv', 'text/csv;charset=utf-8;', '﻿' + csv);
+  });
+
+  var xlsBtn = document.getElementById('exportXlsBtn');
+  if (xlsBtn) xlsBtn.addEventListener('click', function () {
+    // Excel opens an HTML table delivered with the ms-excel MIME type (no library).
+    var data = gatherData();
+    var html = '<html xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta charset="utf-8"></head>' +
+               '<body><table border="1">';
+    data.forEach(function (row, i) {
+      html += '<tr>';
+      row.forEach(function (c) { html += (i === 0 ? '<th>' : '<td>') + c + (i === 0 ? '</th>' : '</td>'); });
+      html += '</tr>';
+    });
+    html += '</table></body></html>';
+    download('pest-history-' + stamp + '.xls', 'application/vnd.ms-excel', html);
+  });
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,911 @@
+{% extends "base.html" %}
+{% block title %}Predict — Pest DSS Bataan{% endblock %}
+
+{% block content %}
+<div class="container py-5">
+  <div class="row justify-content-center">
+    <div class="col-lg-11">
+
+      <div class="text-center mb-3">
+        <h2 class="fw-bold"><i class="bi bi-cpu text-success me-2"></i><span data-i18n="predict-title">Pest Outbreak Prediction</span></h2>
+        <p class="text-muted" data-i18n="predict-subtitle">Enter crop, location, and environmental conditions to generate a prediction.</p>
+      </div>
+
+      <div class="dss-advisory p-2 px-3 mb-4 d-flex align-items-center gap-2 small">
+        <i class="bi bi-info-circle-fill text-success"></i>
+        <span data-i18n="predict-advisory">You supply the environmental conditions; the trained machine-learning model returns an
+          <strong>advisory</strong> pest-risk assessment. This is decision support &mdash; it does not guarantee an outbreak.</span>
+      </div>
+
+      {% if error %}
+      <div class="alert alert-danger d-flex align-items-center gap-2" role="alert">
+        <i class="bi bi-exclamation-triangle-fill fs-5"></i>
+        <div>{{ error }}</div>
+      </div>
+      {% endif %}
+
+      <div class="row g-4">
+
+        <!-- ── Input Form ── -->
+        <div class="col-lg-5">
+          <div class="card shadow border-0">
+            <div class="card-header bg-success text-white py-3">
+              <h5 class="mb-0"><i class="bi bi-input-cursor-text me-2"></i><span data-i18n="predict-form-title">Input Parameters</span></h5>
+            </div>
+            <div class="card-body p-4">
+              <form method="POST" action="{{ url_for('main.predict_view') }}" id="predictForm">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+
+                <!-- Crop Type -->
+                <div class="mb-3">
+                  <label class="form-label fw-semibold">
+                    <i class="bi bi-flower1 me-1 text-success"></i><span data-i18n="predict-label-crop">Crop Type</span>
+                  </label>
+                  <select name="crop_type" id="cropType" class="form-select" required>
+                    <option value="" disabled {% if not request.form.get('crop_type') %}selected{% endif %} data-i18n="predict-crop-placeholder">Select crop...</option>
+                    {% for ct in crop_types %}
+                    <option value="{{ ct }}" {% if request.form.get('crop_type') == ct %}selected{% endif %}>
+                      {{ ct }}
+                    </option>
+                    {% endfor %}
+                  </select>
+                  <div class="form-text small">
+                    <span class="badge bg-success-subtle text-success border border-success me-1">Rice</span> Machine Learning (Decision Tree + Random Forest) &nbsp;&middot;&nbsp;
+                    <span class="badge bg-info-subtle text-info border border-info me-1">Mango</span> Machine Learning (Random Forest) &nbsp;&middot;&nbsp;
+                    <span class="badge bg-purple-subtle text-purple border border-purple me-1" style="background-color:#f3e8ff;color:#7c3aed;border-color:#c4b5fd!important;">Eggplant</span> Machine Learning (Random Forest)
+                  </div>
+                </div>
+
+                <!-- Barangay -->
+                <div class="mb-3">
+                  <label class="form-label fw-semibold">
+                    <i class="bi bi-geo-alt-fill me-1 text-danger"></i><span data-i18n="predict-label-barangay">Barangay</span>
+                  </label>
+                  <select name="barangay" class="form-select" required>
+                    <option value="" disabled {% if not request.form.get('barangay') %}selected{% endif %} data-i18n="predict-barangay-placeholder">Select barangay...</option>
+                    {% for b in barangays %}
+                    <option value="{{ b }}" {% if request.form.get('barangay') == b %}selected{% endif %}>{{ b }}</option>
+                    {% endfor %}
+                  </select>
+                </div>
+
+                <!-- Month -->
+                <div class="mb-3">
+                  <label class="form-label fw-semibold">
+                    <i class="bi bi-calendar3 me-1 text-success"></i><span data-i18n="predict-label-month">Month</span>
+                  </label>
+                  <select name="month" id="monthSelect" class="form-select" required>
+                    <option value="" disabled {% if not request.form.get('month') %}selected{% endif %} data-i18n="predict-month-placeholder">Select month...</option>
+                    {% for i, m in enumerate(months, 1) %}
+                    <option value="{{ i }}" {% if request.form.get('month') == i|string %}selected{% endif %}>{{ m }}</option>
+                    {% endfor %}
+                  </select>
+                </div>
+
+                <!-- ══ Weather Data Source ══
+                     Chooses only HOW the five environmental fields below get
+                     filled. Every field stays editable and the model receives
+                     exactly what is submitted, so the source cannot influence
+                     the prediction. -->
+                {% set wmode = request.form.get('weather_mode', 'manual') %}
+                <div class="mb-3 p-3 rounded border bg-light" id="weatherSourcePanel">
+                  <label class="form-label fw-semibold mb-1">
+                    <i class="bi bi-cloud-sun-fill me-1 text-primary"></i><span data-i18n="predict-wsrc-title">Weather Data Source</span>
+                  </label>
+                  <div class="form-text small mt-0 mb-2" data-i18n="predict-wsrc-help">
+                    Choose how to fill the environmental values. Every value stays editable — the prediction always uses what you submit.
+                  </div>
+
+                  <div class="form-check">
+                    <input class="form-check-input" type="radio" name="weather_mode" id="wsrcManual"
+                           value="manual" {% if wmode == 'manual' %}checked{% endif %} />
+                    <label class="form-check-label small" for="wsrcManual">
+                      <span class="fw-semibold" data-i18n="predict-wsrc-manual">Manual Input</span>
+                      <span class="text-muted" data-i18n="predict-wsrc-manual-desc">— type the values yourself (always available, works offline)</span>
+                    </label>
+                  </div>
+                  <div class="form-check">
+                    <input class="form-check-input" type="radio" name="weather_mode" id="wsrcCurrent"
+                           value="current" {% if wmode == 'current' %}checked{% endif %} />
+                    <label class="form-check-label small" for="wsrcCurrent">
+                      <span class="fw-semibold" data-i18n="predict-wsrc-current">Current Weather (Online)</span>
+                      <span class="text-muted" data-i18n="predict-wsrc-current-desc">— retrieve recent conditions for Balanga</span>
+                    </label>
+                  </div>
+                  <div class="form-check">
+                    <input class="form-check-input" type="radio" name="weather_mode" id="wsrcHistorical"
+                           value="historical" {% if wmode == 'historical' %}checked{% endif %} />
+                    <label class="form-check-label small" for="wsrcHistorical">
+                      <span class="fw-semibold" data-i18n="predict-wsrc-historical">Historical Monthly Reference</span>
+                      <span class="text-muted" data-i18n="predict-wsrc-historical-desc">— load a validated month from the project dataset</span>
+                    </label>
+                  </div>
+
+                  <!-- Current Weather controls -->
+                  <div class="mt-3 d-none" id="wsrcCurrentPanel">
+                    <div class="row g-2 align-items-end">
+                      <div class="col-7">
+                        <label class="form-label small fw-semibold mb-1" for="weatherDate" data-i18n="predict-wsrc-date">Date</label>
+                        <input type="date" class="form-control form-control-sm" id="weatherDate" />
+                      </div>
+                      <div class="col-5">
+                        <button type="button" class="btn btn-sm btn-outline-primary w-100" id="wsrcCurrentBtn">
+                          <i class="bi bi-cloud-download me-1"></i><span data-i18n="predict-wsrc-fetch">Get Weather</span>
+                        </button>
+                      </div>
+                    </div>
+                    <div class="form-text small" data-i18n="predict-wsrc-current-note">
+                      Retrieved from Visual Crossing for the City of Balanga — the nearest available weather data, not exact barangay-level measurements.
+                    </div>
+                  </div>
+
+                  <!-- Historical Monthly Reference controls -->
+                  <div class="mt-3 d-none" id="wsrcHistoricalPanel">
+                    <div class="row g-2 align-items-end">
+                      <div class="col-7">
+                        <label class="form-label small fw-semibold mb-1" for="weatherYear" data-i18n="predict-wsrc-year">Reference Year</label>
+                        <select class="form-select form-select-sm" id="weatherYear">
+                          {% for y in weather_years %}
+                          <option value="{{ y }}" {% if request.form.get('weather_reference_year') == y|string %}selected{% endif %}>{{ y }}</option>
+                          {% endfor %}
+                        </select>
+                      </div>
+                      <div class="col-5">
+                        <button type="button" class="btn btn-sm btn-outline-primary w-100" id="wsrcHistoricalBtn">
+                          <i class="bi bi-archive me-1"></i><span data-i18n="predict-wsrc-load">Load Month</span>
+                        </button>
+                      </div>
+                    </div>
+                    <div class="form-text small" data-i18n="predict-wsrc-historical-note">
+                      Uses the <strong>Month</strong> selected above. Historical Reference is available only for years 2014–2024 because these are the validated records included in the system.
+                    </div>
+                  </div>
+
+                  <!-- Retrieval status / friendly failure message -->
+                  <div class="mt-2 small d-none" id="wsrcStatus" role="status"></div>
+
+                  {# Provenance carried through the POST. Written by
+                     static/js/predict_weather.js from the /api/weather answer,
+                     stored as audit metadata only — never a model feature. #}
+                  <input type="hidden" name="weather_retrieved_at"      id="wmRetrievedAt"   value="{{ request.form.get('weather_retrieved_at', '') }}" />
+                  <input type="hidden" name="weather_reference_date"    id="wmReferenceDate" value="{{ request.form.get('weather_reference_date', '') }}" />
+                  <input type="hidden" name="weather_reference_year"    id="wmReferenceYear" value="{{ request.form.get('weather_reference_year', '') }}" />
+                  <input type="hidden" name="weather_reference_month"   id="wmReferenceMonth" value="{{ request.form.get('weather_reference_month', '') }}" />
+                  <input type="hidden" name="rainfall_aggregation_type" id="wmRainAgg"       value="{{ request.form.get('rainfall_aggregation_type', '') }}" />
+                  <input type="hidden" name="rainfall_period_start"     id="wmRainStart"     value="{{ request.form.get('rainfall_period_start', '') }}" />
+                  <input type="hidden" name="rainfall_period_end"       id="wmRainEnd"       value="{{ request.form.get('rainfall_period_end', '') }}" />
+                  <input type="hidden" name="rainfall_is_partial"       id="wmRainPartial"   value="{{ request.form.get('rainfall_is_partial', '') }}" />
+                  <input type="hidden" name="weather_snapshot"          id="wmSnapshot"      value="{{ request.form.get('weather_snapshot', '') }}" />
+                </div>
+
+                <!-- Average Temperature -->
+                <div class="mb-3">
+                  <label class="form-label fw-semibold">
+                    <i class="bi bi-thermometer-half me-1 text-danger"></i><span data-i18n="predict-label-temp">Average Temperature (°C)</span>
+                  </label>
+                  <input type="number" name="temp" id="temp" class="form-control" step="0.1" min="15" max="45"
+                         placeholder="e.g. 30.5" value="{{ request.form.get('temp', '') }}" required />
+                </div>
+
+                <!-- Max / Min Temp — required for all crops -->
+                <div class="mb-3" id="tempMaxMinRow">
+                  <div class="row g-2">
+                    <div class="col">
+                      <label class="form-label fw-semibold small" data-i18n="predict-label-tempmax">Max Temp (°C)</label>
+                      <input type="number" name="tempmax" id="tempmax" class="form-control" step="0.1"
+                             min="15" max="50" placeholder="e.g. 35.0"
+                             value="{{ request.form.get('tempmax', '') }}" required />
+                    </div>
+                    <div class="col">
+                      <label class="form-label fw-semibold small" data-i18n="predict-label-tempmin">Min Temp (°C)</label>
+                      <input type="number" name="tempmin" id="tempmin" class="form-control" step="0.1"
+                             min="10" max="40" placeholder="e.g. 26.0"
+                             value="{{ request.form.get('tempmin', '') }}" required />
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Humidity -->
+                <div class="mb-3">
+                  <label class="form-label fw-semibold">
+                    <i class="bi bi-moisture me-1 text-primary"></i><span data-i18n="predict-label-humidity">Humidity (%)</span>
+                  </label>
+                  <input type="number" name="humidity" id="humidity" class="form-control" step="0.1" min="0" max="100"
+                         placeholder="e.g. 85" value="{{ request.form.get('humidity', '') }}" required />
+                  <div id="humidityHelp" class="form-text"></div>
+                </div>
+
+                <!-- Rainfall — required for all crops (manual entry, real NASA POWER mm scale) -->
+                <div class="mb-3">
+                  <label class="form-label fw-semibold">
+                    <i class="bi bi-cloud-rain-fill me-1 text-info"></i><span id="rainfallLabel" data-i18n="predict-label-rainfall">Rainfall (mm)</span>
+                  </label>
+                  <input type="number" name="rainfall" id="rainfall" class="form-control" step="0.1"
+                         min="0" max="2000" placeholder="e.g. 250"
+                         value="{{ request.form.get('rainfall', '') }}" required />
+                  <div class="form-text small text-muted" id="rainfallHelp" data-i18n="predict-rainfall-help">Monthly rainfall total in mm. Enter manually — used by every crop model.</div>
+                  {# Shown by predict_weather.js when a partial month-to-date total was pre-filled. #}
+                  <div class="form-text small text-warning d-none" id="rainfallPartialNote" data-i18n="predict-rainfall-partial-note">
+                    This is a partial-month rainfall total. Review and adjust it if you are testing a full-month scenario.
+                  </div>
+                </div>
+
+                <!-- Growth Stage (dynamic per crop) -->
+                <div class="mb-4">
+                  <label class="form-label fw-semibold">
+                    <i class="bi bi-flower2 me-1 text-success"></i><span data-i18n="predict-label-growth">Growth Stage</span><span class="help-dot" data-help="growth_stage" aria-label="What is growth stage?">&#9432;</span>
+                  </label>
+                  <select name="growth_stage" id="growthStage" class="form-select" required>
+                    <option value="" disabled selected data-i18n="predict-stage-placeholder">Select crop type first...</option>
+                  </select>
+                </div>
+
+                <button type="submit" class="btn btn-success w-100 py-2 fw-semibold" data-i18n="predict-submit">
+                  <i class="bi bi-cpu me-2"></i>Generate Prediction
+                </button>
+              </form>
+            </div>
+          </div>
+
+          <!-- Humidity legend -->
+          <div class="card border-0 bg-light mt-3">
+            <div class="card-body p-3">
+              <h6 class="fw-semibold text-muted mb-2"><i class="bi bi-lightbulb me-1"></i><span data-i18n="predict-humidity-guide-title">Humidity Risk Guide</span></h6>
+              <ul class="list-unstyled mb-0 small text-muted">
+                <li><span class="badge bg-success me-1">Low</span> <span data-i18n="predict-humidity-low-item">&lt; 70% — Favorable conditions</span></li>
+                <li><span class="badge bg-warning text-dark me-1">Moderate</span> <span data-i18n="predict-humidity-mod-item">70–85% — Monitor closely</span></li>
+                <li><span class="badge bg-danger me-1">High</span> <span data-i18n="predict-humidity-high-item">&gt; 85% — Disease-prone conditions</span></li>
+              </ul>
+            </div>
+          </div>
+        </div>
+
+        <!-- ── Results Panel ── -->
+        <div class="col-lg-7 fade-rise">
+          {% if result %}
+          {% set rc = result.risk_color if result.risk_color else ('success' if result.severity == 'Low' else ('warning' if result.severity == 'Moderate' else 'danger')) %}
+          {# Post-inference transparency metadata (app/model_metadata.py): prediction
+             method read from the loaded estimator, live model version, dataset state,
+             and the fallback reason when a crop model degraded to the rule engine.
+             Every field may be missing — each is rendered as "Unknown", never omitted. #}
+          {% set pd = result.prediction_details if result.prediction_details is defined else {} %}
+          {# is_ml is set server-side: True for Rice (Decision Tree) and Mango/Eggplant (Random Forest); False when a crop model fell back to the rule engine. #}
+          {% set is_ml = result.is_ml if result.is_ml is defined else (result.crop_type == 'Rice') %}
+          {% set is_eggplant = result.crop_type == 'Eggplant' %}
+
+          <!-- Context Banner -->
+          <div class="card border-0 shadow-sm mb-3">
+            <div class="card-body py-2 px-3">
+              <div class="d-flex flex-wrap align-items-center gap-2 small">
+                <span><i class="bi bi-geo-alt-fill text-danger me-1"></i><strong>{{ result.barangay }}</strong></span>
+                <span class="text-muted">·</span>
+                <span><i class="bi bi-flower1 text-success me-1"></i><strong>{{ result.crop_type }}</strong></span>
+                <span class="text-muted">·</span>
+                <span><i class="bi bi-calendar3 text-primary me-1"></i><strong>{{ result.month_name }}</strong></span>
+                {# Engine at a glance; the full breakdown lives in Prediction Details below. #}
+                {% set engine_label %}
+                  {%- if is_ml -%}<span data-i18n="result-pd-engine-ml">Machine Learning</span>
+                  {%- else -%}<span data-i18n="result-pd-engine-fallback">Fallback Logic</span>{%- endif -%}
+                {% endset %}
+                <span class="ms-auto">
+                  {% if is_eggplant %}
+                  <span class="badge px-2 py-1" style="background-color:#7c3aed;">
+                    <i class="bi {% if is_ml %}bi-cpu{% else %}bi-diagram-3{% endif %} me-1"></i>{{ engine_label }}
+                  </span>
+                  {% elif is_ml %}
+                  <span class="badge bg-success px-2 py-1">
+                    <i class="bi bi-cpu me-1"></i>{{ engine_label }}
+                  </span>
+                  {% else %}
+                  <span class="badge bg-warning text-dark px-2 py-1">
+                    <i class="bi bi-diagram-3 me-1"></i>{{ engine_label }}
+                  </span>
+                  {% endif %}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {# Out-of-distribution reliability notice — the ML model STILL produced the
+             prediction below; this only flags inputs outside the training ranges. #}
+          {% if result.ood_warning %}
+          <div class="alert alert-warning d-flex align-items-start gap-2 mb-3" role="alert">
+            <i class="bi bi-exclamation-triangle-fill mt-1"></i>
+            <div>
+              <strong data-i18n="result-ood-title">Input outside training range.</strong>
+              <span>{{ result.ood_message }}</span>
+            </div>
+          </div>
+          {% endif %}
+
+          <!-- ══ PREDICTED OUTBREAK ASSESSMENT ══ -->
+          {# Aligned to the thesis title. Every figure here is a MODEL output:
+             Overall Outbreak Risk = the model's predicted severity; Most Likely
+             Pest or Disease = the model's predicted class (model-selected, never
+             hardcoded). The Pest/Disease tag is a factual taxonomy label of that
+             class, not a separate decision. #}
+          <div class="card border-0 shadow mb-3 border-top border-{{ rc }} border-4">
+            <div class="card-header bg-white border-bottom py-3 d-flex align-items-center justify-content-between">
+              <h5 class="mb-0 fw-bold">
+                <i class="bi bi-clipboard2-pulse text-{{ rc }} me-2"></i><span data-i18n="result-assessment-title">Predicted Outbreak Assessment</span>
+              </h5>
+              {# The engine/model breakdown that used to sit here as a single badge is
+                 now the Prediction Details card directly below this one. #}
+            </div>
+            <div class="card-body p-4">
+
+              <div class="row g-3">
+
+                <!-- Overall Outbreak Risk (= model severity) -->
+                <div class="col-md-6">
+                  <div class="h-100 p-3 rounded border border-{{ rc }} bg-{{ rc }} bg-opacity-10 text-center">
+                    <div class="text-muted small text-uppercase fw-semibold mb-2 ls-wide">
+                      <span data-i18n="result-overall-risk">Overall Outbreak Risk</span><span class="help-dot" data-help="severity" aria-label="What is severity?">&#9432;</span>
+                    </div>
+                    <span class="badge bg-{{ rc }} fs-5 px-3 py-2">
+                      {% if rc == 'danger' %}<i class="bi bi-exclamation-octagon me-1"></i>
+                      {% elif rc == 'warning' %}<i class="bi bi-exclamation-triangle me-1"></i>
+                      {% else %}<i class="bi bi-check-circle me-1"></i>{% endif %}
+                      <span data-i18n-sev="{{ result.severity }}">{{ result.severity }}</span>
+                    </span>
+                    <span class="help-dot" data-help="risk_{{ result.severity | lower }}"
+                          aria-label="What does this risk level mean?">&#9432;</span>
+                    {% if is_ml and result.severity_confidence is not none %}
+                    <div class="small text-muted mt-2">
+                      <i class="bi bi-graph-up me-1"></i><span data-i18n="result-model-confidence">Model confidence</span><span class="help-dot" data-help="model_confidence" aria-label="What is model confidence?">&#9432;</span>:
+                      <strong>{{ result.severity_confidence }}%</strong>
+                    </div>
+                    {% endif %}
+                  </div>
+                </div>
+
+                <!-- Most Likely Pest or Disease (= model-selected class) -->
+                <div class="col-md-6">
+                  <div class="h-100 p-3 rounded border bg-light text-center">
+                    <div class="text-muted small text-uppercase fw-semibold mb-2 ls-wide" data-i18n="result-most-likely">Most Likely Pest or Disease</div>
+                    <div class="h4 fw-bold text-success mb-1">
+                      <span class="help-term" data-help="{{ result.predicted_pest | help_key }}">{{ result.predicted_pest }}</span>
+                    </div>
+                    {% if result.outbreak_type %}
+                    <span class="badge bg-dark-subtle text-dark border" data-help="outbreak_type">
+                      <i class="bi {{ result.outbreak_type_icon }} me-1"></i>{{ result.outbreak_type_detail }}
+                    </span>
+                    {% endif %}
+                    {% if is_ml and result.pest_confidence is not none %}
+                    <div class="small text-muted mt-2">
+                      <i class="bi bi-check2-circle me-1"></i><span data-i18n="result-model-confidence">Model confidence</span><span class="help-dot" data-help="model_confidence" aria-label="What is model confidence?">&#9432;</span>:
+                      <strong>{{ result.pest_confidence }}%</strong>
+                    </div>
+                    {% elif is_eggplant %}
+                    <div class="small text-muted mt-2" data-i18n="result-single-class-note">Single documented class for this crop — the model predicts the risk level.</div>
+                    {% endif %}
+                  </div>
+                </div>
+              </div>
+
+              <!-- Decision-support recommendation (clearly distinguished from the prediction) -->
+              <div class="alert alert-{{ rc }} mt-3 mb-0 d-flex gap-3 align-items-start">
+                <i class="bi bi-shield-check fs-4 flex-shrink-0 mt-1"></i>
+                <div>
+                  <div class="fw-semibold mb-1"><i class="bi bi-compass me-1"></i><span data-i18n="result-recommendation">Decision-Support Recommendation</span></div>
+                  <div data-i18n-dynamic="{{ result.advice_key }}">{{ result.advice }}</div>
+                </div>
+              </div>
+
+              <!-- Uncertainty disclaimer — do not imply certainty -->
+              <div class="text-muted small mt-3 d-flex gap-2 align-items-start">
+                <i class="bi bi-info-circle flex-shrink-0 mt-1"></i>
+                <span data-i18n="result-uncertainty">This is an advisory machine-learning estimate from environmental conditions — it indicates elevated risk, not a guaranteed outbreak. Confirm in the field before acting.</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- ══ PREDICTION DETAILS (transparency) ══
+               How this result was produced: the algorithm is read from the model
+               artifact that actually answered, the version from the model registry,
+               and the dataset state from the dataset↔model fingerprint comparison.
+               Nothing here is hardcoded, and anything unavailable reads "Unknown".
+               On the fallback path no model answered, so the rule engine and the
+               reason it took over are shown instead. -->
+          <div class="card border-0 shadow-sm mb-3">
+            <div class="card-header bg-white border-bottom py-3 d-flex align-items-center justify-content-between">
+              <h6 class="mb-0 fw-semibold">
+                <i class="bi {% if is_ml %}bi-cpu text-success{% else %}bi-diagram-3 text-warning{% endif %} me-2"></i><span data-i18n="result-pd-title">Prediction Details</span>
+              </h6>
+              {% if is_ml %}
+              <span class="badge bg-success-subtle text-success border border-success fw-normal small" data-i18n="result-ml-badge">ML Output</span>
+              {% else %}
+              <span class="badge bg-warning-subtle text-warning border border-warning fw-normal small" data-i18n="result-rule-badge">Rule Fallback</span>
+              {% endif %}
+            </div>
+            <div class="card-body p-3 small">
+              {# Compact definition list: labels lighter than the values they carry, so
+                 the eye lands on the facts. Rows the current path cannot substantiate
+                 (Model Version / Training Dataset on the fallback path) are omitted
+                 rather than shown empty. #}
+              <dl class="row mb-0 pd-list">
+
+                <dt class="col-sm-5"><span data-i18n="result-pd-method">Prediction Method</span><span class="help-dot" data-help="prediction_method" aria-label="How was this produced?">&#9432;</span></dt>
+                <dd class="col-sm-7">
+                  {% if is_ml %}
+                    {# Display only: the stored metadata keeps the backend's full string
+                       (e.g. "Random Forest (probability-calibrated)"); the filter shows
+                       just the algorithm. Falsy ⇒ Unknown, never an error. #}
+                    {% if pd.method_severity %}
+                    {# Hybrid crop (Rice): name each sub-model honestly — the pest
+                       classifier and the severity model use different algorithms. #}
+                    <span class="d-block"><span class="text-muted" data-i18n="result-pd-method-pest">Pest Model</span>: <span class="help-term" data-help="{{ pd.method_pest | algorithm_name | help_key }}">{{ pd.method_pest | algorithm_name or ('Unknown') }}</span></span>
+                    <span class="d-block"><span class="text-muted" data-i18n="result-pd-method-severity">Severity Model</span>: <span class="help-term" data-help="{{ pd.method_severity | algorithm_name | help_key }}">{{ pd.method_severity | algorithm_name or ('Unknown') }}</span></span>
+                    {% else %}
+                    {% set method_display = pd.method | algorithm_name %}
+                    {% if method_display %}{{ method_display }}
+                    {% else %}<span data-i18n="result-pd-unknown">Unknown</span>{% endif %}
+                    {% endif %}
+                  {% else %}
+                  <span data-i18n="result-pd-rule-method">Rule-Based Expert System</span>
+                  {% endif %}
+                </dd>
+
+                {% if is_ml %}
+                <dt class="col-sm-5" data-i18n="result-pd-version">Model Version</dt>
+                <dd class="col-sm-7">
+                  {% if pd.model_version %}<span class="font-monospace">{{ pd.model_version }}</span>
+                  {% else %}<span data-i18n="result-pd-unknown">Unknown</span>{% endif %}
+                </dd>
+
+                <dt class="col-sm-5" data-i18n="result-pd-dataset">Training Dataset</dt>
+                <dd class="col-sm-7">
+                  {% if pd.dataset_status_key == 'current' %}
+                  <span class="text-success" data-i18n="result-pd-ds-current">Current Version</span>
+                  {% elif pd.dataset_status_key == 'stale' %}
+                  <span class="text-warning" data-i18n="result-pd-ds-stale">Updated Since Training</span>
+                  {% elif pd.dataset_status_key == 'training' %}
+                  <span class="text-info" data-i18n="result-pd-ds-training">Retraining In Progress</span>
+                  {% elif pd.dataset_status_key == 'failed' %}
+                  <span class="text-danger" data-i18n="result-pd-ds-failed">Last Retraining Failed</span>
+                  {% else %}
+                  <span data-i18n="result-pd-unknown">Unknown</span>
+                  {% endif %}
+                </dd>
+                {% endif %}
+
+                <dt class="col-sm-5" data-i18n="result-pd-engine">Prediction Engine</dt>
+                <dd class="col-sm-7">
+                  {% if is_ml %}
+                  <span class="badge bg-success-subtle text-success border border-success fw-semibold" data-i18n="result-pd-engine-ml">Machine Learning</span>
+                  {% else %}
+                  <span class="badge bg-warning-subtle text-warning border border-warning fw-semibold" data-i18n="result-pd-engine-fallback">Fallback Logic</span>
+                  {% endif %}
+                </dd>
+
+                {% if not is_ml %}
+                <dt class="col-sm-5" data-i18n="result-pd-reason">Reason</dt>
+                <dd class="col-sm-7">
+                  {% if pd.fallback_reason %}<span class="text-warning fw-normal">{{ pd.fallback_reason }}</span>
+                  {% else %}<span data-i18n="result-pd-unknown">Unknown</span>{% endif %}
+                </dd>
+                {% endif %}
+
+                {# Which source filled the environmental inputs. Read from the same
+                   provenance the Weather Data Source panel below uses, so the two can
+                   never disagree — and it is pre-fill provenance, never a model feature. #}
+                <dt class="col-sm-5"><span data-i18n="result-pd-weather">Weather Source</span><span class="help-dot" data-help="weather_source" aria-label="Where did the weather come from?">&#9432;</span></dt>
+                <dd class="col-sm-7 mb-0">
+                  {% if pd.weather_mode == 'manual' %}
+                  <span data-i18n="result-wsrc-manual">Manual Input</span>
+                  {% elif pd.weather_mode == 'current' %}
+                  <span data-i18n="result-wsrc-current">Current Weather (Visual Crossing)</span>
+                  {% elif pd.weather_mode == 'historical' %}
+                  <span data-i18n="result-wsrc-historical">Historical Monthly Reference</span>
+                  {% elif pd.weather_source %}
+                  {{ pd.weather_source }}
+                  {% else %}
+                  <span data-i18n="result-pd-unknown">Unknown</span>
+                  {% endif %}
+                </dd>
+
+              </dl>
+
+              <div class="text-muted mt-3 pt-2 border-top d-flex gap-2 align-items-start">
+                <i class="bi bi-info-circle flex-shrink-0 mt-1"></i>
+                {% if is_ml %}
+                <span data-i18n="result-pd-note-ml">Prediction metadata is retrieved from the loaded model and model registry for transparency. It does not influence the prediction result.</span>
+                {% else %}
+                <span data-i18n="result-pd-note-rule">The machine-learning model was unavailable, so the validated rule-based expert system produced this result.</span>
+                {% endif %}
+              </div>
+            </div>
+          </div>
+
+          <!-- PAGASA Climate Context for selected month -->
+          {% if result.pagasa_advisory %}
+          <div class="card border-0 shadow-sm mb-3 border-start border-info border-3">
+            <div class="card-body py-2 px-3">
+              <div class="d-flex gap-2 align-items-start small">
+                <i class="bi bi-cloud-rain-fill text-info flex-shrink-0 mt-1"></i>
+                <div>
+                  <span class="fw-semibold text-info" data-i18n="result-pagasa-label">PAGASA Climate Context</span>
+                  <span class="ms-2 text-muted" data-i18n-dynamic="{{ result.pagasa_key }}">{{ result.pagasa_advisory }}</span>
+                  {% if result.pagasa_month %}
+                  <div class="mt-1 d-flex flex-wrap gap-3 text-muted">
+                    <span><i class="bi bi-droplet me-1 text-info"></i><span data-i18n="result-avg-rainfall">Avg rainfall:</span> <strong>{{ result.pagasa_month.rainfall }} mm</strong></span>
+                    <span><i class="bi bi-thermometer-high me-1 text-danger"></i>Max: <strong>{{ result.pagasa_month.max_temp }}°C</strong></span>
+                    <span><i class="bi bi-thermometer-low me-1 text-primary"></i>Min: <strong>{{ result.pagasa_month.min_temp }}°C</strong></span>
+                  </div>
+                  {% endif %}
+                </div>
+              </div>
+            </div>
+          </div>
+          {% endif %}
+
+          <!-- Seasonal Context — Rule-Based crops -->
+          {% if result.seasonal_context %}
+          <div class="card border-0 shadow-sm mb-3 border-start border-3 {% if is_eggplant %}border-purple{% else %}border-warning{% endif %}" {% if is_eggplant %}style="border-color:#7c3aed!important"{% endif %}>
+            <div class="card-body py-2 px-3">
+              <div class="d-flex gap-2 align-items-start small">
+                <i class="bi bi-calendar2-week flex-shrink-0 mt-1 {% if is_eggplant %}text-purple{% else %}text-warning{% endif %}" {% if is_eggplant %}style="color:#7c3aed"{% endif %}></i>
+                <div>
+                  <span class="fw-semibold {% if is_eggplant %}text-purple{% else %}text-warning{% endif %}" {% if is_eggplant %}style="color:#7c3aed"{% endif %} data-i18n="result-seasonal-label">Seasonal Outbreak Context</span>
+                  <span class="ms-2 text-muted" data-i18n-dynamic="{{ result.seasonal_key }}">{{ result.seasonal_context }}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+          {% endif %}
+
+          <!-- Pest / Disease Probability Breakdown — ML classifiers (Rice DT, Mango RF) -->
+          {% if result.top_pests %}
+          <div class="card border-0 shadow mb-3">
+            <div class="card-header bg-white border-bottom py-3 d-flex align-items-center justify-content-between">
+              <h6 class="mb-0 fw-semibold"><i class="bi bi-bar-chart me-2 text-success"></i><span data-i18n="result-proba-label">Top Pest / Disease Probabilities</span></h6>
+              <span class="badge bg-success-subtle text-success border border-success fw-normal small" data-i18n="result-ml-badge">ML Output</span>
+            </div>
+            <div class="card-body p-3">
+              {% for item in result.top_pests %}
+              <div class="mb-2">
+                <div class="d-flex justify-content-between small mb-1">
+                  <span class="fw-semibold">
+                    {{ item.pest }}
+                    {% if item.type_detail %}<span class="text-muted fw-normal">· {{ item.type_detail }}</span>{% endif %}
+                  </span>
+                  <span class="text-muted">{{ item.probability }}%</span>
+                </div>
+                <div class="progress" style="height: 8px;">
+                  <div class="progress-bar proba-bar bg-success" data-pct="{{ item.probability }}"></div>
+                </div>
+              </div>
+              {% endfor %}
+            </div>
+          </div>
+          {% endif %}
+
+          <!-- Explainability Panel -->
+          {% if result.explanation %}
+          <div class="card border-0 shadow mb-3">
+            <div class="card-header bg-white border-bottom py-3 d-flex align-items-center justify-content-between">
+              <h6 class="mb-0 fw-semibold">
+                <i class="bi bi-lightbulb me-2 text-warning"></i><span data-i18n="result-explain-label">Why This Prediction?</span>
+              </h6>
+              <span class="badge bg-warning-subtle text-warning border border-warning fw-normal small" data-i18n="result-explain-badge">Explainability</span>
+            </div>
+            <div class="card-body p-3">
+              <ul class="list-unstyled mb-0">
+                {% for item in result.explanation %}
+                <li class="d-flex gap-2 mb-2 pb-2 {% if not loop.last %}border-bottom{% endif %}">
+                  <i class="bi bi-arrow-right-circle-fill text-warning flex-shrink-0 mt-1 small"></i>
+                  <span class="small text-muted">{{ item }}</span>
+                </li>
+                {% endfor %}
+              </ul>
+            </div>
+          </div>
+          {% endif %}
+
+          <!-- Input Summary -->
+          {% if result.input_summary %}
+          {% set s = result.input_summary %}
+          <div class="card border-0 shadow">
+            <div class="card-header bg-white border-bottom py-3">
+              <h6 class="mb-0 fw-semibold"><i class="bi bi-clipboard-data me-2 text-info"></i><span data-i18n="result-summary-label">Input Summary</span></h6>
+            </div>
+            <div class="card-body p-3">
+              <div class="row g-2 text-center">
+                <div class="col-4">
+                  <div class="p-2 bg-light rounded">
+                    <div class="fw-bold">{{ s.temp }}°C</div>
+                    <div class="small text-muted" data-i18n="result-lbl-avg-temp">Avg Temp</div>
+                  </div>
+                </div>
+                <div class="col-4">
+                  <div class="p-2 bg-light rounded">
+                    <div class="fw-bold">{{ s.humidity }}%</div>
+                    <div class="small text-muted" data-i18n="result-lbl-humidity">Humidity</div>
+                  </div>
+                </div>
+                <div class="col-4">
+                  <div class="p-2 bg-light rounded">
+                    <div class="fw-bold">{% if s.get('rainfall') is not none %}{{ s.rainfall }} mm{% else %}—{% endif %}</div>
+                    <div class="small text-muted" data-i18n="result-lbl-rainfall">Rainfall</div>
+                  </div>
+                </div>
+                {% if s.get('temp_range') is not none %}
+                <div class="col-4">
+                  <div class="p-2 bg-light rounded">
+                    <div class="fw-bold">{{ s.temp_range }}°C</div>
+                    <div class="small text-muted" data-i18n="result-lbl-temp-range">Temp Range</div>
+                  </div>
+                </div>
+                <div class="col-4">
+                  <div class="p-2 bg-light rounded">
+                    <div class="fw-bold" data-i18n-season="{{ s.season }}">{{ s.season }}</div>
+                    <div class="small text-muted" data-i18n="result-lbl-season">Season</div>
+                  </div>
+                </div>
+                <div class="col-4">
+                  <div class="p-2 bg-light rounded">
+                    <div class="fw-bold">{{ s.growth_stage }}</div>
+                    <div class="small text-muted" data-i18n="result-lbl-growth">Growth Stage</div>
+                  </div>
+                </div>
+                {% else %}
+                <div class="col-6">
+                  <div class="p-2 bg-light rounded">
+                    <div class="fw-bold" data-i18n-season="{{ s.season }}">{{ s.season }}</div>
+                    <div class="small text-muted" data-i18n="result-lbl-season">Season</div>
+                  </div>
+                </div>
+                <div class="col-6">
+                  <div class="p-2 bg-light rounded">
+                    <div class="fw-bold">{{ s.growth_stage }}</div>
+                    <div class="small text-muted" data-i18n="result-lbl-growth">Growth Stage</div>
+                  </div>
+                </div>
+                {% endif %}
+              </div>
+              <div class="mt-2 pt-2 border-top d-flex flex-wrap gap-3 small text-muted">
+                <span><i class="bi bi-geo-alt me-1"></i>{{ result.barangay }}</span>
+                <span><i class="bi bi-flower1 me-1"></i>{{ result.crop_type }}</span>
+                <span><i class="bi bi-calendar3 me-1"></i>{{ result.month_name }}</span>
+              </div>
+            </div>
+          </div>
+          {% endif %}
+
+          <!-- ══ Weather Source (transparency) ══
+               Records where the environmental values above came from. This is
+               provenance for audit and for the thesis appendix — it took no
+               part in the prediction, which used only the submitted values. -->
+          {% if result.weather_meta %}
+          {% set wm = result.weather_meta %}
+          <div class="card border-0 shadow-sm mt-3">
+            <div class="card-header bg-white border-bottom py-3 d-flex align-items-center justify-content-between">
+              <h6 class="mb-0 fw-semibold">
+                <i class="bi bi-cloud-sun-fill me-2 text-primary"></i><span data-i18n="result-wsrc-title">Weather Data Source</span>
+              </h6>
+              <span class="badge bg-secondary-subtle text-secondary border fw-normal small" data-i18n="result-wsrc-badge">Provenance</span>
+            </div>
+            <div class="card-body p-3 small">
+              <div class="d-flex flex-wrap gap-3">
+                <span>
+                  <span class="text-muted" data-i18n="result-wsrc-source">Source:</span>
+                  <strong>
+                    {% if wm.weather_mode == 'manual' %}<span data-i18n="result-wsrc-manual">Manual Input</span>
+                    {% elif wm.weather_mode == 'current' %}<span data-i18n="result-wsrc-current">Current Weather (Visual Crossing)</span>
+                    {% else %}<span data-i18n="result-wsrc-historical">Historical Monthly Reference</span>{% endif %}
+                  </strong>
+                </span>
+                {% if wm.weather_mode == 'current' and wm.weather_retrieved_at %}
+                <span><span class="text-muted" data-i18n="result-wsrc-retrieved">Retrieved:</span> <strong>{{ wm.weather_retrieved_at }}</strong></span>
+                <span><span class="text-muted" data-i18n="result-wsrc-refdate">Reference date:</span> <strong>{{ wm.weather_reference_date }}</strong></span>
+                {% elif wm.weather_mode == 'historical' %}
+                <span>
+                  <span class="text-muted" data-i18n="result-wsrc-refmonth">Reference month:</span>
+                  <strong>{{ result.weather_month_name }} {{ wm.weather_reference_year }}</strong>
+                </span>
+                {% endif %}
+              </div>
+
+              {% if wm.weather_mode == 'current' %}
+              <div class="text-muted mt-2 d-flex gap-2 align-items-start">
+                <i class="bi bi-geo-alt flex-shrink-0 mt-1"></i>
+                <span data-i18n="result-wsrc-granularity">These are the nearest available weather data for the City of Balanga, not exact barangay-level measurements.</span>
+              </div>
+              {% if wm.rainfall_is_partial == 1 %}
+              <div class="text-muted mt-1 d-flex gap-2 align-items-start">
+                <i class="bi bi-cloud-rain flex-shrink-0 mt-1"></i>
+                <span>
+                  <span data-i18n="result-wsrc-partial">Rainfall is a partial month-to-date total</span>
+                  ({{ wm.rainfall_period_start }} → {{ wm.rainfall_period_end }}).
+                </span>
+              </div>
+              {% endif %}
+              {% elif wm.weather_mode == 'historical' %}
+              <div class="text-muted mt-2 d-flex gap-2 align-items-start">
+                <i class="bi bi-shield-check flex-shrink-0 mt-1"></i>
+                <span data-i18n="result-wsrc-historical-note">Real NASA POWER observations aggregated to a monthly record and validated against the PAGASA Balanga normals. Rainfall is the true monthly total.</span>
+              </div>
+              {% endif %}
+
+              {% if wm.weather_modified_by_user == 1 %}
+              <div class="text-warning mt-2 d-flex gap-2 align-items-start">
+                <i class="bi bi-pencil-square flex-shrink-0 mt-1"></i>
+                <span data-i18n="result-wsrc-edited">Weather values were manually adjusted before prediction.</span>
+              </div>
+              {% endif %}
+
+              <div class="text-muted mt-2 pt-2 border-top d-flex gap-2 align-items-start">
+                <i class="bi bi-info-circle flex-shrink-0 mt-1"></i>
+                <span data-i18n="result-wsrc-integrity">The data source only pre-fills the form. The prediction was computed from the submitted values alone — the model is never told which source was used.</span>
+              </div>
+            </div>
+          </div>
+          {% endif %}
+
+          {% else %}
+          <div class="card border-0 bg-light h-100 d-flex align-items-center justify-content-center text-center p-5">
+            <i class="bi bi-cpu display-1 text-muted opacity-25 mb-3"></i>
+            <h5 class="text-muted" data-i18n="predict-awaiting-title">Awaiting Input</h5>
+            <p class="text-muted small" data-i18n="predict-awaiting-desc">
+              Select crop type and barangay, fill in environmental conditions,
+              then click <strong>Generate Prediction</strong>.
+            </p>
+          </div>
+          {% endif %}
+        </div>
+
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════════ Prediction Review modal ══════════════
+     A confirmation step ONLY. It is deliberately placed OUTSIDE #predictForm and
+     every control in it is type="button", so it can neither submit the form by
+     itself nor alter a single input. static/js/predict_review.js fills the empty
+     [data-review] slots by READING the form, then hands the untouched form back
+     to the browser to submit exactly as before. -->
+<div class="modal fade" id="predictReviewModal" tabindex="-1" aria-hidden="true"
+     aria-labelledby="predictReviewTitle">
+  <div class="modal-dialog modal-lg modal-dialog-centered">
+    <div class="modal-content border-0 shadow">
+      <div class="modal-header bg-success text-white border-0 py-3">
+        <h5 class="modal-title fw-bold" id="predictReviewTitle">
+          <i class="bi bi-clipboard-check me-2"></i><span data-i18n="review-title">Prediction Review</span>
+        </h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"
+                aria-label="Close"></button>
+      </div>
+
+      <div class="modal-body px-4 py-3">
+        <p class="text-muted small mb-3" data-i18n="review-lede">
+          Please confirm your prediction request before continuing.
+        </p>
+
+        <dl class="review-grid mb-3">
+          <dt data-i18n="review-crop">Crop</dt>
+          <dd data-review="crop">—</dd>
+          <dt data-i18n="review-barangay">Barangay</dt>
+          <dd data-review="barangay">—</dd>
+          <dt data-i18n="review-month">Prediction Month</dt>
+          <dd data-review="month">—</dd>
+          <dt><span data-i18n="review-season">Season</span><span class="help-dot" data-help="season" aria-label="How is season derived?">&#9432;</span></dt>
+          <dd><span data-review="season">—</span>
+            <span class="review-derived" data-i18n="review-derived">(derived automatically)</span></dd>
+          <dt data-i18n="review-stage">Growth Stage</dt>
+          <dd data-review="stage">—</dd>
+          <dt><span data-i18n="review-wsrc">Weather Source</span><span class="help-dot" data-help="weather_source" aria-label="Where did the weather come from?">&#9432;</span></dt>
+          <dd data-review="wsrc">—</dd>
+          <dt data-i18n="review-wdate">Weather Date</dt>
+          <dd data-review="wdate">—</dd>
+        </dl>
+
+        <div class="review-sec-label" data-i18n="review-env">Environmental Conditions</div>
+        <div class="review-env mb-3" data-review="env"></div>
+        <div class="form-text text-warning d-none mb-3" data-review="partial"
+             data-i18n="review-partial">
+          Rainfall is a month-to-date total, not a full month.
+        </div>
+
+        <div class="review-sec-label" data-i18n="review-status">Input Status</div>
+        <ul class="review-status mb-0" data-review="status"></ul>
+      </div>
+
+      <div class="modal-footer border-top bg-light py-2">
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal"
+                data-i18n="review-back">Back to Edit</button>
+        <button type="button" class="btn btn-success btn-sm px-4 fw-semibold" id="reviewConfirmBtn">
+          <i class="bi bi-cpu me-1"></i><span data-i18n="review-confirm">Generate Prediction</span>
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+// Set probability-bar widths from their data-pct attribute (keeps Jinja out of
+// inline style attributes per the project convention).
+document.querySelectorAll('.proba-bar[data-pct]').forEach(function (el) {
+  el.style.width = (parseFloat(el.getAttribute('data-pct')) || 0) + '%';
+});
+
+const GROWTH_STAGES = {{ growth_stages_by_crop | safe }};
+const cropSelect    = document.getElementById('cropType');
+const stageSelect   = document.getElementById('growthStage');
+const tempMaxMinRow = document.getElementById('tempMaxMinRow');
+const tempMaxInput  = document.getElementById('tempmax');
+const tempMinInput  = document.getElementById('tempmin');
+
+const savedCrop  = "{{ request.form.get('crop_type', '') }}";
+const savedStage = "{{ request.form.get('growth_stage', '') }}";
+
+function updateGrowthStages(crop) {
+  const stages = GROWTH_STAGES[crop] || [];
+  stageSelect.innerHTML = '<option value="" disabled>' + (getI18n('predict-stage-placeholder') || 'Select stage...') + '</option>';
+  stages.forEach(function(s) {
+    const opt     = document.createElement('option');
+    opt.value     = s;
+    opt.textContent = s;
+    if (s === savedStage && crop === savedCrop) opt.selected = true;
+    stageSelect.appendChild(opt);
+  });
+}
+
+function updateFormForCrop(crop) {
+  // Standardized inputs: Max/Min Temp and Rainfall are required for every crop.
+  tempMaxMinRow.classList.remove('d-none');
+  tempMaxInput.required = true;
+  tempMinInput.required = true;
+  updateGrowthStages(crop);
+  const helpEl = document.getElementById('humidityHelp');
+  if (helpEl) {
+    if (crop === 'Mango') {
+      helpEl.innerHTML = getI18n('predict-hint-mango') || '<span class="text-info small"><i class="bi bi-tree me-1"></i>For Mango: ≥80% humidity in wet season drives Anthracnose risk</span>';
+    } else if (crop === 'Eggplant') {
+      helpEl.innerHTML = getI18n('predict-hint-eggplant') || '<span class="small" style="color:#7c3aed"><i class="bi bi-flower2 me-1"></i>For Eggplant: low humidity (&lt;70%) in dry season elevates Fruit Borer risk</span>';
+    } else {
+      helpEl.innerHTML = '';
+    }
+  }
+}
+
+cropSelect.addEventListener('change', function() {
+  updateFormForCrop(this.value);
+});
+
+// Restore state after form submission. Max/Min Temp + Rainfall are always shown
+// and required; only the growth-stage options depend on the chosen crop.
+if (savedCrop) {
+  updateFormForCrop(savedCrop);
+}
+
+// Live humidity risk indicator
+const humidityInput = document.querySelector('[name="humidity"]');
+const humidityHelp  = document.getElementById('humidityHelp');
+if (humidityInput) {
+  humidityInput.addEventListener('input', function() {
+    const v = parseFloat(this.value);
+    const crop = cropSelect ? cropSelect.value : '';
+    if (crop === 'Mango' || crop === 'Eggplant') return;
+    if (v >= 85) {
+      humidityHelp.innerHTML = getI18n('predict-hint-high') || '<span class="text-danger"><i class="bi bi-exclamation-triangle me-1"></i>High risk — disease-favorable conditions</span>';
+    } else if (v >= 70) {
+      humidityHelp.innerHTML = getI18n('predict-hint-mod') || '<span class="text-warning"><i class="bi bi-dash-circle me-1"></i>Moderate risk — monitor regularly</span>';
+    } else if (!isNaN(v)) {
+      humidityHelp.innerHTML = getI18n('predict-hint-low') || '<span class="text-success"><i class="bi bi-check-circle me-1"></i>Low risk conditions</span>';
+    }
+  });
+}
+</script>
+{# Weather Data Source behaviour. Kept in a separate file with NO Jinja inside,
+   per the project convention that executable script regions stay template-free. #}
+<script src="{{ url_for('static', filename='js/predict_weather.js') }}"></script>
+
+{# Display-only data for the review modal: wet-season months and each crop's
+   training envelope, from feature_engineering + ood_check via
+   model_metadata.prediction_review_meta(). A DATA ISLAND, never executed. #}
+<script type="application/json" id="predict-review-data">{{ review_meta | tojson }}</script>
+<script src="{{ url_for('static', filename='js/predict_review.js') }}"></script>
+{% endblock %}

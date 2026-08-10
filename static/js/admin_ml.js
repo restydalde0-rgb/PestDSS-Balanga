@@ -1,0 +1,969 @@
+// ML Management page — live execution console, step timeline, timers, and
+// real results rendering.
+//
+// Nothing here is simulated: steps advance only when the real subprocess log
+// (streamed via /admin/ml/status) contains each script's own marker lines,
+// timestamps are the actual arrival time of each log line, and every value in
+// the results panel comes from /admin/ml/results/<task>, which reads the
+// artifacts the pipeline scripts themselves wrote (PNGs, CSVs, metrics JSON).
+document.addEventListener('DOMContentLoaded', () => {
+  'use strict';
+
+  const $ = (id) => document.getElementById(id);
+  const consoleCard = $('runConsole');
+  if (!consoleCard) return;
+
+  // ---------------------------------------------------------------- helpers
+
+  function h(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
+  }
+
+  function pct(v, digits = 1) {
+    return (v === null || v === undefined) ? '—' : (v * 100).toFixed(digits) + '%';
+  }
+
+  function fmtClock(totalSeconds) {
+    const s = Math.max(0, Math.floor(totalSeconds));
+    const mm = String(Math.floor(s / 60)).padStart(2, '0');
+    const ss = String(s % 60).padStart(2, '0');
+    return `${mm}:${ss}`;
+  }
+
+  function nowStamp() {
+    return new Date().toLocaleTimeString('en-GB', { hour12: false });
+  }
+
+  function prettifyPng(name) {
+    // "01_yearly_trend.png" -> "Yearly Trend"
+    return name.replace(/\.png$/i, '').replace(/^\d+_/, '').replace(/_/g, ' ')
+      .replace(/\b\w/g, (c) => c.toUpperCase());
+  }
+
+  // -------------------------------------------------- live algorithm names
+  // Written by the server from model_metadata.track_algorithms() — the one
+  // resolver for algorithm labels. Read here so the JS-rendered badges and
+  // result headings match the server-rendered ones instead of hardcoding a
+  // second copy that drifts (the version badge used to say "Rice (DT)" in JS
+  // and "Rice (DT + RF)" in the template for the very same row).
+  let ALGOS = {};
+  try {
+    const el = $('ml-algo-data');
+    if (el) ALGOS = JSON.parse(el.textContent) || {};
+  } catch (e) { ALGOS = {}; }
+
+  function algo(track, kind, fallback) {
+    const a = ALGOS[track];
+    return (a && a[kind]) || fallback;
+  }
+
+  // DISPLAY titles for the run console. The backend labels in mlops.TASKS are
+  // deliberately NOT renamed — Model Understanding and the audit log match on
+  // those exact strings — so the friendly wording lives here, next to the UI
+  // that shows it. Unmapped tasks fall through to the backend label.
+  const DISPLAY_TITLES = {
+    train_rice:  'Training Rice Prediction Models',
+    train_crops: 'Training Mango & Eggplant Prediction Models',
+  };
+
+  function displayTitle(task, label) {
+    return DISPLAY_TITLES[task] || label || task;
+  }
+
+  // -------------------------------------------------- step definitions
+  // Each regex is a marker the corresponding script REALLY prints (verified
+  // against logs/ml/*.log). A step is marked done the moment its marker
+  // appears in the streamed log — never on a timer.
+
+  const FINISH_RE = /\[AdminTask\] Task ".*" completed successfully/;
+
+  const TASK_STEPS = {
+    eda: {
+      pre: [
+        { label: 'Loading dataset', re: /^\s*LOAD\s*$/ },
+        { label: 'Computing statistics', re: /^\s*AGGREGATE\s*$/ },
+        { label: 'Generating charts', re: /^\s*PLOTS\s*$/ },
+      ],
+      dynamic: {
+        re: /\[plot\]\s+(\S+\.png)/,
+        label: (m) => `Generated ${prettifyPng(m[1])}`,
+      },
+      post: [
+        { label: 'Generating Markdown report', re: /\[report\] wrote/ },
+        { label: 'Script finished', re: FINISH_RE },
+      ],
+    },
+    preprocess: {
+      pre: [
+        { label: 'Reading raw pest dataset', re: /Reading raw pest dataset/ },
+        { label: 'Reading raw weather dataset', re: /Reading raw weather dataset/ },
+        { label: 'Cleaning missing values', re: /Cleaning pest records/ },
+        { label: 'Aggregating weather records', re: /Aggregating weather/ },
+        { label: 'Merging pest & weather datasets', re: /Merging pest and weather/ },
+        { label: 'Saving merged_data.csv', re: /\[Preprocessing\] Saved ->/ },
+      ],
+      post: [{ label: 'Script finished', re: FINISH_RE }],
+    },
+    features: {
+      pre: [
+        { label: 'Loading merged dataset', re: /Loading merged dataset|\[AdminTask\] Using existing/ },
+        { label: 'Creating temperature range feature', re: /Creating temperature range/ },
+        { label: 'Creating humidity risk feature', re: /Creating humidity risk/ },
+        { label: 'Creating season indicator', re: /Creating season indicator/ },
+        { label: 'Deriving severity labels', re: /Deriving severity labels/ },
+        { label: 'Encoding growth stage', re: /Encoding growth stage/ },
+        { label: 'Encoding pest labels', re: /Encoding pest labels/ },
+        { label: 'Saving features.csv', re: /\[Feature Engineering\] Saved ->/ },
+      ],
+      post: [{ label: 'Script finished', re: FINISH_RE }],
+    },
+    train_rice: {
+      pre: [
+        { label: 'Loading Rice dataset', re: /\[Train\] Dataset:/ },
+        { label: 'Training pest Decision Tree', re: /\[Train\] pest_model saved/ },
+        { label: 'Training severity Random Forest', re: /\[Train\] severity_model saved/ },
+        { label: 'Evaluating pest model', re: /Pest Prediction Model/ },
+        { label: 'Evaluating severity model', re: /Severity Prediction Model/ },
+        { label: 'Running 5-fold cross-validation', re: /\[CV\] Pest model/ },
+        { label: 'Saving evaluation results', re: /\[Evaluate\] Results saved/ },
+      ],
+      post: [{ label: 'Script finished', re: FINISH_RE }],
+    },
+    train_crops: {
+      pre: [
+        { label: 'Training Mango Random Forests', re: /\[Mango\] training/ },
+        { label: 'Training Eggplant Random Forests', re: /\[Eggplant\]/ },
+        { label: 'Saving models & metrics report', re: /\[CropRF\] Saved models/ },
+      ],
+      post: [{ label: 'Script finished', re: FINISH_RE }],
+    },
+    evaluate: {
+      pre: [
+        { label: 'Loading trained models', re: /\[AdminTask\] Starting task: evaluate/ },
+        { label: 'Evaluating pest model', re: /Pest Prediction Model/ },
+        { label: 'Evaluating severity model', re: /Severity Prediction Model/ },
+        { label: 'Running 5-fold cross-validation', re: /\[CV\]/ },
+        { label: 'Saving evaluation_results.json', re: /\[Evaluate\] Results saved/ },
+      ],
+      post: [{ label: 'Script finished', re: FINISH_RE }],
+    },
+  };
+
+  const TRAIN_TASKS = { train_rice: 'rice', train_crops: 'crops' };
+
+  // ---------------------------------------------------------------- state
+
+  const state = {
+    task: null,
+    label: null,
+    running: false,
+    steps: [],          // {label, re?, status: 'pending'|'active'|'done'|'failed', server?}
+    dynamicAt: 0,       // insertion index for dynamic steps
+    dynamicSeen: 0,
+    renderedLines: 0,
+    startedTs: null,
+    clientStart: null,
+    timerId: null,
+    pollId: null,
+  };
+
+  // ------------------------------------------------------------ console UI
+
+  function setBadge(text, cls) {
+    const badge = $('rcStatus');
+    badge.className = 'badge ' + cls;
+    badge.textContent = text;
+  }
+
+  function buildSteps(task) {
+    const def = TASK_STEPS[task] || { pre: [], post: [] };
+    state.steps = def.pre.map((s) => ({ ...s, status: 'pending' }));
+    state.dynamicAt = state.steps.length;
+    state.dynamicSeen = 0;
+    def.post.forEach((s) => state.steps.push({ ...s, status: 'pending' }));
+    state.steps.push({ label: 'Verifying generated outputs', status: 'pending', server: 'verify' });
+    renderSteps();
+  }
+
+  function renderSteps() {
+    const ul = $('rcSteps');
+    ul.replaceChildren();
+    let firstPending = true;
+    state.steps.forEach((step) => {
+      const li = h('li', 'ml-step d-flex align-items-start gap-2 ' + step.status);
+      let icon;
+      if (step.status === 'done') {
+        icon = h('i', 'bi bi-check-circle-fill text-success');
+      } else if (step.status === 'failed') {
+        icon = h('i', 'bi bi-x-circle-fill text-danger');
+      } else if (state.running && firstPending && step.status !== 'done') {
+        icon = h('span', 'spinner-border spinner-border-sm text-success');
+        step.status = 'active';
+        firstPending = false;
+      } else {
+        icon = h('i', 'bi bi-circle text-secondary opacity-50');
+      }
+      if (step.status === 'active') firstPending = false;
+      li.append(icon, h('span', 'small', step.label));
+      ul.appendChild(li);
+    });
+    updateProgress();
+  }
+
+  function updateProgress() {
+    const total = state.steps.length;
+    const done = state.steps.filter((s) => s.status === 'done').length;
+    const bar = $('rcProgressBar');
+    let percent = total ? Math.round((done / total) * 100) : 0;
+    if (state.running) percent = Math.max(4, Math.min(percent, 96));
+    bar.style.width = percent + '%';
+    bar.setAttribute('aria-valuenow', String(percent));
+    $('rcStepCount').textContent = `${done}/${total} steps`;
+    const active = state.steps.find((s) => s.status === 'active');
+    if (active) $('rcStepLabel').textContent = active.label + '…';
+  }
+
+  function appendLogLine(text) {
+    const log = $('rcLog');
+    const line = h('div', 'ml-console-line');
+    line.append(h('span', 'ml-console-ts', `[${nowStamp()}] `), h('span', null, text));
+    log.appendChild(line);
+    if ($('rcAutoscroll').getAttribute('aria-pressed') === 'true') {
+      log.scrollTop = log.scrollHeight;
+    }
+  }
+
+  function feedLog(tail) {
+    if (!tail) return;
+    const lines = tail.replace(/\r\n/g, '\n').split('\n');
+    if (lines.length && lines[lines.length - 1] === '') lines.pop();
+    if (lines.length < state.renderedLines) {
+      // A different (new) log file — reset the console.
+      $('rcLog').replaceChildren();
+      state.renderedLines = 0;
+    }
+    const fresh = lines.slice(state.renderedLines);
+    state.renderedLines = lines.length;
+    if (!fresh.length) return;
+
+    const def = TASK_STEPS[state.task] || {};
+    fresh.forEach((line) => {
+      appendLogLine(line);
+      // dynamic per-chart steps (EDA)
+      if (def.dynamic) {
+        const m = line.match(def.dynamic.re);
+        if (m) {
+          state.steps.splice(state.dynamicAt + state.dynamicSeen, 0,
+            { label: def.dynamic.label(m), status: 'done', dynamic: true });
+          state.dynamicSeen += 1;
+        }
+      }
+      // static marker steps — a matched marker also completes everything
+      // above it (the log is strictly sequential).
+      state.steps.forEach((step, idx) => {
+        if (step.re && step.status !== 'done' && step.re.test(line)) {
+          for (let i = 0; i <= idx; i += 1) {
+            if (!state.steps[i].server && state.steps[i].status !== 'done') {
+              state.steps[i].status = 'done';
+            }
+          }
+        }
+      });
+    });
+    renderSteps();
+  }
+
+  function startTimer() {
+    stopTimer();
+    state.timerId = setInterval(() => {
+      let elapsed;
+      if (state.startedTs) elapsed = Date.now() / 1000 - state.startedTs;
+      if (elapsed === undefined || elapsed < 0 || Number.isNaN(elapsed)) {
+        elapsed = state.clientStart ? (Date.now() - state.clientStart) / 1000 : 0;
+      }
+      $('rcTimer').replaceChildren(
+        h('i', 'bi bi-stopwatch me-1'), document.createTextNode(fmtClock(elapsed)));
+    }, 500);
+  }
+
+  function stopTimer() {
+    if (state.timerId) { clearInterval(state.timerId); state.timerId = null; }
+  }
+
+  function showConsole(task, label) {
+    state.task = task;
+    state.label = label;
+    state.running = true;
+    state.renderedLines = 0;
+    state.clientStart = Date.now();
+    consoleCard.classList.remove('d-none');
+    $('resultsPanel').classList.add('d-none');
+    $('rcError').classList.add('d-none');
+    $('rcLog').replaceChildren();
+    $('rcTitle').textContent = displayTitle(task, label);
+    $('rcMeta').textContent = '';
+    const bar = $('rcProgressBar');
+    bar.classList.add('progress-bar-animated', 'progress-bar-striped', 'bg-success');
+    bar.classList.remove('bg-danger');
+    bar.style.width = '0%';
+    setBadge('Running…', 'bg-warning text-dark ml-badge-pulse');
+    const slot = $('lastResultSlot');
+    if (slot) slot.replaceChildren();
+    buildSteps(task);
+    startTimer();
+    consoleCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function setButtonsDisabled(disabled) {
+    document.querySelectorAll('.ml-run-btn').forEach((b) => {
+      b.disabled = disabled;
+      // Model-Training buttons carry their own contextual label (managed by
+      // renderReadiness); only relabel the generic Advanced-tools buttons, and
+      // restore the label the TEMPLATE gave them rather than assuming 'Run'.
+      if (!disabled && !b.closest('[data-readiness-track]')) {
+        const span = h('span', null, b.dataset.restLabel || 'Run');
+        span.setAttribute('data-i18n', 'ml-run-btn');
+        b.replaceChildren(h('i', 'bi bi-play-fill me-1'), span);
+      }
+    });
+  }
+
+  // ---- Training-readiness card (dataset ↔ model status, live) ----
+
+  const MODEL_STYLE = {
+    Active:             ['success', 'bi-check-circle-fill'],
+    'Needs Retraining': ['warning', 'bi-arrow-repeat'],
+    Training:           ['info',    'bi-hourglass-split'],
+    'Training Failed':  ['danger',  'bi-x-circle-fill'],
+  };
+  const DS_STYLE = {
+    Current:               ['secondary', 'bi-check2-circle'],
+    'Ready to Retrain':    ['warning',   'bi-arrow-repeat'],
+    'Validation Failed':   ['danger',    'bi-x-octagon'],
+    'Ready for Analytics': ['primary',   'bi-graph-up'],
+    Modified:              ['info',      'bi-pencil-square'],
+  };
+
+  function renderReadiness(readiness) {
+    if (!readiness) return;
+    Object.entries(readiness).forEach(([track, rd]) => {
+      const el = document.querySelector(`[data-readiness-track="${track}"]`);
+      if (!el) return;
+      const mEl = el.querySelector('[data-readiness-model]');
+      if (mEl) {
+        const [c, ic] = MODEL_STYLE[rd.model_status] || ['secondary', 'bi-question-circle'];
+        mEl.className = `badge bg-${c}-subtle text-${c} border border-${c} ms-auto`;
+        mEl.replaceChildren(h('i', `bi ${ic} me-1`), document.createTextNode(rd.model_status));
+      }
+      const dw = el.querySelector('[data-readiness-datasets]');
+      if (dw) {
+        dw.replaceChildren();
+        (rd.datasets || []).forEach((d) => {
+          const [c, ic] = DS_STYLE[d.status] || ['secondary', 'bi-check2-circle'];
+          const s = h('span', `badge bg-${c}-subtle text-${c} border border-${c}`);
+          s.append(document.createTextNode(d.label.split(' ')[0] + ': '),
+            h('i', `bi ${ic} mx-1`), document.createTextNode(d.status));
+          dw.appendChild(s);
+        });
+      }
+      const btn = el.querySelector('.ml-run-btn');
+      if (btn) {
+        btn.disabled = state.running;
+        if (!state.running) {
+          btn.className = 'btn btn-sm w-100 fw-semibold ml-run-btn '
+            + (rd.needs_retrain ? 'btn-warning' : 'btn-outline-success');
+          // Labels come from the template (data-train-label / data-retrain-label)
+          // so the server's first paint and this repaint can never disagree.
+          const label = rd.needs_retrain
+            ? (btn.dataset.retrainLabel || 'Retrain now')
+            : (btn.dataset.trainLabel   || 'Train / Re-run');
+          btn.replaceChildren(h('i', 'bi bi-cpu me-1'),
+            document.createTextNode(label));
+        }
+      }
+    });
+  }
+
+  function markRunningButton(form) {
+    const btn = form.querySelector('.ml-run-btn');
+    if (btn) {
+      btn.replaceChildren(
+        h('span', 'spinner-border spinner-border-sm me-2'),
+        h('span', null, 'Running…'));
+    }
+  }
+
+  // ---------------------------------------------------------------- polling
+
+  async function poll() {
+    let data;
+    try {
+      const res = await fetch('/admin/ml/status', { credentials: 'same-origin' });
+      if (!res.ok) return;
+      data = await res.json();
+    } catch (e) {
+      return; // transient network error; keep polling
+    }
+
+    renderReadiness(data.readiness);
+
+    if (data.running) {
+      if (!state.running || state.task !== data.task) {
+        showConsole(data.task, data.label);
+        setButtonsDisabled(true);
+      }
+      state.startedTs = data.started_ts || state.startedTs;
+      $('rcMeta').textContent =
+        `started ${data.started_at || ''} by ${data.started_by || ''}`;
+      feedLog(data.log_tail);
+      if (data.phase === 'verifying') {
+        setBadge('Verifying outputs…', 'bg-info text-dark ml-badge-pulse');
+        const v = state.steps.find((s) => s.server === 'verify');
+        if (v && v.status === 'pending') { v.status = 'active'; renderSteps(); }
+      }
+    } else if (state.running) {
+      feedLog(data.log_tail);
+      finishRun(data.last_result || {});
+    }
+  }
+
+  function startPolling() {
+    if (state.pollId) clearInterval(state.pollId);
+    state.pollId = setInterval(poll, 1000);
+    poll();
+  }
+
+  function stopPolling() {
+    if (state.pollId) { clearInterval(state.pollId); state.pollId = null; }
+  }
+
+  // ------------------------------------------------------------- finishing
+
+  function finishRun(lr) {
+    state.running = false;
+    stopPolling();
+    stopTimer();
+    if (lr.elapsed_seconds !== undefined && lr.elapsed_seconds !== null) {
+      $('rcTimer').replaceChildren(
+        h('i', 'bi bi-stopwatch me-1'),
+        document.createTextNode(fmtClock(lr.elapsed_seconds)));
+    }
+    const bar = $('rcProgressBar');
+    bar.classList.remove('progress-bar-animated');
+
+    if (lr.status === 'Success') {
+      state.steps.forEach((s) => { s.status = 'done'; });
+      renderSteps();
+      bar.style.width = '100%';
+      $('rcStepLabel').textContent = 'Finished successfully.';
+      setBadge('Finished ✓', 'bg-success');
+      loadResults(state.task, lr);
+    } else {
+      const active = state.steps.find((s) => s.status === 'active' || s.status === 'pending');
+      if (active) active.status = 'failed';
+      renderSteps();
+      bar.classList.remove('bg-success');
+      bar.classList.add('bg-danger');
+      $('rcStepLabel').textContent = 'Operation failed.';
+      setBadge('Failed ✗', 'bg-danger');
+      const err = $('rcError');
+      err.replaceChildren(
+        h('i', 'bi bi-x-circle-fill me-2'),
+        h('strong', null, `${lr.label || state.label} failed. `),
+        h('span', null, lr.detail || 'See the console log above for details.'));
+      err.classList.remove('d-none');
+      const wrap = $('rcLogWrap');
+      if (wrap && !wrap.classList.contains('show')) wrap.classList.add('show');
+    }
+    setButtonsDisabled(false);
+  }
+
+  // ------------------------------------------------------- results loading
+
+  async function loadResults(task, lr) {
+    let res;
+    try {
+      const r = await fetch(`/admin/ml/results/${task}`, { credentials: 'same-origin' });
+      if (!r.ok) return;
+      res = await r.json();
+    } catch (e) {
+      return;
+    }
+    renderResults(task, res, lr || (res.last_result || {}));
+    refreshTables(res);
+    if (TRAIN_TASKS[task] && lr && lr.version) {
+      animateVersionUpdate(lr, res);
+    }
+  }
+
+  function chip(icon, label, value) {
+    const div = h('div', 'ml-chip');
+    div.append(h('i', 'bi ' + icon + ' me-1'));
+    div.append(h('span', 'text-muted', label + ': '));
+    div.append(h('strong', null, String(value)));
+    return div;
+  }
+
+  function renderResults(task, res, lr) {
+    const panel = $('resultsPanel');
+    const summary = $('resSummary');
+    const body = $('resBody');
+    summary.replaceChildren();
+    body.replaceChildren();
+
+    $('resFinishedAt').textContent = lr.finished_at ? `finished ${lr.finished_at}` : '';
+    $('resVerified').classList.toggle('d-none',
+      !(lr.status === 'Success' && lr.verified && Object.keys(lr.verified).length));
+
+    if (lr.elapsed_seconds !== undefined && lr.elapsed_seconds !== null) {
+      summary.appendChild(chip('bi-stopwatch', 'Execution Time', `${lr.elapsed_seconds}s`));
+    }
+    Object.entries(lr.verified || {}).forEach(([k, v]) => {
+      summary.appendChild(chip('bi-patch-check', k, v));
+    });
+    if (lr.version) summary.appendChild(chip('bi-layers', 'New Version', lr.version));
+    if (lr.backup_dir) summary.appendChild(chip('bi-safe', 'Pre-run Backup', lr.backup_dir));
+
+    if (task === 'eda') renderEda(res, body);
+    else if (task === 'preprocess') renderPreprocess(res, body, summary);
+    else if (task === 'features') renderFeatures(res, body, summary);
+    else if (task === 'train_rice' || task === 'evaluate') renderRiceReport(task, res, body, summary);
+    else if (task === 'train_crops') renderCropsReport(res, body);
+
+    panel.classList.remove('d-none');
+    panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  // ---- EDA gallery (every PNG auto-detected server-side) ----
+
+  function renderEda(res, body) {
+    const charts = res.charts || [];
+    const head = h('h6', 'fw-bold mb-3');
+    head.append(h('i', 'bi bi-images text-success me-2'),
+      h('span', null, `EDA Results — ${charts.length} charts generated`));
+    body.appendChild(head);
+
+    const row = h('div', 'row g-3 mb-4');
+    charts.forEach((c) => {
+      const col = h('div', 'col-md-6 col-xl-4');
+      const card = h('div', 'card border shadow-sm h-100 ml-chart-card');
+      card.appendChild(h('div', 'card-header bg-white small fw-bold', prettifyPng(c.name)));
+      const link = h('a');
+      link.href = `/admin/ml/eda/${encodeURIComponent(c.name)}`;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      const img = h('img', 'card-img-bottom ml-chart-img');
+      img.src = `/admin/ml/eda/${encodeURIComponent(c.name)}?t=${Math.round(c.mtime || 0)}`;
+      img.alt = prettifyPng(c.name);
+      img.loading = 'lazy';
+      link.appendChild(img);
+      card.appendChild(link);
+      card.appendChild(h('div', 'card-footer bg-white text-muted small',
+        `${c.name} · ${c.size_kb} KB · ${c.modified}`));
+      col.appendChild(card);
+      row.appendChild(col);
+    });
+    body.appendChild(row);
+
+    if (res.report) {
+      const btns = h('div', 'd-flex flex-wrap gap-2');
+      const dl = h('a', 'btn btn-success btn-sm fw-semibold');
+      dl.href = '/admin/ml/eda-report?download=1';
+      dl.append(h('i', 'bi bi-download me-1'), h('span', null, 'Download EDA Report'));
+      const open = h('a', 'btn btn-outline-success btn-sm fw-semibold');
+      open.href = '/admin/ml/eda-report';
+      open.target = '_blank';
+      open.rel = 'noopener';
+      open.append(h('i', 'bi bi-box-arrow-up-right me-1'), h('span', null, 'Open Full Report'));
+      btns.append(dl, open);
+      body.appendChild(btns);
+      body.appendChild(h('p', 'text-muted small mt-2 mb-0',
+        `EDA_REPORT.md · ${res.report.size_kb} KB · updated ${res.report.modified}`));
+    }
+  }
+
+  // ---- Preprocessing / Feature engineering ----
+
+  function fileCard(title, info) {
+    const card = h('div', 'card border-success-subtle mb-3');
+    const bd = h('div', 'card-body py-3 d-flex align-items-center gap-3');
+    bd.appendChild(h('i', 'bi bi-check-circle-fill text-success fs-3'));
+    const div = h('div');
+    div.appendChild(h('div', 'fw-bold', title));
+    if (info) {
+      div.appendChild(h('div', 'text-muted small',
+        `${info.size_kb} KB · saved ${info.modified}`));
+    }
+    bd.appendChild(div);
+    card.appendChild(bd);
+    return card;
+  }
+
+  function statFlow(items) {
+    const wrap = h('div', 'd-flex flex-wrap align-items-center gap-2 mb-3');
+    items.forEach(([label, value], i) => {
+      if (i > 0) wrap.appendChild(h('i', 'bi bi-arrow-right text-muted'));
+      const box = h('div', 'ml-stat text-center');
+      box.appendChild(h('div', 'fs-4 fw-bold text-success', String(value)));
+      box.appendChild(h('div', 'text-muted small', label));
+      wrap.appendChild(box);
+    });
+    return wrap;
+  }
+
+  function renderPreprocess(res, body, summary) {
+    if (res.raw_weather_rows !== null && res.raw_weather_rows !== undefined) {
+      summary.appendChild(chip('bi-cloud-sun', 'Weather rows read', res.raw_weather_rows));
+    }
+    body.appendChild(statFlow([
+      ['Raw Pest Records', res.raw_pest_rows ?? '—'],
+      ['Processed Records', res.rows ?? '—'],
+      ['Rows Removed', res.rows_removed ?? '—'],
+    ]));
+    body.appendChild(fileCard(res.output_file, res.file));
+  }
+
+  function renderFeatures(res, body, summary) {
+    summary.appendChild(chip('bi-grid-3x3', 'Rows', res.rows ?? '—'));
+    summary.appendChild(chip('bi-layout-three-columns', 'Columns', res.columns ?? '—'));
+    if ((res.new_features || []).length) {
+      const head = h('h6', 'fw-bold mb-2', `New Features Created (${res.new_features.length})`);
+      body.appendChild(head);
+      const wrap = h('div', 'd-flex flex-wrap gap-2 mb-3');
+      res.new_features.forEach((f) => {
+        wrap.appendChild(h('span',
+          'badge bg-success-subtle text-success border border-success', f));
+      });
+      body.appendChild(wrap);
+    }
+    body.appendChild(fileCard(res.output_file, res.file));
+    if ((res.artifacts || []).length) {
+      body.appendChild(h('h6', 'fw-bold mb-2', 'Encoder Artifacts Updated'));
+      const ul = h('ul', 'small text-muted mb-0');
+      res.artifacts.forEach((a) => {
+        ul.appendChild(h('li', null, `models/${a.name} · ${a.size_kb} KB · ${a.modified}`));
+      });
+      body.appendChild(ul);
+    }
+  }
+
+  // ---- Model metrics sections (shared by rice / crops / evaluate) ----
+
+  function metricBadges(m) {
+    const wrap = h('div', 'd-flex flex-wrap gap-2 mb-3');
+    [['Accuracy', m.accuracy], ['Precision', m.precision],
+     ['Recall', m.recall], ['F1 Score', m.f1_score]].forEach(([k, v]) => {
+      const b = h('div', 'ml-metric');
+      b.appendChild(h('div', 'fs-5 fw-bold', pct(v)));
+      b.appendChild(h('div', 'text-muted small', k));
+      wrap.appendChild(b);
+    });
+    const cv = m.cross_validation || {};
+    if (cv.mean_accuracy !== undefined) {
+      const b = h('div', 'ml-metric');
+      const std = cv.std !== undefined ? ` ± ${(cv.std * 100).toFixed(1)}` : '';
+      b.appendChild(h('div', 'fs-5 fw-bold', pct(cv.mean_accuracy) + std));
+      b.appendChild(h('div', 'text-muted small', `${cv.n_folds || 5}-fold CV`));
+      wrap.appendChild(b);
+    }
+    return wrap;
+  }
+
+  function confusionTable(cm, labels) {
+    const respWrap = h('div', 'table-responsive mb-3');
+    const table = h('table', 'table table-bordered table-sm ml-cm mb-0');
+    const thead = h('thead');
+    const hr = h('tr');
+    hr.appendChild(h('th', 'small text-muted', 'Actual \\ Predicted'));
+    (labels || cm.map((_, i) => `Class ${i}`)).forEach((l) => {
+      hr.appendChild(h('th', 'small', l));
+    });
+    thead.appendChild(hr);
+    table.appendChild(thead);
+    const tbody = h('tbody');
+    cm.forEach((rowVals, r) => {
+      const tr = h('tr');
+      tr.appendChild(h('th', 'small', (labels && labels[r]) || `Class ${r}`));
+      const rowMax = Math.max(1, ...rowVals);
+      rowVals.forEach((v, c) => {
+        const td = h('td', 'text-center small', String(v));
+        if (v > 0) {
+          const alpha = 0.15 + 0.5 * (v / rowMax);
+          td.style.backgroundColor = (r === c)
+            ? `rgba(25, 135, 84, ${alpha.toFixed(2)})`
+            : `rgba(220, 53, 69, ${(alpha * 0.6).toFixed(2)})`;
+        }
+        tr.appendChild(td);
+      });
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    respWrap.appendChild(table);
+    return respWrap;
+  }
+
+  function importanceBars(fi) {
+    const wrap = h('div', 'mb-2');
+    const max = Math.max(...fi.map((f) => f.importance), 0.0001);
+    fi.forEach((f) => {
+      const row = h('div', 'd-flex align-items-center gap-2 mb-1');
+      row.appendChild(h('span', 'ml-fi-name small text-muted', f.feature));
+      const barWrap = h('div', 'ml-fi-bar-wrap flex-grow-1');
+      const bar = h('div', 'ml-fi-bar');
+      bar.style.width = `${Math.max(1, (f.importance / max) * 100)}%`;
+      barWrap.appendChild(bar);
+      row.appendChild(barWrap);
+      row.appendChild(h('span', 'small fw-semibold ml-fi-val', f.importance.toFixed(3)));
+      wrap.appendChild(row);
+    });
+    return wrap;
+  }
+
+  function modelSection(title, m, cmLabels, extra) {
+    const sec = h('div', 'mb-4 pb-3 border-bottom');
+    const head = h('h6', 'fw-bold mb-3');
+    head.append(h('i', 'bi bi-cpu text-success me-2'), h('span', null, title));
+    sec.appendChild(head);
+    if (extra) sec.appendChild(extra);
+    sec.appendChild(metricBadges(m));
+    if (m.confusion_matrix && m.confusion_matrix.length) {
+      sec.appendChild(h('div', 'small fw-bold text-muted mb-1', 'Confusion Matrix (held-out test set)'));
+      sec.appendChild(confusionTable(m.confusion_matrix, cmLabels));
+    }
+    if (m.feature_importance && m.feature_importance.length) {
+      sec.appendChild(h('div', 'small fw-bold text-muted mb-1', 'Feature Importance'));
+      sec.appendChild(importanceBars(m.feature_importance));
+    }
+    return sec;
+  }
+
+  function downloadJsonButton(obj, filename, label) {
+    const btn = h('button', 'btn btn-outline-success btn-sm fw-semibold');
+    btn.type = 'button';
+    btn.append(h('i', 'bi bi-download me-1'), h('span', null, label));
+    btn.addEventListener('click', () => {
+      const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+    return btn;
+  }
+
+  function renderRiceReport(task, res, body, summary) {
+    const rpt = res.report || {};
+    if (res.dataset_rows) {
+      summary.appendChild(chip('bi-table', 'Training Dataset Records', res.dataset_rows));
+    }
+    const labels = res.labels || {};
+    if (rpt.pest_model) {
+      body.appendChild(modelSection(
+        `Rice — Pest Model (${algo('rice', 'pest', 'Decision Tree')})`,
+        rpt.pest_model, labels.pest));
+    }
+    if (rpt.severity_model) {
+      body.appendChild(modelSection(
+        `Rice — Severity Model (${algo('rice', 'severity', 'Random Forest')})`,
+        rpt.severity_model, labels.severity));
+    }
+    const btns = h('div', 'd-flex flex-wrap gap-2');
+    btns.appendChild(downloadJsonButton(rpt, 'evaluation_results.json',
+      'Download Metrics (evaluation_results.json)'));
+    body.appendChild(btns);
+    if (res.report_file) {
+      body.appendChild(h('p', 'text-muted small mt-2 mb-0',
+        `models/evaluation_results.json · updated ${res.report_file.modified}`));
+    }
+  }
+
+  function renderCropsReport(res, body) {
+    const rpt = res.report || {};
+    ['mango', 'eggplant'].forEach((crop) => {
+      const c = rpt[crop];
+      if (!c) return;
+      const cropTitle = crop.charAt(0).toUpperCase() + crop.slice(1);
+      const info = h('div', 'd-flex flex-wrap gap-2 mb-2');
+      info.appendChild(chip('bi-table', 'Dataset rows', c.n_rows));
+      if (c.pest_model) {
+        info.appendChild(chip('bi-columns-gap', 'Train / Test',
+          `${c.pest_model.n_train} / ${c.pest_model.n_test}`));
+      }
+      body.appendChild(h('h5', 'fw-bold mt-2 mb-2', `${cropTitle} (Random Forest)`));
+      body.appendChild(info);
+      if (c.pest_model) {
+        body.appendChild(modelSection(`${cropTitle} — Pest Model`,
+          c.pest_model, c.pest_classes));
+      }
+      if (c.severity_model) {
+        body.appendChild(modelSection(`${cropTitle} — Severity Model`,
+          c.severity_model, c.severity_classes));
+      }
+    });
+    const btns = h('div', 'd-flex flex-wrap gap-2');
+    btns.appendChild(downloadJsonButton(rpt, 'crop_models_report.json',
+      'Download Metrics (crop_models_report.json)'));
+    body.appendChild(btns);
+  }
+
+  // -------------------------------------------- refresh dependent sections
+
+  function refreshTables(res) {
+    // Current Model Performance
+    const tbody = $('metricsTbody');
+    if (tbody && res.metrics_table) {
+      tbody.replaceChildren();
+      if (!res.metrics_table.length) {
+        const tr = h('tr');
+        const td = h('td', 'text-center text-muted py-4',
+          'No evaluation reports found. Run the pipeline first.');
+        td.colSpan = 6;
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+      }
+      res.metrics_table.forEach(([name, m]) => {
+        const tr = h('tr');
+        tr.appendChild(h('td', 'ps-3 fw-semibold', name));
+        [m.accuracy, m.precision, m.recall, m.f1].forEach((v) => {
+          tr.appendChild(h('td', null, pct(v)));
+        });
+        const cvTd = h('td');
+        if (m.cv_mean !== null && m.cv_mean !== undefined) {
+          cvTd.append(document.createTextNode(pct(m.cv_mean)));
+          if (m.cv_std !== null && m.cv_std !== undefined) {
+            cvTd.append(h('span', 'text-muted', ` ± ${(m.cv_std * 100).toFixed(1)}`));
+          }
+        } else {
+          cvTd.textContent = '—';
+        }
+        tr.appendChild(cvTd);
+        tbody.appendChild(tr);
+      });
+    }
+    // Last-trained stamps
+    if (res.last_trained) {
+      if ($('ltRice')) $('ltRice').textContent = res.last_trained.rice;
+      if ($('ltCrops')) $('ltCrops').textContent = res.last_trained.crops;
+    }
+    renderVersions(res.versions || []);
+  }
+
+  function renderVersions(versions, highlightLabel) {
+    const tbody = $('versionsTbody');
+    if (!tbody) return;
+    $('versionsTableWrap').classList.toggle('d-none', !versions.length);
+    $('versionsEmpty').classList.toggle('d-none', !!versions.length);
+    tbody.replaceChildren();
+    versions.forEach((v) => {
+      const tr = h('tr');
+      if (highlightLabel && v.version_label === highlightLabel) {
+        tr.className = 'ml-version-new';
+      }
+      const tdV = h('td', 'ps-3');
+      tdV.appendChild(h('code', 'small', v.version_label));
+      tr.appendChild(tdV);
+      const tdT = h('td');
+      tdT.appendChild(v.track === 'rice'
+        ? h('span', 'badge bg-success-subtle text-success border border-success',
+            `Rice (${algo('rice', 'badge', '—')})`)
+        : h('span', 'badge bg-warning-subtle text-warning border border-warning',
+            `Mango & Eggplant (${algo('mango', 'badge', '—')})`));
+      tr.appendChild(tdT);
+      tr.appendChild(h('td', 'text-muted', v.created_at));
+      const tdBy = h('td');
+      tdBy.append(h('i', 'bi bi-person-fill text-muted me-1'),
+        document.createTextNode(v.trained_by || '—'));
+      tr.appendChild(tdBy);
+      const parts = [];
+      Object.entries(v.metrics || {}).forEach(([group, mm]) => {
+        Object.entries(mm || {}).forEach(([sub, m]) => {
+          if (m && m.accuracy !== null && m.accuracy !== undefined) {
+            parts.push(`${group} ${sub}: ${pct(m.accuracy)}`);
+          }
+        });
+      });
+      tr.appendChild(h('td', 'text-muted', parts.length ? parts.join(' · ') : '—'));
+      const tdS = h('td');
+      tdS.appendChild(v.active
+        ? h('span', 'badge bg-success', 'Active')
+        : h('span', 'badge bg-secondary-subtle text-secondary border border-secondary', 'Archived'));
+      tr.appendChild(tdS);
+      tbody.appendChild(tr);
+    });
+  }
+
+  function animateVersionUpdate(lr, res) {
+    // Staged display of the archive steps that ALREADY happened server-side
+    // (the version row and active flag are real; only the reveal is staged).
+    const anim = $('versionAnim');
+    if (!anim) return;
+    anim.classList.remove('d-none');
+    const say = (t) => { anim.textContent = t; };
+    say(`Adding new version ${lr.version}…`);
+    setTimeout(() => say('Archiving previous version…'), 700);
+    setTimeout(() => {
+      say('Setting active version…');
+      renderVersions(res.versions || [], lr.version);
+    }, 1400);
+    setTimeout(() => say('Version history updated ✓'), 2100);
+    setTimeout(() => anim.classList.add('d-none'), 5000);
+    $('versionsCard').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  // ------------------------------------------------------------ wire-up
+
+  document.querySelectorAll('.ml-run-form').forEach((form) => {
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      setButtonsDisabled(true);
+      markRunningButton(form);
+      showConsole(form.dataset.task, form.dataset.label);
+      try {
+        // CSRFProtect is enabled app-wide. This POST previously sent no body at
+        // all, so the form's hidden csrf_token field was never transmitted —
+        // send the form data (which carries it) AND the X-CSRFToken header, so
+        // the request succeeds even if one path is unavailable. The route reads
+        // its task from the URL, so the added body changes no behaviour.
+        const doFetch = window.PestCSRF ? window.PestCSRF.fetch : fetch;
+        await doFetch(form.action, {
+          method: 'POST',
+          credentials: 'same-origin',
+          body: new FormData(form)
+        });
+      } catch (e) {
+        // fall through — polling will surface the true state
+      }
+      startPolling();
+    });
+  });
+
+  const autoscrollBtn = $('rcAutoscroll');
+  autoscrollBtn.addEventListener('click', () => {
+    const on = autoscrollBtn.getAttribute('aria-pressed') === 'true';
+    autoscrollBtn.setAttribute('aria-pressed', on ? 'false' : 'true');
+    autoscrollBtn.classList.toggle('active', !on);
+  });
+  autoscrollBtn.classList.add('active');
+
+  const viewLast = $('viewLastRunBtn');
+  if (viewLast) {
+    viewLast.addEventListener('click', () => loadResults(viewLast.dataset.task, null));
+  }
+
+  // Page loaded while a job is already running (e.g. refresh mid-run).
+  let init = {};
+  try {
+    init = JSON.parse($('ml-init-data').textContent || '{}');
+  } catch (e) { /* ignore */ }
+  if (init.running) {
+    showConsole(init.task, init.label);
+    state.startedTs = init.started_ts || null;
+    setButtonsDisabled(true);
+    startPolling();
+  }
+});

@@ -1,0 +1,159 @@
+%% PestDSS Bataan — Machine-Learning Integration Workflow
+%%
+%% Every node corresponds to real code. Script and artifact names are exact.
+%% Verified against the deployed .pkl estimators, not against comments.
+%%
+%% Key architectural facts encoded in this diagram:
+%%   * Rice is a HYBRID: Decision Tree for pest, Random Forest for severity.
+%%   * Mango and Eggplant use probability-calibrated Random Forests for BOTH targets.
+%%   * Mango and Eggplant have an automatic rule-based fallback. Rice does NOT.
+%%   * Algorithm selection is MANUAL and evidence-gated; no code auto-promotes.
+%%   * The weather source is provenance metadata only and never reaches a model.
+
+flowchart TD
+
+    %% ---------------- DATA SOURCES ----------------
+    subgraph SRC["1 - Data Sources"]
+        NASA["NASA POWER daily<br/>2014-2024, Balanga"]
+        PAGASA["PAGASA CLIMAP<br/>monthly normals"]
+        REAL["Official outbreak records<br/>Balanga City, Bataan"]
+    end
+
+    %% ---------------- DATASET BUILD ----------------
+    subgraph BUILD["2 - Dataset Construction"]
+        BW["build_weather_dataset.py<br/>-> data/raw/weather_data.csv"]
+        BP["build_pest_dataset.py<br/>-> data/raw/pest_data.csv"]
+        BC["build_crop_datasets.py<br/>-> mango_training.csv<br/>-> eggplant_training.csv"]
+    end
+
+    %% ---------------- PREPARATION ----------------
+    subgraph PREP["3 - Validation, Cleaning, Feature Engineering"]
+        IMPORT["Admin upload<br/>/admin/datasets/&lt;key&gt;/import"]
+        VALID["dataset_validation.py<br/>schema check, type coercion,<br/>duplicate removal, rejected-row report"]
+        PRE["data_preprocessing.py<br/>month mapping, numeric coercion,<br/>median fill, weather merge"]
+        FE["feature_engineering.py<br/>temp_range, humidity_risk,<br/>season, growth_stage_enc<br/>-> data/processed/features.csv"]
+        READY{"Training readiness<br/>SHA-256 fingerprint<br/>matches active model?"}
+    end
+
+    %% ---------------- TRAINING ----------------
+    subgraph TRAIN["4 - Training and Evaluation"]
+        TR["train_model.py<br/>Rice: DT pest + RF severity"]
+        TC["train_crop_rf.py<br/>Mango/Eggplant: calibrated RF"]
+        EV["evaluate_model.py<br/>-> evaluation_results.json"]
+        CMP["compare_models.py<br/>-> model_comparison.json<br/>writes a VERDICT, promotes nothing"]
+        SEL{"5 - Algorithm selection<br/>MANUAL, evidence-gated<br/>recorded in RICE_RF_PROMOTION_REPORT.md"}
+        RANGE["build_training_ranges.py<br/>-> training_ranges.json"]
+    end
+
+    %% ---------------- REGISTRY ----------------
+    subgraph REG["6 - Serialization, Registry and Versioning"]
+        PKL["joblib artifacts in models/<br/>pest_model.pkl, severity_model.pkl,<br/>mango_*_rf.pkl, eggplant_*_rf.pkl,<br/>*_categories.pkl, feature_cols.pkl"]
+        MV[("model_versions table<br/>track, version_label, archive_dir,<br/>metrics_json, active, dataset_fingerprint")]
+        ARC["models/versions/&lt;track&gt;_v&lt;stamp&gt;/<br/>archived copy of the whole set"]
+    end
+
+    %% ---------------- REQUEST ----------------
+    subgraph REQ["7 - Prediction Request"]
+        USER["Agriculture staff<br/>/predict form"]
+        WMODE{"Weather source"}
+        WMAN["Manual entry"]
+        WCUR["Visual Crossing<br/>Timeline API"]
+        WHIS["Historical dataset<br/>weather_data.csv"]
+        REVIEW["Prediction Review modal<br/>predict_review.js"]
+    end
+
+    %% ---------------- INFERENCE ----------------
+    subgraph INF["8 - Flask Prediction Service"]
+        ROUTE["routes.predict_view<br/>server-side validation"]
+        BROW["build_inference_row<br/>same transforms as training"]
+        RICE["Rice: predict.py<br/>DecisionTree -> pest<br/>RandomForest -> severity"]
+        CROP["Mango / Eggplant: predict_crops.py<br/>CalibratedClassifierCV(RandomForest)"]
+        FB["rule_based.py fallback<br/>ONLY for Mango/Eggplant<br/>confidence is withheld"]
+        OOD["ood_check.py<br/>out-of-distribution warning<br/>never overrides the model"]
+        TAX["pest_taxonomy.py<br/>Pest vs Disease label"]
+    end
+
+    %% ---------------- OUTPUT ----------------
+    subgraph OUT["9 - Decision Support Output"]
+        RESULT["Predicted class + confidence<br/>severity + risk level<br/>explanation bullets<br/>recommended action"]
+        META["model_metadata.py<br/>algorithm read from the LIVE estimator<br/>version and dataset state"]
+        SAVE[("predictions table<br/>24 columns written")]
+    end
+
+    %% ---------------- DOWNSTREAM ----------------
+    subgraph DOWN["10 - Monitoring and Research"]
+        HIST["/history"]
+        DASH["/dashboard"]
+        ANA["/analytics trends and forecast"]
+        RES["/admin/research-validation<br/>/admin/model-understanding<br/>/admin/prediction-intelligence"]
+    end
+
+    %% ---------------- EDGES ----------------
+    NASA --> BW
+    PAGASA --> BW
+    NASA --> BC
+    REAL --> BP
+    REAL --> BC
+    BW --> BP
+    BW --> BC
+
+    BP --> PRE
+    IMPORT --> VALID --> FE
+    PRE --> FE
+    FE --> READY
+    BC --> READY
+
+    READY -->|"Ready to Retrain"| TR
+    READY -->|"Ready to Retrain"| TC
+    READY -->|"Needs Retraining<br/>flagged in the UI"| IMPORT
+
+    TR --> EV --> CMP --> SEL
+    TC --> EV
+    SEL -->|"decision enacted as constants<br/>in train_model.py"| TR
+    FE --> RANGE
+    BC --> RANGE
+
+    TR --> PKL
+    TC --> PKL
+    PKL --> ARC --> MV
+
+    USER --> WMODE
+    WMODE --> WMAN
+    WMODE --> WCUR
+    WMODE --> WHIS
+    WMAN --> REVIEW
+    WCUR --> REVIEW
+    WHIS --> REVIEW
+    REVIEW --> ROUTE
+
+    ROUTE --> BROW
+    BROW --> RICE
+    BROW --> CROP
+    CROP -.->|"on any inference exception"| FB
+    PKL --> RICE
+    PKL --> CROP
+    RANGE --> OOD
+
+    RICE --> OOD
+    CROP --> OOD
+    FB --> OOD
+    OOD --> TAX --> RESULT
+    MV --> META
+    META --> RESULT
+    RESULT --> SAVE
+
+    SAVE --> HIST
+    SAVE --> DASH
+    SAVE --> ANA
+    SAVE --> RES
+    MV --> RES
+
+    %% ---------------- STYLING ----------------
+    classDef dbNode fill:#1a4731,stroke:#0d2b1d,color:#ffffff
+    classDef fileNode fill:#e8f3ec,stroke:#198754,color:#14301f
+    classDef decisionNode fill:#fff4d6,stroke:#b58105,color:#3d2c00
+    classDef fallbackNode fill:#fde8e8,stroke:#b02a37,color:#4a1015
+    class MV,SAVE dbNode
+    class PKL,ARC,RANGE fileNode
+    class READY,SEL,WMODE decisionNode
+    class FB fallbackNode

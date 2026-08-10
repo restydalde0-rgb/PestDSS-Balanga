@@ -1,0 +1,96 @@
+%% PestDSS Bataan — Database Schema (FULL / appendix version)
+%%
+%% Engine   : SQLite 3, single file predictions.db
+%% Source   : app/__init__.py::_init_db()  (lines 19-130)
+%% Verified : against the live database via sqlite_master + PRAGMA table_info
+%%
+%% This version shows EVERY column of every application table, including the 11
+%% weather-provenance columns added by lightweight ALTER TABLE migrations.
+%%
+%% NO FOREIGN KEYS EXIST. All relationships are dashed (non-identifying) because
+%% they are logical references maintained by the application, not database
+%% constraints. See the note block at the bottom of this file for the stores that
+%% are NOT tables.
+
+erDiagram
+    users {
+        INTEGER   id            PK "AUTOINCREMENT"
+        TEXT      fullname         "NOT NULL"
+        TEXT      username         "NOT NULL, UNIQUE COLLATE NOCASE (only index in the DB)"
+        TEXT      password_hash    "NOT NULL, one-way Werkzeug hash, never displayed"
+        TEXT      role             "NOT NULL, default user, CHECK IN (admin, user)"
+        TEXT      status           "NOT NULL, default active, CHECK IN (active, inactive)"
+        TIMESTAMP created_at       "default CURRENT_TIMESTAMP"
+    }
+
+    predictions {
+        INTEGER   id                        PK "AUTOINCREMENT"
+        TIMESTAMP created_at                   "default CURRENT_TIMESTAMP"
+        TEXT      crop_type                    "Rice, Mango or Eggplant"
+        TEXT      barangay                     "Balanga barangay name"
+        INTEGER   month                        "1-12"
+        REAL      temp                         "ML input: mean temperature C"
+        REAL      tempmax                      "ML input: maximum temperature C"
+        REAL      tempmin                      "ML input: minimum temperature C"
+        REAL      humidity                     "ML input: relative humidity percent"
+        REAL      rainfall                     "ML input: rainfall mm"
+        TEXT      growth_stage                 "ML input: crop growth stage"
+        TEXT      predicted_pest               "model output: predicted class"
+        TEXT      severity                     "model output: Low, Moderate, High"
+        REAL      confidence                   "pest probability percent, NULL on rule fallback"
+        TEXT      predicted_by                 "logical ref to users.username, NULL pre-auth"
+        TEXT      weather_source               "PROVENANCE ONLY, never a model feature"
+        TEXT      weather_mode                 "PROVENANCE: manual, current or historical"
+        TEXT      weather_retrieved_at         "PROVENANCE: ISO timestamp, current mode"
+        TEXT      weather_reference_date       "PROVENANCE: selected date, current mode"
+        INTEGER   weather_reference_year       "PROVENANCE: historical mode"
+        INTEGER   weather_reference_month      "PROVENANCE: historical mode"
+        INTEGER   weather_modified_by_user     "PROVENANCE: 1 if a fetched value was edited"
+        TEXT      rainfall_aggregation_type    "PROVENANCE: monthly_total, month_to_date, manual"
+        TEXT      rainfall_period_start        "PROVENANCE: ISO date"
+        TEXT      rainfall_period_end          "PROVENANCE: ISO date"
+        INTEGER   rainfall_is_partial          "PROVENANCE: 1 if a partial-month sum"
+    }
+
+    audit_log {
+        INTEGER   id         PK "AUTOINCREMENT"
+        TIMESTAMP created_at    "default CURRENT_TIMESTAMP"
+        TEXT      username      "logical ref to users.username; system or anonymous fallback"
+        TEXT      action        "NOT NULL"
+        TEXT      target        "object the action applied to"
+        TEXT      status        "NOT NULL, default Success"
+        TEXT      details       "free-text context"
+    }
+
+    model_versions {
+        INTEGER   id                  PK "AUTOINCREMENT"
+        TIMESTAMP created_at             "default CURRENT_TIMESTAMP"
+        TEXT      track                  "NOT NULL, CHECK IN (rice, crops)"
+        TEXT      version_label          "NOT NULL, track_vYYYYmmdd_HHMMSS"
+        TEXT      archive_dir            "NOT NULL, relative path to the version folder"
+        TEXT      metrics_json           "JSON summary of accuracy, precision, recall, F1, CV"
+        TEXT      trained_by             "logical ref to users.username"
+        INTEGER   active                 "NOT NULL, default 0; previous row zeroed on archive"
+        INTEGER   dataset_fingerprint    "JSON, SHA-256 prefix per dataset key"
+    }
+
+    users ||..o{ predictions    : "logical: predicted_by = username (no FK)"
+    users ||..o{ audit_log      : "logical: username (no FK)"
+    users ||..o{ model_versions : "logical: trained_by = username (no FK)"
+    model_versions ||..o{ predictions : "logical: crop_type maps to track via TRACK_OF (no FK)"
+
+%% ---------------------------------------------------------------------------
+%% NOT TABLES — the following are filesystem state, deliberately outside the DB:
+%%   models/*.pkl                      trained estimators and label artifacts
+%%   models/evaluation_results.json    Rice metrics
+%%   models/crop_models_report.json    Mango and Eggplant metrics
+%%   models/training_ranges.json       out-of-distribution envelope
+%%   models/versions/<label>/          archived copies of an entire model set
+%%   data/processed/*.csv              the four managed training datasets
+%%   data/processed/_dataset_state/    per-dataset last-import summary (JSON)
+%%   logs/ml/<task>_<stamp>.log        training run logs
+%%   backups/database, datasets, ml_runs
+%% There is NO datasets table, NO jobs table and NO exports table. Training
+%% history is reconstructed by pairing audit_log rows whose action begins with
+%% "ML Task Start:" and "ML Task Finish:".
+%% ---------------------------------------------------------------------------

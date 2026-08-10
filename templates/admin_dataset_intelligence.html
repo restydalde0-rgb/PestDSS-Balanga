@@ -1,0 +1,331 @@
+{% extends "base.html" %}
+{% from "partials/ui.html" import page_header, advisory, next_action with context %}
+{% block title %}Dataset Intelligence — Pest DSS{% endblock %}
+
+{# Read-only dataset HEALTH report — it answers ONE question: "is this dataset
+   ready for model training?". One dataset at a time via the chip selector; the
+   analysis is fetched client-side from the shared /admin/datasets/<key>/profile
+   JSON (dataset_profile.get_profile) and rendered by
+   static/js/dataset_intelligence.js.
+
+   SCOPE BOUNDARY — descriptive statistics, distributions, correlation, outliers,
+   class balance, seasonality and feature relationships belong to the Data
+   Understanding (EDA) page ("what patterns exist?") and are cross-linked from
+   here, never restated. Anything on this page must bear on whether the dataset
+   can be trusted to train a model. #}
+
+{# Jump-nav / section registry (anchor, number, icon, title, i18n-key). #}
+{% set di_sections = [
+     ('overview',     1,  'bi-clipboard-data',      'Overview',                   'di-s-overview'),
+     ('readiness',    2,  'bi-clipboard-check',     'Training Readiness',         'di-s-readiness'),
+     ('validation',   3,  'bi-shield-check',        'Validation Status',          'di-s-validation'),
+     ('quality',      4,  'bi-patch-check',         'Data Quality',               'di-s-quality'),
+     ('completeness', 5,  'bi-question-octagon',    'Completeness & Missing Values', 'di-s-completeness'),
+     ('duplicates',   6,  'bi-files',               'Duplicate Records',          'di-s-duplicates'),
+     ('coverage',     7,  'bi-map',                 'Temporal & Category Coverage','di-s-coverage'),
+     ('dictionary',   8,  'bi-book',                'Column Dictionary',          'di-s-dict'),
+     ('limitations',  9,  'bi-clipboard-x',         'Data Limitations',           'di-s-limitations'),
+     ('recommend',    10, 'bi-arrow-right-circle',  'Recommended Actions',        'di-s-recommend')
+   ] %}
+{% set di_open = ['overview', 'readiness', 'validation', 'recommend'] %}
+
+{% block content %}
+<div class="container py-4" id="diRoot"
+     data-di-eda="{{ url_for('admin.eda_page') }}"
+     data-di-manage="{{ url_for('admin.datasets_page') }}"
+     data-di-prep="{{ url_for('admin.data_preparation_page') }}">
+
+  {% call page_header('Dataset Intelligence',
+        'The health check for each dataset: is it valid, complete and consistent enough to train a model on? Fix what this page flags, then train.',
+        icon='bi-clipboard2-data', title_i18n='di-title', lede_i18n='di-lede') %}
+    <a href="{{ url_for('admin.datasets_page') }}" class="btn btn-outline-success">
+      <i class="bi bi-database-gear me-1"></i><span data-i18n="di-manage">Manage Datasets</span>
+    </a>
+    <a href="{{ url_for('admin.eda_page') }}" class="btn btn-outline-info">
+      <i class="bi bi-search me-1"></i><span data-i18n="di-explore">Explore patterns (EDA)</span>
+    </a>
+  {% endcall %}
+
+  {{ advisory('Read-only analysis, recomputed live from the current file on disk (cached by version identifier). Nothing here changes a dataset, a model or a prediction. For statistics, distributions, correlation and outliers, use Data Understanding (EDA).', text_i18n='di-advisory') }}
+
+  <!-- Dataset switcher -->
+  <div class="d-flex flex-wrap align-items-center gap-2 mb-3 eda-switch fade-rise-2" id="diSwitch">
+    <span class="text-muted small me-1"><i class="bi bi-database me-1"></i><span data-i18n="di-switch">Dataset:</span></span>
+    {% for d in datasets %}
+    <button type="button"
+            class="btn btn-sm btn-outline-success{% if loop.first %} active{% endif %}"
+            data-di-key="{{ d.key }}"
+            data-di-profile="{{ url_for('admin.dataset_profile', key=d.key) }}"
+            data-di-view="{{ url_for('admin.dataset_view', key=d.key) }}">
+      <i class="bi {{ d.icon }} me-1"></i>{{ d.label }}
+      <span class="badge bg-light text-muted ms-1">{{ d.records }}</span>
+    </button>
+    {% endfor %}
+  </div>
+
+  {{ next_action('Pick a dataset, read its Readiness verdict, then expand any section for detail. Fix issues in Dataset Management; see full distribution charts in Data Understanding.', text_i18n='di-next') }}
+
+  <!-- In-page jump navigation -->
+  <nav class="eda-jumpnav fade-rise-3" aria-label="Dataset Intelligence sections">
+    {% for anchor, num, icon, title, ikey in di_sections %}
+    <a href="#di-{{ anchor }}" data-jump="{{ anchor }}"><i class="bi {{ icon }} me-1"></i>{{ num }}. <span data-i18n="{{ ikey }}">{{ title }}</span></a>
+    {% endfor %}
+  </nav>
+
+  <!-- Loading / error banners -->
+  <div id="diLoading" class="text-center text-muted py-5">
+    <div class="spinner-border text-success mb-3" role="status"><span class="visually-hidden">Loading…</span></div>
+    <div data-i18n="di-loading">Analyzing dataset…</div>
+  </div>
+  <div id="diError" class="alert alert-danger d-none" role="alert"></div>
+
+  <!-- ── Analysis sections (bodies populated by dataset_intelligence.js) ── -->
+  <div id="diSections" class="d-none">
+
+    <!-- 1 · Overview -->
+    <section class="card border-0 shadow-sm mb-3 eda-section" id="di-overview">
+      <div class="card-header bg-white border-0 py-3 d-flex align-items-center gap-2 eda-toggle" role="button"
+           data-bs-toggle="collapse" data-bs-target="#body-overview" aria-expanded="true" aria-controls="body-overview">
+        <span class="eda-num">1</span>
+        <h5 class="fw-bold mb-0 eda-section-title"><i class="bi bi-clipboard-data text-success me-2"></i><span data-i18n="di-s-overview">Overview</span></h5>
+        <i class="bi bi-chevron-down ms-auto text-muted eda-chevron"></i>
+      </div>
+      <div class="collapse show" id="body-overview">
+        <div class="card-body pt-0">
+          <div class="row g-2 small">
+            <div class="col-6 col-lg-3"><div class="border rounded p-2 h-100 bg-light">
+              <div class="text-muted" data-i18n="ds-intel-rows">Total Rows</div>
+              <div class="fw-bold" data-intel="total_rows">—</div></div></div>
+            <div class="col-6 col-lg-3"><div class="border rounded p-2 h-100 bg-light">
+              <div class="text-muted" data-i18n="ds-intel-cols">Total Columns</div>
+              <div class="fw-bold" data-intel="total_columns">—</div></div></div>
+            <div class="col-6 col-lg-3"><div class="border rounded p-2 h-100 bg-light">
+              <div class="text-muted" data-i18n="ds-intel-dates">Date Coverage</div>
+              <div class="fw-bold" data-intel="date_coverage">—</div></div></div>
+            <div class="col-6 col-lg-3"><div class="border rounded p-2 h-100 bg-light">
+              <div class="text-muted" data-i18n="ds-intel-brgy">Barangays</div>
+              <div class="fw-bold" data-intel="n_barangays">—</div></div></div>
+            <div class="col-6 col-lg-3"><div class="border rounded p-2 h-100 bg-light">
+              <div class="text-muted" data-i18n="ds-intel-pests">Pest Classes</div>
+              <div class="fw-bold" data-intel="n_pest_classes">—</div></div></div>
+            <div class="col-6 col-lg-3"><div class="border rounded p-2 h-100 bg-light">
+              <div class="text-muted" data-i18n="ds-intel-real">Real Records</div>
+              <div class="fw-bold text-success" data-intel="real_records">—</div></div></div>
+            <div class="col-6 col-lg-3"><div class="border rounded p-2 h-100 bg-light">
+              <div class="text-muted" data-i18n="ds-intel-synth">Synthetic Records</div>
+              <div class="fw-bold text-info" data-intel="synthetic_records">—</div></div></div>
+            <div class="col-6 col-lg-3"><div class="border rounded p-2 h-100 bg-light">
+              <div class="text-muted" data-i18n="ds-intel-updated">Last Updated</div>
+              <div class="fw-bold" data-intel="last_updated">—</div></div></div>
+            <div class="col-6 col-lg-3"><div class="border rounded p-2 h-100 bg-light">
+              <div class="text-muted" data-bs-toggle="tooltip" title="A SHA-256 dataset version identifier (fingerprint). It changes automatically whenever the data changes."><span data-i18n="ds-intel-fp">Version Identifier</span> <i class="bi bi-info-circle small"></i></div>
+              <div class="fw-bold font-monospace ds-intel-fp" data-intel="fingerprint">—</div></div></div>
+            <div class="col-6 col-lg-3"><div class="border rounded p-2 h-100 bg-light">
+              <div class="text-muted" data-i18n="ds-intel-status">Prepared Status</div>
+              <div class="fw-bold" data-intel="prepared_status">—</div></div></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2 · Training Readiness (derived verdict) -->
+    <section class="card border-0 shadow-sm mb-3 eda-section" id="di-readiness">
+      <div class="card-header bg-white border-0 py-3 d-flex align-items-center gap-2 eda-toggle" role="button"
+           data-bs-toggle="collapse" data-bs-target="#body-readiness" aria-expanded="true" aria-controls="body-readiness">
+        <span class="eda-num">2</span>
+        <h5 class="fw-bold mb-0 eda-section-title"><i class="bi bi-clipboard-check text-success me-2"></i><span data-i18n="di-s-readiness">Training Readiness</span></h5>
+        <i class="bi bi-chevron-down ms-auto text-muted eda-chevron"></i>
+      </div>
+      <div class="collapse show" id="body-readiness">
+        <div class="card-body pt-0" id="di-readiness-body">
+          <div class="text-muted small" data-i18n="di-loading">Analyzing dataset…</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3 · Validation Status — outcome of the import pipeline + live re-check.
+         Rendered from payload.validation, which reuses datasets.pipeline_stages,
+         so this page and the Dataset Management cards can never disagree. -->
+    <section class="card border-0 shadow-sm mb-3 eda-section" id="di-validation">
+      <div class="card-header bg-white border-0 py-3 d-flex align-items-center gap-2 eda-toggle" role="button"
+           data-bs-toggle="collapse" data-bs-target="#body-validation" aria-expanded="true" aria-controls="body-validation">
+        <span class="eda-num">3</span>
+        <h5 class="fw-bold mb-0 eda-section-title"><i class="bi bi-shield-check text-success me-2"></i><span data-i18n="di-s-validation">Validation Status</span><span class="help-dot" data-help="validation_status" aria-label="What is validation status?">&#9432;</span></h5>
+        <i class="bi bi-chevron-down ms-auto text-muted eda-chevron"></i>
+      </div>
+      <div class="collapse show" id="body-validation">
+        <div class="card-body pt-0" id="di-validation-body">
+          <div class="text-muted small" data-i18n="di-loading">Analyzing dataset…</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4 · Data Quality -->
+    <section class="card border-0 shadow-sm mb-3 eda-section" id="di-quality">
+      <div class="card-header bg-white border-0 py-3 d-flex align-items-center gap-2 eda-toggle collapsed" role="button"
+           data-bs-toggle="collapse" data-bs-target="#body-quality" aria-expanded="false" aria-controls="body-quality">
+        <span class="eda-num">4</span>
+        <h5 class="fw-bold mb-0 eda-section-title"><i class="bi bi-patch-check text-success me-2"></i><span data-i18n="di-s-quality">Data Quality</span><span class="help-dot" data-help="data_quality" aria-label="How are quality scores computed?">&#9432;</span></h5>
+        <i class="bi bi-chevron-down ms-auto text-muted eda-chevron"></i>
+      </div>
+      <div class="collapse" id="body-quality">
+        <div class="card-body pt-0 ds-intel-quality">
+          <div class="d-flex justify-content-between small">
+            <span data-i18n="ds-intel-q-complete">Completeness</span><span class="help-dot" data-help="completeness" aria-label="What is completeness?">&#9432;</span>
+            <span class="fw-semibold" data-intel-pct="completeness">—</span>
+          </div>
+          <div class="progress mb-2"><div class="progress-bar" data-intel-bar="completeness"></div></div>
+          <div class="d-flex justify-content-between small">
+            <span data-i18n="ds-intel-q-valid">Validity</span><span class="help-dot" data-help="validity" aria-label="What is validity?">&#9432;</span>
+            <span class="fw-semibold" data-intel-pct="validity">—</span>
+          </div>
+          <div class="progress mb-2"><div class="progress-bar" data-intel-bar="validity"></div></div>
+          <div class="d-flex justify-content-between small">
+            <span data-i18n="ds-intel-q-consistent">Consistency</span><span class="help-dot" data-help="consistency" aria-label="What is consistency?">&#9432;</span>
+            <span class="fw-semibold" data-intel-pct="consistency">—</span>
+          </div>
+          <div class="progress mb-2"><div class="progress-bar" data-intel-bar="consistency"></div></div>
+          <div class="d-flex justify-content-between small">
+            <span data-i18n="ds-intel-q-unique">Uniqueness (non-duplicates)</span><span class="help-dot" data-help="uniqueness" aria-label="What is uniqueness?">&#9432;</span>
+            <span class="fw-semibold" data-intel-pct="uniqueness">—</span>
+          </div>
+          <div class="progress"><div class="progress-bar" data-intel-bar="uniqueness"></div></div>
+          <div class="form-text mt-1" data-i18n="ds-intel-q-note">
+            Scores are computed live from the file using the same rules as dataset
+            validation — they are never estimated.
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5 · Completeness & Missing Values — health framing: which blanks block
+         training, which are expected. Rendered by dataset_intelligence.js. -->
+    <section class="card border-0 shadow-sm mb-3 eda-section" id="di-completeness">
+      <div class="card-header bg-white border-0 py-3 d-flex align-items-center gap-2 eda-toggle collapsed" role="button"
+           data-bs-toggle="collapse" data-bs-target="#body-completeness" aria-expanded="false" aria-controls="body-completeness">
+        <span class="eda-num">5</span>
+        <h5 class="fw-bold mb-0 eda-section-title"><i class="bi bi-question-octagon text-success me-2"></i><span data-i18n="di-s-completeness">Completeness &amp; Missing Values</span><span class="help-dot" data-help="missing_values" aria-label="What counts as a missing value?">&#9432;</span></h5>
+        <i class="bi bi-chevron-down ms-auto text-muted eda-chevron"></i>
+      </div>
+      <div class="collapse" id="body-completeness">
+        <div class="card-body pt-0" id="di-completeness-body">
+          <div class="text-muted small" data-i18n="di-loading">Analyzing dataset…</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6 · Duplicate Records -->
+    <section class="card border-0 shadow-sm mb-3 eda-section" id="di-duplicates">
+      <div class="card-header bg-white border-0 py-3 d-flex align-items-center gap-2 eda-toggle collapsed" role="button"
+           data-bs-toggle="collapse" data-bs-target="#body-duplicates" aria-expanded="false" aria-controls="body-duplicates">
+        <span class="eda-num">6</span>
+        <h5 class="fw-bold mb-0 eda-section-title"><i class="bi bi-files text-success me-2"></i><span data-i18n="di-s-duplicates">Duplicate Records</span><span class="help-dot" data-help="duplicate_records" aria-label="Why do duplicates matter?">&#9432;</span></h5>
+        <i class="bi bi-chevron-down ms-auto text-muted eda-chevron"></i>
+      </div>
+      <div class="collapse" id="body-duplicates">
+        <div class="card-body pt-0" id="di-duplicates-body">
+          <div class="text-muted small" data-i18n="di-loading">Analyzing dataset…</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 7 · Coverage -->
+    <section class="card border-0 shadow-sm mb-3 eda-section" id="di-coverage">
+      <div class="card-header bg-white border-0 py-3 d-flex align-items-center gap-2 eda-toggle collapsed" role="button"
+           data-bs-toggle="collapse" data-bs-target="#body-coverage" aria-expanded="false" aria-controls="body-coverage">
+        <span class="eda-num">7</span>
+        <h5 class="fw-bold mb-0 eda-section-title"><i class="bi bi-map text-success me-2"></i><span data-i18n="di-s-coverage">Temporal &amp; Category Coverage</span><span class="help-dot" data-help="coverage" aria-label="What does coverage show?">&#9432;</span></h5>
+        <i class="bi bi-chevron-down ms-auto text-muted eda-chevron"></i>
+      </div>
+      <div class="collapse" id="body-coverage">
+        <div class="card-body pt-0 small ds-intel-coverage">
+          <div class="mb-2"><span class="text-muted me-1" data-i18n="ds-intel-c-years">Years:</span>
+            <span class="d-inline-flex flex-wrap gap-1 align-items-center" data-intel-chips="years"></span></div>
+          <div class="mb-2"><span class="text-muted me-1" data-i18n="ds-intel-c-months">Months:</span>
+            <span class="d-inline-flex flex-wrap gap-1 align-items-center" data-intel-chips="months"></span></div>
+          <div class="mb-2"><span class="text-muted me-1" data-i18n="ds-intel-c-pests">Pest / Disease Classes:</span>
+            <span class="d-inline-flex flex-wrap gap-1 align-items-center" data-intel-chips="pests"></span></div>
+          <div class="mb-2"><span class="text-muted me-1" data-i18n="ds-intel-c-stages">Growth Stages:</span>
+            <span class="d-inline-flex flex-wrap gap-1 align-items-center" data-intel-chips="stages"></span></div>
+          <div class="mb-2"><span class="text-muted me-1" data-i18n="ds-intel-c-brgy">Barangays:</span>
+            <span class="d-inline-flex flex-wrap gap-1 align-items-center" data-intel-chips="barangays"></span></div>
+          <div class="mb-1"><span class="text-muted me-1" data-i18n="ds-intel-c-variety">Crop Varieties:</span>
+            <span class="d-inline-flex flex-wrap gap-1 align-items-center" data-intel-chips="varieties"></span></div>
+          <div class="form-text d-none ds-intel-brgy-note" data-i18n="ds-intel-c-brgy-note">
+            Barangay and variety coverage comes from the official Balanga City Agriculture
+            Office records — the training dataset itself does not track locations.
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Quick Statistics REMOVED: descriptive statistics are answered once, in
+         full, by Data Understanding (EDA §2 Descriptive Statistics). Six
+         hand-picked averages here were a strictly smaller copy of that table. -->
+
+    <!-- 8 · Column Dictionary -->
+    <section class="card border-0 shadow-sm mb-3 eda-section" id="di-dictionary">
+      <div class="card-header bg-white border-0 py-3 d-flex align-items-center gap-2 eda-toggle collapsed" role="button"
+           data-bs-toggle="collapse" data-bs-target="#body-dictionary" aria-expanded="false" aria-controls="body-dictionary">
+        <span class="eda-num">8</span>
+        <h5 class="fw-bold mb-0 eda-section-title"><i class="bi bi-book text-success me-2"></i><span data-i18n="di-s-dict">Column Dictionary</span></h5>
+        <i class="bi bi-chevron-down ms-auto text-muted eda-chevron"></i>
+      </div>
+      <div class="collapse" id="body-dictionary">
+        <div class="card-body pt-0">
+          <div class="table-responsive border rounded ds-intel-dict-wrap">
+            <table class="table table-hover table-sm align-middle small mb-0">
+              <thead class="table-light">
+                <tr>
+                  <th data-i18n="ds-intel-d-field">Field</th>
+                  <th data-i18n="ds-intel-d-friendly">Friendly Name</th>
+                  <th data-i18n="ds-intel-d-desc">Description</th>
+                  <th data-i18n="ds-intel-d-type">Type</th>
+                  <th data-i18n="ds-intel-d-req">Required</th>
+                  <th data-i18n="ds-intel-d-ml">Used by ML</th>
+                </tr>
+              </thead>
+              <tbody data-intel-dict></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 9 · Data Limitations (derived) -->
+    <section class="card border-0 shadow-sm mb-3 eda-section" id="di-limitations">
+      <div class="card-header bg-white border-0 py-3 d-flex align-items-center gap-2 eda-toggle collapsed" role="button"
+           data-bs-toggle="collapse" data-bs-target="#body-limitations" aria-expanded="false" aria-controls="body-limitations">
+        <span class="eda-num">9</span>
+        <h5 class="fw-bold mb-0 eda-section-title"><i class="bi bi-clipboard-x text-success me-2"></i><span data-i18n="di-s-limitations">Data Limitations</span></h5>
+        <i class="bi bi-chevron-down ms-auto text-muted eda-chevron"></i>
+      </div>
+      <div class="collapse" id="body-limitations">
+        <div class="card-body pt-0" id="di-limitations-body">
+          <div class="text-muted small" data-i18n="di-loading">Analyzing dataset…</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 10 · Recommended Actions (derived cross-links) -->
+    <section class="card border-0 shadow-sm mb-3 eda-section" id="di-recommend">
+      <div class="card-header bg-white border-0 py-3 d-flex align-items-center gap-2 eda-toggle" role="button"
+           data-bs-toggle="collapse" data-bs-target="#body-recommend" aria-expanded="true" aria-controls="body-recommend">
+        <span class="eda-num">10</span>
+        <h5 class="fw-bold mb-0 eda-section-title"><i class="bi bi-arrow-right-circle text-success me-2"></i><span data-i18n="di-s-recommend">Recommended Actions</span></h5>
+        <i class="bi bi-chevron-down ms-auto text-muted eda-chevron"></i>
+      </div>
+      <div class="collapse show" id="body-recommend">
+        <div class="card-body pt-0" id="di-recommend-body">
+          <div class="text-muted small" data-i18n="di-loading">Analyzing dataset…</div>
+        </div>
+      </div>
+    </section>
+
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/dataset_intelligence.js') }}"></script>
+{% endblock %}

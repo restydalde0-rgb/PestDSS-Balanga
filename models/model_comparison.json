@@ -1,0 +1,601 @@
+{
+  "crop": "Rice",
+  "models_compared": {
+    "decision_tree": "Decision Tree (production)",
+    "decision_tree_balanced": "Decision Tree (balanced)",
+    "random_forest": "Random Forest (balanced)"
+  },
+  "note": "3-way fairness comparison. Decision Tree (production) is the deployed model. A balanced Decision Tree and a balanced Random Forest are evaluation-only candidates. No model was promoted; the production pipeline is unchanged.",
+  "pest_classes": [
+    "Bacterial Leaf Blight",
+    "Brown Planthopper",
+    "Leaf Folder",
+    "Rice Blast",
+    "Rice Tungro",
+    "Stem Borer"
+  ],
+  "severity_classes": [
+    "Low",
+    "Moderate",
+    "High"
+  ],
+  "pest_model": {
+    "decision_tree": {
+      "accuracy": 0.595,
+      "precision": 0.5861,
+      "recall": 0.595,
+      "f1_score": 0.5748,
+      "confusion_matrix": [
+        [
+          1,
+          13,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          52,
+          27,
+          7,
+          1,
+          1
+        ],
+        [
+          2,
+          23,
+          32,
+          7,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          9,
+          43,
+          0,
+          1
+        ],
+        [
+          0,
+          1,
+          0,
+          0,
+          6,
+          17
+        ],
+        [
+          0,
+          1,
+          0,
+          1,
+          2,
+          32
+        ]
+      ],
+      "cross_validation": {
+        "n_folds": 5,
+        "fold_scores": [
+          0.5731,
+          0.594,
+          0.5986,
+          0.5698,
+          0.5465
+        ],
+        "mean_accuracy": 0.5764,
+        "std": 0.0187,
+        "ci_95_low": 0.5397,
+        "ci_95_high": 0.6131
+      },
+      "feature_importance": [
+        {
+          "feature": "temp_range",
+          "importance": 0.3992
+        },
+        {
+          "feature": "tempmax",
+          "importance": 0.2697
+        },
+        {
+          "feature": "Month",
+          "importance": 0.1366
+        },
+        {
+          "feature": "humidity",
+          "importance": 0.0489
+        },
+        {
+          "feature": "rainfall",
+          "importance": 0.0454
+        },
+        {
+          "feature": "temp",
+          "importance": 0.0419
+        },
+        {
+          "feature": "growth_stage_enc",
+          "importance": 0.0358
+        },
+        {
+          "feature": "tempmin",
+          "importance": 0.0225
+        },
+        {
+          "feature": "humidity_risk",
+          "importance": 0.0
+        },
+        {
+          "feature": "season",
+          "importance": 0.0
+        }
+      ]
+    },
+    "decision_tree_balanced": {
+      "accuracy": 0.1649,
+      "precision": 0.1686,
+      "recall": 0.1649,
+      "f1_score": 0.1608,
+      "confusion_matrix": [
+        [
+          5,
+          9,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          49,
+          29,
+          7,
+          2,
+          1,
+          0
+        ],
+        [
+          23,
+          32,
+          9,
+          0,
+          0,
+          0
+        ],
+        [
+          2,
+          7,
+          42,
+          0,
+          2,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          21,
+          3,
+          0
+        ],
+        [
+          0,
+          0,
+          6,
+          18,
+          12,
+          0
+        ]
+      ],
+      "cross_validation": {
+        "n_folds": 5,
+        "fold_scores": [
+          0.4664,
+          0.4803,
+          0.4919,
+          0.4721,
+          0.4767
+        ],
+        "mean_accuracy": 0.4775,
+        "std": 0.0086,
+        "ci_95_low": 0.4606,
+        "ci_95_high": 0.4943
+      },
+      "feature_importance": [
+        {
+          "feature": "humidity",
+          "importance": 0.3986
+        },
+        {
+          "feature": "tempmin",
+          "importance": 0.3203
+        },
+        {
+          "feature": "tempmax",
+          "importance": 0.1846
+        },
+        {
+          "feature": "growth_stage_enc",
+          "importance": 0.0586
+        },
+        {
+          "feature": "Month",
+          "importance": 0.0127
+        },
+        {
+          "feature": "rainfall",
+          "importance": 0.0097
+        },
+        {
+          "feature": "temp_range",
+          "importance": 0.008
+        },
+        {
+          "feature": "humidity_risk",
+          "importance": 0.0066
+        },
+        {
+          "feature": "temp",
+          "importance": 0.001
+        },
+        {
+          "feature": "season",
+          "importance": 0.0
+        }
+      ]
+    },
+    "random_forest": {
+      "accuracy": 0.6738,
+      "precision": 0.7137,
+      "recall": 0.6738,
+      "f1_score": 0.6842,
+      "confusion_matrix": [
+        [
+          9,
+          5,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          15,
+          54,
+          14,
+          3,
+          2,
+          0
+        ],
+        [
+          9,
+          11,
+          37,
+          7,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          6,
+          45,
+          0,
+          1
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          19,
+          5
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          12,
+          24
+        ]
+      ],
+      "cross_validation": {
+        "n_folds": 5,
+        "fold_scores": [
+          0.5267,
+          0.5429,
+          0.5313,
+          0.5349,
+          0.5
+        ],
+        "mean_accuracy": 0.5272,
+        "std": 0.0146,
+        "ci_95_low": 0.4986,
+        "ci_95_high": 0.5557
+      },
+      "feature_importance": [
+        {
+          "feature": "Month",
+          "importance": 0.2292
+        },
+        {
+          "feature": "humidity",
+          "importance": 0.122
+        },
+        {
+          "feature": "rainfall",
+          "importance": 0.1214
+        },
+        {
+          "feature": "tempmax",
+          "importance": 0.0928
+        },
+        {
+          "feature": "growth_stage_enc",
+          "importance": 0.0927
+        },
+        {
+          "feature": "temp",
+          "importance": 0.0892
+        },
+        {
+          "feature": "temp_range",
+          "importance": 0.0858
+        },
+        {
+          "feature": "tempmin",
+          "importance": 0.0821
+        },
+        {
+          "feature": "season",
+          "importance": 0.0758
+        },
+        {
+          "feature": "humidity_risk",
+          "importance": 0.0089
+        }
+      ]
+    },
+    "recommendation": "Decision Tree is better even under balancing (best DT CV 0.576 vs RF 0.527). Keep the Decision Tree.  (class_weight='balanced' on the Decision Tree: reduced CV by -0.099.)"
+  },
+  "severity_model": {
+    "decision_tree": {
+      "accuracy": 0.6473,
+      "precision": 0.6544,
+      "recall": 0.6473,
+      "f1_score": 0.6504,
+      "confusion_matrix": [
+        [
+          98,
+          38,
+          3
+        ],
+        [
+          33,
+          61,
+          32
+        ],
+        [
+          10,
+          36,
+          120
+        ]
+      ],
+      "cross_validation": {
+        "n_folds": 5,
+        "fold_scores": [
+          0.6148,
+          0.6589,
+          0.6682,
+          0.6395,
+          0.6372
+        ],
+        "mean_accuracy": 0.6437,
+        "std": 0.0186,
+        "ci_95_low": 0.6073,
+        "ci_95_high": 0.6802
+      },
+      "feature_importance": [
+        {
+          "feature": "rainfall",
+          "importance": 0.6623
+        },
+        {
+          "feature": "season",
+          "importance": 0.1105
+        },
+        {
+          "feature": "Month",
+          "importance": 0.0699
+        },
+        {
+          "feature": "growth_stage_enc",
+          "importance": 0.0642
+        },
+        {
+          "feature": "temp",
+          "importance": 0.0405
+        },
+        {
+          "feature": "humidity",
+          "importance": 0.0248
+        },
+        {
+          "feature": "temp_range",
+          "importance": 0.0184
+        },
+        {
+          "feature": "tempmax",
+          "importance": 0.0095
+        },
+        {
+          "feature": "tempmin",
+          "importance": 0.0
+        },
+        {
+          "feature": "humidity_risk",
+          "importance": 0.0
+        }
+      ]
+    },
+    "decision_tree_balanced": {
+      "accuracy": 0.413,
+      "precision": 0.4175,
+      "recall": 0.413,
+      "f1_score": 0.4133,
+      "confusion_matrix": [
+        [
+          81,
+          27,
+          31
+        ],
+        [
+          51,
+          32,
+          43
+        ],
+        [
+          22,
+          79,
+          65
+        ]
+      ],
+      "cross_validation": {
+        "n_folds": 5,
+        "fold_scores": [
+          0.6265,
+          0.6566,
+          0.6705,
+          0.6419,
+          0.6163
+        ],
+        "mean_accuracy": 0.6423,
+        "std": 0.0196,
+        "ci_95_low": 0.6038,
+        "ci_95_high": 0.6809
+      },
+      "feature_importance": [
+        {
+          "feature": "rainfall",
+          "importance": 0.3515
+        },
+        {
+          "feature": "tempmin",
+          "importance": 0.2393
+        },
+        {
+          "feature": "humidity",
+          "importance": 0.1715
+        },
+        {
+          "feature": "Month",
+          "importance": 0.1319
+        },
+        {
+          "feature": "growth_stage_enc",
+          "importance": 0.0708
+        },
+        {
+          "feature": "temp",
+          "importance": 0.0139
+        },
+        {
+          "feature": "humidity_risk",
+          "importance": 0.012
+        },
+        {
+          "feature": "temp_range",
+          "importance": 0.0068
+        },
+        {
+          "feature": "season",
+          "importance": 0.0021
+        },
+        {
+          "feature": "tempmax",
+          "importance": 0.0
+        }
+      ]
+    },
+    "random_forest": {
+      "accuracy": 0.6821,
+      "precision": 0.6781,
+      "recall": 0.6821,
+      "f1_score": 0.6797,
+      "confusion_matrix": [
+        [
+          96,
+          33,
+          10
+        ],
+        [
+          30,
+          64,
+          32
+        ],
+        [
+          10,
+          22,
+          134
+        ]
+      ],
+      "cross_validation": {
+        "n_folds": 5,
+        "fold_scores": [
+          0.6427,
+          0.6868,
+          0.6613,
+          0.6488,
+          0.6372
+        ],
+        "mean_accuracy": 0.6554,
+        "std": 0.0176,
+        "ci_95_low": 0.6208,
+        "ci_95_high": 0.6899
+      },
+      "feature_importance": [
+        {
+          "feature": "rainfall",
+          "importance": 0.2516
+        },
+        {
+          "feature": "humidity",
+          "importance": 0.1405
+        },
+        {
+          "feature": "growth_stage_enc",
+          "importance": 0.1198
+        },
+        {
+          "feature": "temp_range",
+          "importance": 0.0852
+        },
+        {
+          "feature": "tempmax",
+          "importance": 0.0796
+        },
+        {
+          "feature": "Month",
+          "importance": 0.0769
+        },
+        {
+          "feature": "temp",
+          "importance": 0.0761
+        },
+        {
+          "feature": "tempmin",
+          "importance": 0.073
+        },
+        {
+          "feature": "season",
+          "importance": 0.0637
+        },
+        {
+          "feature": "humidity_risk",
+          "importance": 0.0337
+        }
+      ]
+    },
+    "recommendation": "Random Forest is better (CV 0.655 vs best DT 0.644). Consider promotion after manual review.  (class_weight='balanced' on the Decision Tree: no meaningful change.)"
+  }
+}

@@ -1,0 +1,59 @@
+{
+  "config": {
+    "track": "forecast_rice",
+    "crop": "Rice",
+    "composition": "all",
+    "engine_version": "1.0.0",
+    "created_by": "admin",
+    "generated_at": "2026-07-30T22:57:37",
+    "dataset_file": "features.csv",
+    "dataset_fingerprint": "7a55c2bd5e864cf6",
+    "series_fingerprint": "d4569b8bb54e19a5",
+    "target": "Monthly observation frequency (dataset records per month)",
+    "target_label": "Projected Monthly Observation Frequency",
+    "disclaimer": "This statistical projection estimates records per month in the project dataset. It is not a forecast of confirmed outbreaks, affected hectares, or actual field cases.",
+    "backtest_disclaimer": "The forecasting module projects monthly observation frequency in the project dataset. Candidate methods are evaluated through rolling historical backtesting, and an administrator approves the active forecast version. This validates the method against held-out historical dataset periods, but it does not constitute field validation of future outbreaks.",
+    "scope": "All recorded Rice pests and diseases",
+    "validate_only": false,
+    "requested_backtest": {
+      "min_train": 24,
+      "horizon": 12,
+      "step": 12,
+      "max_folds": 10,
+      "min_folds": 3
+    },
+    "forecast_horizon": 60
+  },
+  "dataset_file": "features.csv",
+  "dataset_fingerprint": "7a55c2bd5e864cf6",
+  "series_fingerprint": "d4569b8bb54e19a5",
+  "composition": "all",
+  "records_used": 2153,
+  "real_anchors": 2,
+  "generated_observations": 2151,
+  "monthly_periods": 156,
+  "active_months": 156,
+  "zero_filled_months": 0,
+  "coverage": "January 2014–December 2026",
+  "engine_version": "1.0.0",
+  "candidates_evaluated": [
+    "seasonal_naive",
+    "linear_trend",
+    "sarima"
+  ],
+  "selected_method": "linear_trend",
+  "generated_at": "2026-07-30T22:57:38",
+  "limitations": [
+    "The forecast target is monthly OBSERVATION FREQUENCY (records per month in the project dataset). It is not a count of confirmed outbreaks, affected hectares, or actual field cases.",
+    "The forecasting module projects monthly observation frequency in the project dataset. Candidate methods are evaluated through rolling historical backtesting, and an administrator approves the active forecast version. This validates the method against held-out historical dataset periods, but it does not constitute field validation of future outbreaks.",
+    "A zero-filled month means no record was present in the dataset. It does not prove that no pest activity occurred.",
+    "2 of 2153 records are real field anchors; 2151 are generated observations.",
+    "0 of 156 months (0.0%) carry no record and are zero-filled.",
+    "Forecast uncertainty increases with the horizon; the 24, 36 and 60-month views are progressively more speculative than the 12-month default.",
+    "Field-outcome validation has not been performed. No projection here has been compared against verified future field results.",
+    "The projection is crop-level. Pest-specific projections remain exploratory and are not part of an approved forecast version.",
+    "Historical records are not geo-tagged at barangay level, so no barangay-level forecast is produced.",
+    "Only 2 real field-confirmed record(s) exist for Rice. The projection is dominated by generated observations.",
+    "99.9% of the records are generated observations, not field-confirmed reports."
+  ]
+}

@@ -1,0 +1,49 @@
+{
+  "source": "NASA POWER (MERRA-2 reanalysis), AG community, daily",
+  "api_url": "https://power.larc.nasa.gov/api/temporal/daily/point?parameters=T2M,T2M_MAX,T2M_MIN,RH2M,PRECTOTCORR&community=AG&longitude=120.536&latitude=14.676&start=20140101&end=20241231&format=JSON",
+  "latitude": 14.676,
+  "longitude": 120.536,
+  "start": "20140101",
+  "end": "20241231",
+  "parameters": [
+    "T2M",
+    "T2M_MAX",
+    "T2M_MIN",
+    "RH2M",
+    "PRECTOTCORR"
+  ],
+  "rows": 4018,
+  "retrieved_for": "City of Balanga, Bataan",
+
+  "raw_response": {
+    "description": "Original, UNMODIFIED NASA POWER API response, saved exactly as received (raw bytes; not parsed, converted, renamed, or aggregated). This is the authoritative provenance artifact for reproducibility.",
+    "location": "data/raw/weather ds/nasa_power_balanga_daily_2014_2024_raw.json",
+    "format": "JSON (NASA POWER native daily-point response)",
+    "bytes": 336940,
+    "sha256": "13332a9f82d7e14c687666769d1a2476d95bef5e89f380408ed982c198dd52b2",
+    "http_status": 200,
+    "downloaded_at_utc": "2026-06-17T04:20:42.632031+00:00"
+  },
+
+  "derived_csv": {
+    "description": "Tidy CSV export DERIVED from the raw JSON above (one row per day; NASA fill value -999 -> empty/NaN). Kept for convenient analysis; the raw JSON is the source of truth.",
+    "location": "data/raw/weather ds/nasa_power_balanga_daily_2014_2024.csv",
+    "format": "CSV",
+    "columns": ["datetime", "T2M", "T2M_MAX", "T2M_MIN", "RH2M", "PRECTOTCORR"],
+    "rows": 4018,
+    "derived_by": "src/fetch_nasa_power.py",
+    "transforms_applied": [
+      "parse NASA POWER properties.parameter date-keyed dicts into rows",
+      "map NASA fill value -999.0 to NaN",
+      "add ISO 'datetime' column from YYYYMMDD keys"
+    ]
+  },
+
+  "downstream": {
+    "note": "Monthly aggregation, PAGASA CLIMAP validation, and the model training weather file are produced from the derived CSV by src/build_weather_dataset.py (data/raw/weather_data.csv).",
+    "monthly_training_input": "data/raw/weather_data.csv"
+  },
+
+  "lineage": "NASA POWER API (raw JSON, source of truth) -> derived daily CSV (src/fetch_nasa_power.py) -> monthly weather_data.csv (src/build_weather_dataset.py)",
+  "reproducibility_note": "Re-downloading uses the identical api_url above. The raw JSON SHA256 lets a reviewer confirm an identical NASA POWER response."
+}

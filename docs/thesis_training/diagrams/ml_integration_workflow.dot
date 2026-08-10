@@ -1,0 +1,123 @@
+/*
+ * PestDSS Bataan — ML Integration Workflow (Graphviz rendering companion)
+ *
+ * SOURCE OF TRUTH: ml_integration_workflow.mmd  (Mermaid).
+ * This .dot file exists only to produce print-ready PNG/SVG for the thesis.
+ * If the workflow changes, edit the .mmd first, then mirror it here.
+ *
+ * Render:
+ *   dot -Tpng ml_integration_workflow.dot -o ml_integration_workflow.png
+ *   dot -Tsvg ml_integration_workflow.dot -o ml_integration_workflow.svg
+ */
+digraph PestDSS_ML {
+    /* splines=polyline (not ortho): ortho silently drops edge labels. */
+    graph [rankdir=TB, splines=polyline, nodesep=0.35, ranksep=0.6,
+           fontname="Segoe UI", bgcolor="white", pad=0.4, compound=true];
+    node  [shape=box, style="rounded,filled", fontname="Segoe UI", fontsize=10,
+           fillcolor="#e8f3ec", color="#198754", margin="0.14,0.09"];
+    edge  [fontname="Segoe UI", fontsize=8, color="#5a6b60"];
+
+    subgraph cluster_src {
+        label="1 — Data Sources"; style=filled; fillcolor="#f6f9f7"; color="#c5d6cc"; fontsize=11;
+        NASA  [label="NASA POWER daily\n2014–2024, Balanga"];
+        PAG   [label="PAGASA CLIMAP\nmonthly normals"];
+        REAL  [label="Official outbreak records\nBalanga City, Bataan"];
+    }
+
+    subgraph cluster_build {
+        label="2 — Dataset Construction"; style=filled; fillcolor="#f6f9f7"; color="#c5d6cc"; fontsize=11;
+        BW [label="build_weather_dataset.py\n→ weather_data.csv"];
+        BP [label="build_pest_dataset.py\n→ pest_data.csv"];
+        BC [label="build_crop_datasets.py\n→ mango_training.csv\n→ eggplant_training.csv"];
+    }
+
+    subgraph cluster_prep {
+        label="3 — Validation, Cleaning, Feature Engineering"; style=filled; fillcolor="#f6f9f7"; color="#c5d6cc"; fontsize=11;
+        IMP [label="Admin upload\n/admin/datasets/<key>/import"];
+        VAL [label="dataset_validation.py\nschema check • type coercion\nduplicate removal • rejected rows"];
+        PRE [label="data_preprocessing.py\nmonth mapping • numeric coercion\nmedian fill • weather merge"];
+        FE  [label="feature_engineering.py\ntemp_range • humidity_risk\nseason • growth_stage_enc\n→ features.csv"];
+        RDY [label="Training readiness\nSHA-256 fingerprint matches\nthe active model?", shape=diamond,
+             fillcolor="#fff4d6", color="#b58105"];
+    }
+
+    subgraph cluster_train {
+        label="4–5 — Training, Evaluation, Selection"; style=filled; fillcolor="#f6f9f7"; color="#c5d6cc"; fontsize=11;
+        TR  [label="train_model.py\nRice: DT pest + RF severity"];
+        TC  [label="train_crop_rf.py\nMango/Eggplant: calibrated RF"];
+        EV  [label="evaluate_model.py\n→ evaluation_results.json"];
+        CMP [label="compare_models.py\n→ model_comparison.json\nwrites a verdict, promotes nothing"];
+        SEL [label="Algorithm selection\nMANUAL, evidence-gated", shape=diamond,
+             fillcolor="#fff4d6", color="#b58105"];
+        RNG [label="build_training_ranges.py\n→ training_ranges.json"];
+    }
+
+    subgraph cluster_reg {
+        label="6 — Serialization, Registry, Versioning"; style=filled; fillcolor="#f6f9f7"; color="#c5d6cc"; fontsize=11;
+        PKL [label="joblib artifacts in models/\npest_model.pkl • severity_model.pkl\nmango_*_rf.pkl • eggplant_*_rf.pkl"];
+        ARC [label="models/versions/<track>_v<stamp>/\narchived copy of the whole set"];
+        MV  [label="model_versions table", shape=cylinder, fillcolor="#1a4731",
+             color="#0d2b1d", fontcolor="white"];
+    }
+
+    subgraph cluster_req {
+        label="7 — Prediction Request"; style=filled; fillcolor="#f6f9f7"; color="#c5d6cc"; fontsize=11;
+        USR [label="Agriculture staff\n/predict form"];
+        WM  [label="Weather source", shape=diamond, fillcolor="#fff4d6", color="#b58105"];
+        W1  [label="Manual entry"];
+        W2  [label="Visual Crossing\nTimeline API"];
+        W3  [label="Historical dataset\nweather_data.csv"];
+        REV [label="Prediction Review modal\npredict_review.js"];
+    }
+
+    subgraph cluster_inf {
+        label="8 — Flask Prediction Service"; style=filled; fillcolor="#f6f9f7"; color="#c5d6cc"; fontsize=11;
+        RT  [label="routes.predict_view\nserver-side validation"];
+        BR  [label="build_inference_row\nsame transforms as training"];
+        RC  [label="Rice — predict.py\nDecisionTree → pest\nRandomForest → severity"];
+        CR  [label="Mango / Eggplant — predict_crops.py\nCalibratedClassifierCV(RandomForest)"];
+        FB  [label="rule_based.py fallback\nMango/Eggplant ONLY\nconfidence withheld",
+             fillcolor="#fde8e8", color="#b02a37"];
+        OOD [label="ood_check.py\nout-of-distribution warning\nnever overrides the model"];
+        TAX [label="pest_taxonomy.py\nPest vs Disease label"];
+    }
+
+    subgraph cluster_out {
+        label="9 — Decision Support Output"; style=filled; fillcolor="#f6f9f7"; color="#c5d6cc"; fontsize=11;
+        RES [label="Predicted class + confidence\nseverity + risk level\nexplanation • recommended action"];
+        MET [label="model_metadata.py\nalgorithm read from the LIVE estimator\nversion + dataset state"];
+        SAV [label="predictions table\n24 columns written", shape=cylinder, fillcolor="#1a4731",
+             color="#0d2b1d", fontcolor="white"];
+    }
+
+    subgraph cluster_down {
+        label="10 — Monitoring and Research"; style=filled; fillcolor="#f6f9f7"; color="#c5d6cc"; fontsize=11;
+        HIS [label="/history"];
+        DSH [label="/dashboard"];
+        ANA [label="/analytics\ntrends and forecast"];
+        RSV [label="/admin/research-validation\n/admin/model-understanding\n/admin/prediction-intelligence"];
+    }
+
+    NASA -> BW;  PAG -> BW;  NASA -> BC;  REAL -> BP;  REAL -> BC;
+    BW -> BP;    BW -> BC;
+    BP -> PRE;   IMP -> VAL -> FE;  PRE -> FE;
+    FE -> RDY;   BC -> RDY;
+    RDY -> TR [label="ready"];
+    RDY -> TC [label="ready"];
+    RDY -> IMP [label="needs retraining", style=dashed, constraint=false];
+    TR -> EV -> CMP -> SEL;
+    TC -> EV;
+    SEL -> TR [label="enacted as constants\nin train_model.py", style=dashed, constraint=false];
+    FE -> RNG;  BC -> RNG;
+    TR -> PKL;  TC -> PKL;  PKL -> ARC -> MV;
+
+    USR -> WM;  WM -> W1;  WM -> W2;  WM -> W3;
+    W1 -> REV;  W2 -> REV;  W3 -> REV;  REV -> RT -> BR;
+    BR -> RC;   BR -> CR;
+    CR -> FB [label="on any inference\nexception", style=dashed, color="#b02a37"];
+    PKL -> RC [style=dotted];  PKL -> CR [style=dotted];  RNG -> OOD [style=dotted];
+    RC -> OOD;  CR -> OOD;  FB -> OOD;
+    OOD -> TAX -> RES;
+    MV -> MET [style=dotted];  MET -> RES;  RES -> SAV;
+    SAV -> HIS;  SAV -> DSH;  SAV -> ANA;  SAV -> RSV;  MV -> RSV [style=dotted];
+}

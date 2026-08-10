@@ -1,0 +1,312 @@
+/* ──────────────────────────────────────────────────────────────────────────
+ * crop_intelligence.js — Historical Intelligence Dashboard renderer.
+ *
+ * Mirrors the visual language of analytics_dashboard.js (share bars, month ×
+ * class heatmap, Chart.js) but for the REFERENCE page: it describes already-
+ * documented history, it does not predict.
+ *
+ * Two data layers, both read from JSON islands written by the template:
+ *   • Official Government Records (ci-gov-data) — the real outbreak records,
+ *     rendered as compact "Official Outbreak Records" charts (primary evidence).
+ *   • Project Observation Dataset (ci-records-data) — the documented hybrid
+ *     observations reused from analytics.build_crop_records(), grouped by the
+ *     factual Pest/Disease taxonomy (ci-taxonomy-data) to surface the COMPLETE
+ *     pest+disease catalog per crop (Most Active Pests/Diseases, Monthly
+ *     Occurrence calendar, the DSS answer strip).
+ *
+ * Nothing is computed that the datasets don't already contain — pure client-side
+ * descriptive aggregation. No model is involved.
+ * ────────────────────────────────────────────────────────────────────────── */
+(function () {
+  'use strict';
+
+  // Slugify a class name into an Information Popover key ("Stem Borer" ->
+  // "stem_borer"). Mirrors app.help_registry.help_key; the explanation text
+  // itself is never duplicated here.
+  function helpKey(name) {
+    return String(name || '').trim().toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+  }
+
+  var $ = function (id) { return document.getElementById(id); };
+  function readJSON(id) {
+    var el = $(id);
+    try { return el ? JSON.parse(el.textContent) : null; } catch (e) { return null; }
+  }
+
+  var GOV    = readJSON('ci-gov-data')        || {};
+  var RECS   = readJSON('ci-records-data')     || [];
+  var TAX    = readJSON('ci-taxonomy-data')    || {};
+  var PROV   = readJSON('ci-provenance-data')  || {};
+  var PAGASA = readJSON('ci-pagasa-data')      || {};
+
+  var MONTHS      = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  var MONTHS_FULL = ['January', 'February', 'March', 'April', 'May', 'June',
+                     'July', 'August', 'September', 'October', 'November', 'December'];
+  var CROPS = [
+    { name: 'Rice',     slug: 'rice',     govKeys: ['rice_stem_borer', 'rice_bug'], govType: 'line' },
+    { name: 'Mango',    slug: 'mango',    govKeys: ['mango_hoppers'],               govType: 'bar'  },
+    { name: 'Eggplant', slug: 'eggplant', govKeys: ['eggplant_fruit_borer'],        govType: 'bar'  }
+  ];
+
+  // ── Small stats helpers (same spirit as analytics_dashboard.js) ────────────
+  function setText(id, v) { var el = $(id); if (el) el.textContent = v; }
+  function mean(arr) {
+    var v = arr.filter(function (x) { return x != null && !isNaN(x); });
+    return v.length ? v.reduce(function (a, b) { return a + b; }, 0) / v.length : null;
+  }
+  function sevLabelFromAvg(a) {
+    if (a == null) return '—';
+    return a >= 1.6 ? 'High' : a >= 0.8 ? 'Moderate' : 'Low';
+  }
+  function rankCounts(items) {
+    var m = {};
+    items.forEach(function (k) { if (k != null) m[k] = (m[k] || 0) + 1; });
+    return Object.keys(m).map(function (k) { return { key: k, n: m[k] }; })
+      .sort(function (a, b) { return b.n - a.n || a.key.localeCompare(b.key); });
+  }
+
+  // Build a class → 'Pest' | 'Disease' lookup for a crop from the taxonomy island.
+  function categoryMap(crop) {
+    var groups = TAX[crop] || {}, out = {};
+    (groups.Pest    || []).forEach(function (p) { out[p] = 'Pest'; });
+    (groups.Disease || []).forEach(function (d) { out[d] = 'Disease'; });
+    return out;
+  }
+
+  // ── Ranking / share bars (Trends pest-damage bar styling) ──────────────────
+  function renderShareBars(containerId, ranked, total, kind) {
+    var box = $(containerId);
+    if (!box) return;
+    if (!ranked.length) {
+      box.innerHTML = '<div class="ci-ans-s fst-italic">No documented ' + kind + ' records.</div>';
+      return;
+    }
+    var maxN = ranked[0].n;
+    var html = '';
+    ranked.forEach(function (r, i) {
+      var w = maxN ? Math.round((r.n / maxN) * 100) : 0;
+      var share = total ? Math.round((r.n / total) * 100) : 0;
+      var topCls = i === 0 ? ' top' : '';
+      // The class name carries an Information Popover key so a reader can look
+      // the pest or disease up in place. helpKey() only slugifies — the text
+      // itself lives in app/help_registry.py.
+      html += '<div class="pbar-row">' +
+        '<div class="pbar-name"><span class="help-term" data-help="' + helpKey(r.key) + '">'
+        + r.key + '</span></div>' +
+        '<div class="pbar-track"><div class="pbar-fill ' + kind + topCls + '" style="width:' + w + '%"></div></div>' +
+        '<div class="pbar-val"><strong>' + r.n + '</strong> · ' + share + '%</div></div>';
+    });
+    box.innerHTML = html;
+  }
+
+  // ── Month × class occurrence heatmap (port of analytics renderHeatmap) ─────
+  function renderHeatmap(containerId, maxId, recs) {
+    var box = $(containerId);
+    if (!box) return;
+    var classes = rankCounts(recs.map(function (r) { return r.pest; })).map(function (x) { return x.key; });
+    var grid = {}, sevSum = {}, maxV = 0;
+    classes.forEach(function (p) {
+      grid[p] = MONTHS.map(function () { return 0; });
+      sevSum[p] = MONTHS.map(function () { return []; });
+    });
+    recs.forEach(function (r) {
+      var p = r.pest, mi = r.month - 1;
+      if (grid[p] === undefined || mi < 0 || mi > 11) return;
+      grid[p][mi]++;
+      if (r.severity != null) sevSum[p][mi].push(r.severity);
+      if (grid[p][mi] > maxV) maxV = grid[p][mi];
+    });
+    var html = '<table class="hm-table mb-0"><thead><tr><th class="text-start">Pest / Disease</th>';
+    MONTHS.forEach(function (m) { html += '<th>' + m + '</th>'; });
+    html += '<th class="text-end">Total</th></tr></thead><tbody>';
+    if (!classes.length) {
+      html += '<tr><td colspan="14" class="text-muted text-center py-3">No documented occurrences.</td></tr>';
+    }
+    classes.forEach(function (p) {
+      var rowTotal = grid[p].reduce(function (a, b) { return a + b; }, 0);
+      html += '<tr><td class="text-start fw-semibold pe-2">' + p + '</td>';
+      grid[p].forEach(function (v, i) {
+        if (v > 0) {
+          var t = maxV ? Math.sqrt(v / maxV) : 0;
+          var hue = Math.round(50 - 50 * t), light = Math.round(94 - 50 * t);
+          var strong = t > 0.55 ? ' hm-strong' : '';
+          var avg = sevSum[p][i].length ? sevLabelFromAvg(mean(sevSum[p][i])) : '—';
+          html += '<td class="hm-cell' + strong + '" style="background:hsl(' + hue + ',88%,' + light + '%)" title="' +
+            p + ' · ' + MONTHS_FULL[i] + ' · ' + v + ' obs · avg severity ' + avg + '">' + v + '</td>';
+        } else {
+          html += '<td class="hm-cell hm-zero" title="' + p + ' · ' + MONTHS_FULL[i] + ' · 0 obs">·</td>';
+        }
+      });
+      html += '<td class="hm-cell hm-total text-end">' + rowTotal + '</td></tr>';
+    });
+    html += '</tbody></table>';
+    box.innerHTML = html;
+    setText(maxId, maxV + ' obs');
+  }
+
+  // ── DSS answer strip (the six questions, answered from observation data) ───
+  function renderAnswerStrip(crop, slug, recs, catOf) {
+    var pests    = recs.filter(function (r) { return catOf[r.pest] === 'Pest'; });
+    var diseases = recs.filter(function (r) { return catOf[r.pest] === 'Disease'; });
+    var topPest    = rankCounts(pests.map(function (r) { return r.pest; }))[0];
+    var topDisease = rankCounts(diseases.map(function (r) { return r.pest; }))[0];
+
+    var monthRank = rankCounts(recs.map(function (r) { return r.month; }));
+    var peakMonths = monthRank.slice(0, 2)
+      .filter(function (x) { return x.n > 0; })
+      .map(function (x) { return MONTHS[parseInt(x.key, 10) - 1]; });
+
+    var wet = recs.filter(function (r) { return r.season === 'Wet'; }).length;
+    var dry = recs.length - wet;
+    var seasonTxt = recs.length
+      ? (wet === dry ? 'Mixed' : (wet > dry ? 'Wet' : 'Dry') + ' (' +
+          Math.round(100 * Math.max(wet, dry) / recs.length) + '%)')
+      : '—';
+
+    setText('ci-ans-pest-'    + slug, topPest    ? topPest.key    : '—');
+    setText('ci-ans-disease-' + slug, topDisease ? topDisease.key : '—');
+    setText('ci-ans-months-'  + slug, peakMonths.length ? peakMonths.join(' · ') : '—');
+    setText('ci-ans-season-'  + slug, seasonTxt);
+  }
+
+  // ── Source provenance label (real / synthetic / total + year range) ────────
+  function renderProvenance(crop, slug) {
+    var p = PROV[crop];
+    if (!p) return;
+    var el = $('ci-prov-' + slug);
+    if (el) {
+      el.textContent = 'Project Observation Dataset · ' + p.n_total + ' obs' +
+        (p.year_range ? ' (' + p.year_range + ')' : '');
+    }
+  }
+
+  // ── Official government outbreak records (compact, primary evidence) ───────
+  function renderGovRecords(crop) {
+    var canvas = $('ci-govchart-' + crop.slug);
+    if (!canvas || !window.Chart) return;
+    var series = crop.govKeys.map(function (k) { return GOV[k]; }).filter(Boolean);
+    if (!series.length) return;
+
+    var labels = (series[0].records || []).map(function (r) { return r.period; });
+    var palette = ['#198754', '#dc3545', '#fd7e14', '#6f42c1'];
+    var govColor = { rice: '#198754', mango: '#fd7e14', eggplant: '#6f42c1' }[crop.slug] || '#198754';
+
+    var datasets = series.map(function (s, i) {
+      var c = crop.govType === 'line' ? palette[i % palette.length] : govColor;
+      return {
+        label: (s.pest || 'Area') + ' (HAS)',
+        data: (s.records || []).map(function (r) { return r.area_has; }),
+        backgroundColor: crop.govType === 'line' ? 'transparent' : c,
+        borderColor: c,
+        borderWidth: crop.govType === 'line' ? 2.5 : 1,
+        tension: 0.3,
+        pointRadius: crop.govType === 'line' ? 4 : 0,
+        borderRadius: crop.govType === 'bar' ? 5 : 0,
+        maxBarThickness: 46,
+        fill: false
+      };
+    });
+
+    new Chart(canvas, {
+      type: crop.govType,
+      data: { labels: labels, datasets: datasets },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        plugins: {
+          legend: { display: datasets.length > 1, position: 'top', labels: { boxWidth: 12, font: { size: 11 } } },
+          tooltip: { callbacks: { label: function (c) { return c.dataset.label + ': ' + c.parsed.y + ' HAS'; } } }
+        },
+        scales: {
+          x: { grid: { display: false } },
+          y: { beginAtZero: true, title: { display: true, text: 'Hectares affected (HAS)' } }
+        }
+      }
+    });
+  }
+
+  // ── PAGASA climate charts (real normals — shared environmental driver) ─────
+  function renderClimate() {
+    if (!window.Chart || !PAGASA.labels) return;
+    var rc = $('pagasaRainfallChart');
+    if (rc) {
+      new Chart(rc, {
+        type: 'bar',
+        data: {
+          labels: PAGASA.labels,
+          datasets: [{
+            label: 'Rainfall (mm)', data: PAGASA.rainfall, borderWidth: 1, borderRadius: 4,
+            maxBarThickness: 34, borderColor: 'rgba(13,202,240,0.9)',
+            backgroundColor: PAGASA.rainfall.map(function (v) {
+              return v >= 400 ? 'rgba(13,202,240,0.82)' : v >= 100 ? 'rgba(13,202,240,0.45)' : 'rgba(255,193,7,0.70)';
+            })
+          }]
+        },
+        options: {
+          responsive: true, maintainAspectRatio: false,
+          plugins: { legend: { display: false }, tooltip: { callbacks: { label: function (c) { return c.parsed.y.toFixed(0) + ' mm avg'; } } } },
+          scales: { x: { grid: { display: false } }, y: { beginAtZero: true, title: { display: true, text: 'mm/month (avg)' } } }
+        }
+      });
+    }
+    var tc = $('pagasaTempChart');
+    if (tc) {
+      new Chart(tc, {
+        type: 'line',
+        data: {
+          labels: PAGASA.labels,
+          datasets: [
+            { label: 'Max °C', data: PAGASA.max_temp, borderColor: 'rgba(220,53,69,0.85)', tension: 0.4, fill: false, pointRadius: 3 },
+            { label: 'Min °C', data: PAGASA.min_temp, borderColor: 'rgba(13,202,240,0.85)', tension: 0.4, fill: false, pointRadius: 3 }
+          ]
+        },
+        options: {
+          responsive: true, maintainAspectRatio: false,
+          plugins: { legend: { position: 'top', labels: { boxWidth: 12, font: { size: 11 } } } },
+          scales: { x: { grid: { display: false } }, y: { title: { display: true, text: '°C' } } }
+        }
+      });
+    }
+  }
+
+  // ── Boot ───────────────────────────────────────────────────────────────────
+  function init() {
+    if (window.Chart) {
+      Chart.defaults.font.family = "'Inter', system-ui, sans-serif";
+      Chart.defaults.color = '#495057';
+      Chart.defaults.plugins.tooltip.backgroundColor = 'rgba(33,37,41,.93)';
+      Chart.defaults.plugins.tooltip.padding = 10;
+    }
+
+    renderClimate();
+
+    // Header stat: total documented pest+disease classes across all crops.
+    var allClasses = {};
+    RECS.forEach(function (r) { if (r.pest && r.pest !== '—') allClasses[r.pest] = 1; });
+    setText('ci-stat-classes', Object.keys(allClasses).length || '—');
+
+    CROPS.forEach(function (crop) {
+      var recs  = RECS.filter(function (r) { return r.crop === crop.name; });
+      var catOf = categoryMap(crop.name);
+      var total = recs.length;
+
+      var pestRank    = rankCounts(recs.filter(function (r) { return catOf[r.pest] === 'Pest'; })
+                          .map(function (r) { return r.pest; }));
+      var diseaseRank = rankCounts(recs.filter(function (r) { return catOf[r.pest] === 'Disease'; })
+                          .map(function (r) { return r.pest; }));
+
+      renderShareBars('ci-pests-'    + crop.slug, pestRank,    total, 'pest');
+      renderShareBars('ci-diseases-' + crop.slug, diseaseRank, total, 'disease');
+      renderHeatmap('ci-heatmap-' + crop.slug, 'ci-heatmap-max-' + crop.slug, recs);
+      renderAnswerStrip(crop.name, crop.slug, recs, catOf);
+      renderProvenance(crop.name, crop.slug);
+      renderGovRecords(crop);
+    });
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();

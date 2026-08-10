@@ -1,0 +1,74 @@
+%% PestDSS Bataan — Database Schema (thesis / main-chapter version)
+%%
+%% Engine   : SQLite 3, single file predictions.db
+%% Source   : app/__init__.py::_init_db()  (lines 19-130)
+%% Verified : against the live database via sqlite_master + PRAGMA table_info
+%%
+%% IMPORTANT — READ BEFORE INTERPRETING THE LINES
+%% The database declares NO foreign keys. Every relationship drawn below is a
+%% LOGICAL reference that the application maintains in code, not a constraint the
+%% database enforces. They are therefore drawn as DASHED (non-identifying) lines
+%% and labelled "logical". This is a deliberate design decision: deleting a user
+%% must never orphan a prediction or truncate the audit trail.
+%%
+%% Only the most important fields are shown here. Every field of every table is
+%% in docs/thesis_training/diagrams/database_schema_full.mmd and in
+%% docs/thesis_training/appendix/Full_Data_Dictionary.md
+
+erDiagram
+    users {
+        INTEGER   id            PK "AUTOINCREMENT"
+        TEXT      fullname         "NOT NULL"
+        TEXT      username         "NOT NULL, UNIQUE COLLATE NOCASE"
+        TEXT      password_hash    "NOT NULL, one-way Werkzeug hash"
+        TEXT      role             "CHECK admin or user, default user"
+        TEXT      status           "CHECK active or inactive, default active"
+        TIMESTAMP created_at       "default CURRENT_TIMESTAMP"
+    }
+
+    predictions {
+        INTEGER   id             PK "AUTOINCREMENT"
+        TIMESTAMP created_at        "default CURRENT_TIMESTAMP"
+        TEXT      crop_type         "Rice, Mango or Eggplant"
+        TEXT      barangay          "one of the 25 Balanga barangays"
+        INTEGER   month             "1-12"
+        REAL      temp              "model input"
+        REAL      tempmax           "model input"
+        REAL      tempmin           "model input"
+        REAL      humidity          "model input"
+        REAL      rainfall          "model input"
+        TEXT      growth_stage      "model input"
+        TEXT      predicted_pest    "model output"
+        TEXT      severity          "model output: Low, Moderate, High"
+        REAL      confidence        "pest probability, NULL on rule fallback"
+        TEXT      predicted_by      "logical ref to users.username"
+        TEXT      weather_source    "Manual Input, Visual Crossing, Historical"
+        TEXT      other_provenance  "10 further provenance columns, see appendix"
+    }
+
+    audit_log {
+        INTEGER   id         PK "AUTOINCREMENT"
+        TIMESTAMP created_at    "default CURRENT_TIMESTAMP"
+        TEXT      username      "logical ref to users.username"
+        TEXT      action        "NOT NULL, e.g. Login, CSV Import, ML Task Start"
+        TEXT      target        "what the action applied to"
+        TEXT      status        "NOT NULL, default Success"
+        TEXT      details       "free-text context"
+    }
+
+    model_versions {
+        INTEGER   id                  PK "AUTOINCREMENT"
+        TIMESTAMP created_at             "default CURRENT_TIMESTAMP"
+        TEXT      track                  "NOT NULL, CHECK rice or crops"
+        TEXT      version_label          "NOT NULL, e.g. rice_v20260727_013709"
+        TEXT      archive_dir            "NOT NULL, path to models/versions/..."
+        TEXT      metrics_json           "accuracy, F1, CV summary as JSON"
+        TEXT      trained_by             "logical ref to users.username"
+        INTEGER   active                 "NOT NULL, default 0; exactly one per track"
+        TEXT      dataset_fingerprint    "SHA-256 prefix of the training CSV"
+    }
+
+    users ||..o{ predictions    : "logical: predicted_by = username (no FK)"
+    users ||..o{ audit_log      : "logical: username (no FK)"
+    users ||..o{ model_versions : "logical: trained_by = username (no FK)"
+    model_versions ||..o{ predictions : "logical: crop_type maps to track (no FK)"

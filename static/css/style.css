@@ -1,0 +1,1455 @@
+/* ===================================
+   PestDSS Bataan — Custom Stylesheet
+   =================================== */
+
+:root {
+  --green-dark: #1a4731;
+  --green-mid:  #198754;
+  --green-light:#d1e7dd;
+  --font-main:  'Inter', system-ui, sans-serif;
+}
+
+body {
+  font-family: var(--font-main);
+  background: #f8f9fa;
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+
+/* ---- Navbar ---- */
+.bg-dark-green { background-color: var(--green-dark) !important; }
+
+/* ---- Hero ---- */
+.hero-section {
+  background: linear-gradient(135deg, #1a4731 0%, #198754 50%, #20c997 100%);
+  min-height: 420px;
+  position: relative;
+  overflow: hidden;
+}
+.hero-section::before {
+  content: '';
+  position: absolute; inset: 0;
+  pointer-events: none;
+  background: url("data:image/svg+xml,%3Csvg width='60' height='60' viewBox='0 0 60 60' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' fill-rule='evenodd'%3E%3Cg fill='%23ffffff' fill-opacity='0.05'%3E%3Cpath d='M36 34v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zm0-30V0h-2v4h-4v2h4v4h2V6h4V4h-4zM6 34v-4H4v4H0v2h4v4h2v-4h4v-2H6zM6 4V0H4v4H0v2h4v4h2V6h4V4H6z'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E");
+}
+
+/* ---- Stats bar ---- */
+.stats-bar .stat-number {
+  font-size: 1.6rem;
+  font-weight: 700;
+  line-height: 1.1;
+}
+.stats-bar .stat-label {
+  font-size: 0.78rem;
+  color: #6c757d;
+}
+
+/* ---- Feature cards ---- */
+.feature-card { transition: transform 0.2s ease, box-shadow 0.2s ease; }
+.feature-card:hover { transform: translateY(-4px); box-shadow: 0 8px 24px rgba(0,0,0,.12) !important; }
+
+.feature-icon {
+  width: 64px; height: 64px;
+  display: flex; align-items: center; justify-content: center;
+}
+
+/* ---- CRISP-DM cards ---- */
+.crisp-card { transition: transform 0.2s; }
+.crisp-card:hover { transform: translateY(-3px); }
+.crisp-badge {
+  width: 28px; height: 28px;
+  display: flex; align-items: center; justify-content: center;
+  font-weight: 700; font-size: 0.85rem;
+}
+
+/* ---- Main content ---- */
+.main-content { flex: 1; }
+
+/* ---- Footer ---- */
+.footer { font-size: 0.82rem; }
+
+/* ---- Predict page ---- */
+.result-stat { transition: background 0.2s; }
+.result-stat:hover { background-color: #e9ecef !important; }
+
+/* ---- Dashboard metrics ---- */
+.metric-card { transition: transform 0.2s; }
+.metric-card:hover { transform: translateY(-3px); }
+.metric-icon {
+  width: 52px; height: 52px;
+  display: flex; align-items: center; justify-content: center;
+}
+.metric-value { font-size: 1.8rem; font-weight: 700; line-height: 1; }
+.metric-label { font-size: 0.75rem; color: #6c757d; margin-top: 4px; }
+
+/* ---- Hero CTA buttons ---- */
+.hero-section .btn {
+  transition: transform 0.22s ease, box-shadow 0.22s ease, opacity 0.2s ease;
+}
+.hero-section .btn:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 10px 24px rgba(0,0,0,0.28) !important;
+}
+.hero-section .btn-warning:hover { background-color: #ffca2c; border-color: #ffca2c; }
+.hero-section .btn-outline-light:hover { background-color: rgba(255,255,255,0.14); }
+
+/* ---- Hero icon pulse ---- */
+@keyframes bug-pulse {
+  0%, 100% { transform: scale(1);   opacity: 1; }
+  50%       { transform: scale(1.08); opacity: 0.85; }
+}
+.hero-icon-pulse { animation: bug-pulse 3s ease-in-out infinite; display: inline-block; }
+
+/* ---- Language toggle button ---- */
+.lang-toggle {
+  background: transparent;
+  border: 1px solid rgba(255,255,255,0.3);
+  border-radius: 20px;
+  padding: 3px 10px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.2s, border-color 0.2s;
+  white-space: nowrap;
+  line-height: 1.6;
+}
+.lang-toggle:hover {
+  background: rgba(255,255,255,0.12);
+  border-color: rgba(255,255,255,0.55);
+}
+.lang-toggle .l-active { color: #fff; font-weight: 700; }
+.lang-toggle .l-dim    { color: rgba(255,255,255,0.4); }
+.lang-toggle .l-sep    { color: rgba(255,255,255,0.35); margin: 0 2px; }
+
+/* ---- Responsive tweaks ---- */
+@media (max-width: 576px) {
+  .hero-section { min-height: 300px; }
+  .hero-section h1 { font-size: 1.6rem; }
+  .lang-toggle { font-size: 0.72rem; padding: 2px 8px; }
+}
+
+/* ---- Purple theme (Eggplant DSS) ---- */
+.text-purple  { color: #6f42c1 !important; }
+.bg-purple-subtle { background-color: rgba(111,66,193,0.10) !important; }
+.border-purple { border-color: #6f42c1 !important; }
+
+/* ---- Outbreak / DSS cards ---- */
+.outbreak-card { transition: transform 0.2s ease, box-shadow 0.2s ease; }
+.outbreak-card:hover { transform: translateY(-3px); box-shadow: 0 6px 20px rgba(0,0,0,.10) !important; }
+
+/* ---- Scrollbar ---- */
+::-webkit-scrollbar { width: 6px; }
+::-webkit-scrollbar-track { background: #f1f1f1; }
+::-webkit-scrollbar-thumb { background: var(--green-mid); border-radius: 3px; }
+
+/* ---- Smooth scroll ---- */
+html { scroll-behavior: smooth; }
+
+/* ---- Crop Intelligence page ---- */
+.ci-section-badge { font-size: 0.85rem !important; min-width: 2.4rem; text-align: center; }
+.ci-btn-eggplant {
+  border: 1px solid #6f42c1;
+  color: #6f42c1;
+  background: transparent;
+}
+.ci-btn-eggplant:hover {
+  background: rgba(111,66,193,0.08);
+  color: #6f42c1;
+  border-color: #6f42c1;
+}
+
+/* ---- Crop Intelligence: compact polish & collapsibles ---- */
+/* Consistent card geometry + tighter internal padding */
+.ci-page .card { border-radius: 14px; }
+.ci-page .card-header { padding-top: 0.7rem; padding-bottom: 0.7rem; }
+.ci-page .card-body { padding: 1rem 1.15rem; }
+.ci-page .card .card .card-body { padding: 0.8rem; }      /* nested recommendation cards */
+.ci-page .ci-section { scroll-margin-top: 84px; }
+
+/* Compact tables (4–5 row record tables) */
+.ci-page .table-sm > :not(caption) > * > *,
+.ci-page .table-hover > :not(caption) > * > * { padding: 0.3rem 0.55rem; }
+
+/* Typography hierarchy (palette unchanged) */
+.ci-page .ci-section h4 { font-size: 1.18rem; letter-spacing: -0.01em; }
+.ci-page .card-header h5 { font-size: 1.04rem; }
+.ci-page .ci-section > .d-flex p,
+.ci-page .card-header p { font-size: 0.8rem; }
+
+/* Collapse toggle buttons + chevron animation */
+.ci-page .ci-toggle { border-radius: 10px; }
+.ci-page .ci-records-btn { text-decoration: none; padding: 0.15rem 0.25rem; font-size: 0.82rem; }
+.ci-chevron { transition: transform 0.2s ease; font-size: 0.8rem; }
+[data-bs-toggle="collapse"]:not(.collapsed) .ci-chevron { transform: rotate(180deg); }
+
+/* ---- Mobile filter forms ---- */
+/* On xs/sm, filter selects expand to full width for easier touch interaction */
+@media (max-width: 575.98px) {
+  .filter-form-col {
+    width: 100% !important;
+    flex: 0 0 100% !important;
+    max-width: 100% !important;
+  }
+  .filter-form-col .form-select,
+  .filter-form-col .form-control {
+    min-width: 0 !important;
+    width: 100%;
+  }
+  .filter-form-col .btn { width: 100%; }
+  .filter-form-col.ms-auto { margin-left: 0 !important; }
+}
+
+/* ---- Barangay risk cards ---- */
+.bgy-risk-card { transition: transform 0.15s; }
+.bgy-risk-card:hover { transform: translateY(-2px); }
+
+/* ---- Chart containers — prevent collapse on mobile ---- */
+@media (max-width: 575.98px) {
+  #monthlyChart,
+  #pagasaRainfallChart { max-height: 200px; }
+  #pestChart,
+  #pagasaTempChart   { max-height: 220px; }
+  #sevChart,
+  #fiChart           { max-height: 180px; }
+}
+
+/* ---- Predict page — responsive temp max/min row ---- */
+@media (max-width: 400px) {
+  #tempMaxMinRow .row { flex-direction: column; }
+  #tempMaxMinRow .col { width: 100%; }
+}
+
+/* ---- Onboarding modal ---- */
+.onboarding-step-num {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-size: 0.9rem;
+  flex-shrink: 0;
+}
+@media (max-width: 576px) {
+  #onboardingModal .modal-footer { flex-direction: column; align-items: stretch; }
+  #onboardingModal .modal-footer .d-flex { justify-content: center; }
+}
+
+/* ============================================================
+   PROFESSIONAL POLISH LAYER (2026-06-18 UX pass)
+   Additive only — does not override existing functional rules.
+   Goal: government-grade DSS look, consistent spacing, clear
+   typographic hierarchy, accessible color, smooth motion.
+   ============================================================ */
+
+:root {
+  --green-darker:  #143524;
+  --green-accent:  #20c997;
+  --ink:           #1f2d27;
+  --muted:         #6c757d;
+  --surface:       #ffffff;
+  --surface-alt:   #f4f7f5;
+  --radius-lg:     0.9rem;
+  --shadow-sm:     0 1px 3px rgba(16, 40, 28, 0.06), 0 1px 2px rgba(16, 40, 28, 0.04);
+  --shadow-md:     0 6px 22px rgba(16, 40, 28, 0.10);
+  --line:          #e6ebe7;
+}
+
+body { color: var(--ink); background: var(--surface-alt); letter-spacing: 0.1px; }
+
+/* Wide letter-spacing for small uppercase eyebrow labels (Outbreak Assessment).
+   Defined as a class so templates avoid inline style attributes. */
+.ls-wide { letter-spacing: 0.08em; }
+/* Probability bar width is set from a data-pct attribute by main.js (keeps Jinja
+   out of inline style attributes per the project convention). */
+.proba-bar { width: 0; transition: width .4s ease; }
+
+/* ---- Typography hierarchy ---- */
+h1, h2, h3, h4, h5, h6 { font-weight: 700; color: var(--green-darker); letter-spacing: -0.01em; }
+.lead, .text-muted { color: var(--muted) !important; }
+.section-eyebrow {
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--green-mid);
+}
+
+/* ---- Page header band (reusable, optional) ---- */
+.page-header {
+  background: linear-gradient(135deg, var(--green-dark) 0%, var(--green-mid) 100%);
+  color: #fff;
+}
+.page-header .page-header-sub { color: rgba(255,255,255,0.82); }
+
+/* ---- Cards: unified soft elevation + rounded corners ---- */
+.card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+.card .card-header {
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  font-weight: 600;
+}
+.card.lift { transition: transform 0.2s ease, box-shadow 0.2s ease; }
+.card.lift:hover { transform: translateY(-3px); box-shadow: var(--shadow-md); }
+
+/* ---- Section title helper ---- */
+.section-title {
+  position: relative;
+  padding-left: 0.85rem;
+  font-weight: 700;
+}
+.section-title::before {
+  content: '';
+  position: absolute; left: 0; top: 0.15em; bottom: 0.15em;
+  width: 4px; border-radius: 4px;
+  background: linear-gradient(var(--green-mid), var(--green-accent));
+}
+
+/* ---- Insight / KPI cards (dashboard, crop intelligence, history) ---- */
+.insight-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
+  height: 100%;
+}
+.insight-card:hover { transform: translateY(-3px); box-shadow: var(--shadow-md); }
+.insight-card .insight-icon {
+  width: 44px; height: 44px; border-radius: 12px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 1.25rem;
+}
+.insight-card .insight-value { font-size: 1.35rem; font-weight: 700; line-height: 1.15; color: var(--green-darker); }
+.insight-card .insight-label { font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+
+/* ---- Severity KPI cards (dashboard — replaces the standalone severity chart) ---- */
+.sev-kpi {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface-alt);
+}
+.sev-kpi-value { font-size: 1.6rem; font-weight: 700; line-height: 1.1; }
+.sev-kpi-label { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; font-weight: 600; color: var(--muted); }
+.sev-kpi-low  { border-left: 4px solid #198754; }
+.sev-kpi-low  .sev-kpi-value { color: #198754; }
+.sev-kpi-mod  { border-left: 4px solid #ffc107; }
+.sev-kpi-mod  .sev-kpi-value { color: #b8860b; }
+.sev-kpi-high { border-left: 4px solid #dc3545; }
+.sev-kpi-high .sev-kpi-value { color: #dc3545; }
+
+/* ---- DSS advisory / disclaimer banner (academic defensibility) ---- */
+.dss-advisory {
+  border-left: 4px solid var(--green-mid);
+  background: var(--green-light);
+  border-radius: 0.5rem;
+  color: #14402b;
+  font-size: 0.9rem;
+}
+.dss-disclaimer {
+  border: 1px dashed #b9c6bf;
+  background: #f8fbf9;
+  border-radius: var(--radius-lg);
+  font-size: 0.9rem;
+}
+.dss-disclaimer .dss-disclaimer-title { color: var(--green-darker); font-weight: 700; }
+
+/* ---- "What this shows" / "Key takeaway" explainer chips ---- */
+.chart-explainer {
+  background: var(--surface-alt);
+  border: 1px solid var(--line);
+  border-radius: 0.6rem;
+  font-size: 0.85rem;
+}
+.chart-explainer .ce-label {
+  font-weight: 700; font-size: 0.72rem; text-transform: uppercase;
+  letter-spacing: 0.06em; color: var(--green-mid);
+}
+.chart-takeaway { border-left: 3px solid var(--green-accent); }
+
+/* ---- Relative-intensity badges (forecast / outlook) ---- */
+.intensity-badge {
+  display: inline-flex; align-items: center; gap: 0.3rem;
+  font-weight: 600; font-size: 0.78rem;
+  padding: 0.18rem 0.6rem; border-radius: 999px;
+}
+.intensity-high      { background: #f8d7da; color: #842029; }
+.intensity-above     { background: #fff0d6; color: #8a5a00; }
+.intensity-moderate  { background: #fff3cd; color: #664d03; }
+.intensity-average   { background: #e2e3e5; color: #41464b; }
+.intensity-low,
+.intensity-below     { background: #d1e7dd; color: #0f5132; }
+
+/* ---- Forecast vs history visual separator (analytics) ---- */
+.forecast-divider {
+  border-top: 2px dashed var(--green-accent);
+  position: relative;
+  margin: 1.25rem 0;
+}
+.forecast-divider span {
+  position: absolute; top: -0.8rem; left: 50%; transform: translateX(-50%);
+  background: var(--surface); padding: 0 0.75rem;
+  font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em;
+  text-transform: uppercase; color: var(--green-mid);
+}
+
+/* ---- Tables: cleaner government look ---- */
+.table > :not(caption) > * > * { padding: 0.7rem 0.75rem; }
+.table thead th {
+  text-transform: uppercase; font-size: 0.72rem; letter-spacing: 0.05em;
+  color: var(--muted); border-bottom: 2px solid var(--line);
+}
+
+/* ---- Buttons: subtle press feedback ---- */
+.btn { font-weight: 600; }
+.btn-success { background-color: var(--green-mid); border-color: var(--green-mid); }
+.btn-success:hover { background-color: #157347; border-color: #157347; }
+
+/* ---- Entrance animation (respects reduced-motion) ---- */
+@keyframes fade-rise {
+  from { opacity: 0; transform: translateY(10px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.fade-rise { animation: fade-rise 0.5s ease both; }
+.fade-rise-2 { animation: fade-rise 0.5s ease 0.08s both; }
+.fade-rise-3 { animation: fade-rise 0.5s ease 0.16s both; }
+
+/* ---- Skeleton shimmer for chart/loading states ---- */
+.skeleton {
+  background: linear-gradient(90deg, #eef2ef 25%, #e2e8e4 37%, #eef2ef 63%);
+  background-size: 400% 100%;
+  animation: skeleton-shimmer 1.4s ease infinite;
+  border-radius: 0.5rem;
+}
+@keyframes skeleton-shimmer { 0% { background-position: 100% 50%; } 100% { background-position: 0 50%; } }
+
+/* ---- Chart canvases: consistent breathing room ---- */
+.chart-box { position: relative; padding: 0.25rem; }
+
+/* ---- Dashboard: collapsible "Model Performance" caret ---- */
+.collapse-caret { transition: transform 0.2s ease; }
+[aria-expanded="true"] .collapse-caret { transform: rotate(180deg); }
+
+/* ---- Analytics: merged Forecast tabs (professional, calm styling) ---- */
+.forecast-tabs { border-bottom: 2px solid #e9ecef; }
+.forecast-tabs .nav-link {
+  color: #6c757d;
+  font-weight: 600;
+  font-size: 0.9rem;
+  border: none;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -2px;
+  padding: 0.5rem 1rem;
+}
+.forecast-tabs .nav-link:hover { color: #198754; border-bottom-color: #cfe7da; }
+.forecast-tabs .nav-link.active {
+  color: #198754;
+  background: transparent;
+  border-bottom-color: #198754;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fade-rise, .fade-rise-2, .fade-rise-3, .skeleton, .hero-icon-pulse { animation: none !important; }
+  .card.lift:hover, .insight-card:hover, .feature-card:hover { transform: none; }
+}
+
+/* ── ML Management: live task log ─────────────────────────────────────────── */
+.ml-log {
+  max-height: 260px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 0.75rem;
+}
+
+/* ── ML Management: run console, step timeline, results ───────────────────── */
+.ml-console {
+  background: #0d1117;
+  color: #c9d1d9;
+  border-radius: 0.5rem;
+  padding: 1rem;
+  height: 320px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 0.78rem;
+  line-height: 1.55;
+}
+.ml-console-line { display: block; }
+.ml-console-ts { color: #7d8590; user-select: none; }
+.ml-console::after {
+  content: '▌';
+  color: #3fb950;
+  animation: mlCursorBlink 1s steps(1) infinite;
+}
+@keyframes mlCursorBlink { 50% { opacity: 0; } }
+
+.ml-progress { height: 0.6rem; }
+
+.ml-steps { max-height: 340px; overflow-y: auto; }
+.ml-step { padding: 0.28rem 0; }
+.ml-step .bi, .ml-step .spinner-border { flex: 0 0 auto; margin-top: 0.1rem; }
+.ml-step .spinner-border { width: 0.9rem; height: 0.9rem; border-width: 0.14em; }
+.ml-step.done span.small { color: #198754; }
+.ml-step.failed span.small { color: #dc3545; font-weight: 600; }
+.ml-step.active span.small { font-weight: 600; }
+
+.ml-badge-pulse { animation: mlBadgePulse 1.4s ease-in-out infinite; }
+@keyframes mlBadgePulse { 50% { opacity: 0.55; } }
+
+.ml-chip {
+  background: #f6f9f7;
+  border: 1px solid #d8e8de;
+  border-radius: 2rem;
+  padding: 0.3rem 0.85rem;
+  font-size: 0.82rem;
+}
+.ml-chip .bi { color: #198754; }
+
+.ml-stat {
+  background: #f6f9f7;
+  border: 1px solid #d8e8de;
+  border-radius: 0.5rem;
+  padding: 0.6rem 1.2rem;
+  min-width: 130px;
+}
+
+.ml-metric {
+  background: #f6f9f7;
+  border: 1px solid #d8e8de;
+  border-radius: 0.5rem;
+  padding: 0.5rem 1rem;
+  min-width: 110px;
+  text-align: center;
+}
+
+.ml-chart-img { width: 100%; height: auto; background: #fff; }
+.ml-chart-card { transition: box-shadow 0.15s ease; }
+.ml-chart-card:hover { box-shadow: 0 0.5rem 1rem rgba(0, 0, 0, 0.12) !important; }
+
+.ml-cm th { background: #f8f9fa; white-space: nowrap; }
+.ml-cm td { min-width: 2.6rem; }
+
+.ml-fi-name { flex: 0 0 9.5rem; text-align: right; }
+.ml-fi-val { flex: 0 0 3.2rem; text-align: right; }
+.ml-fi-bar-wrap { background: #eef3f0; border-radius: 0.25rem; height: 0.85rem; }
+.ml-fi-bar {
+  background: linear-gradient(90deg, #198754, #52b788);
+  border-radius: 0.25rem;
+  height: 100%;
+  transition: width 0.6s ease;
+}
+
+.ml-version-new td { animation: mlRowFlash 2.4s ease; }
+@keyframes mlRowFlash {
+  0% { background-color: #d1e7dd; }
+  100% { background-color: transparent; }
+}
+
+/* Advanced / Developer Tools disclosure. The toggle keeps ONE static label so
+   the language switcher owns its text; only the chevron reflects the state. */
+.ml-adv-chevron { transition: transform 0.2s ease; }
+[aria-expanded="true"] .ml-adv-chevron { transform: rotate(180deg); }
+
+@media (prefers-reduced-motion: reduce) {
+  .ml-badge-pulse, .ml-console::after, .ml-version-new td { animation: none !important; }
+  .ml-adv-chevron { transition: none; }
+}
+
+/* ============================ Dataset record modal ============================ */
+/* Sectioned Add/Edit form (built by admin_datasets.js). Presentation only —
+   inputs still submit col_<i> and the server re-derives generated features. */
+
+.ds-record-modal .modal-header { padding: 1rem 1.5rem; }
+.ds-record-body { background: #f7f9f8; }
+
+.ds-section {
+  border-radius: 0.6rem;
+  overflow: hidden;
+  box-shadow: 0 1px 2px rgba(16, 40, 28, 0.04);
+}
+.ds-section > .card-header {
+  border-bottom: 1px solid #e6ece9;
+  padding: 0.7rem 1.1rem;
+  font-size: 0.95rem;
+}
+.ds-section > .card-header .bi { font-size: 1.05rem; }
+.ds-section .card-body { padding: 1.25rem 1.1rem; }
+
+.ds-field .form-label { color: #33413b; }
+.ds-field .ds-help {
+  color: #8a958f;
+  font-size: 0.76rem;
+  margin-top: 0.15rem;
+}
+.ds-field .ds-error { font-size: 0.76rem; }
+
+/* Read-only generated features + fixed Crop field */
+.ds-generated,
+.ds-readonly {
+  background-color: #eef2f0 !important;
+  color: #55605a;
+  border-style: dashed;
+  cursor: not-allowed;
+}
+.ds-generated:focus,
+.ds-readonly:focus { box-shadow: none; }
+
+.ds-section-note {
+  background: #f0f7f3;
+  color: #3f5a4c;
+  border-color: #d6e7dd !important;
+  border-radius: 0.5rem;
+}
+
+/* Yes/No toggle for Is Real */
+.ds-toggle { width: 100%; }
+.ds-toggle .btn { flex: 1 1 0; }
+
+/* Tighten selects/inputs to match the compact admin styling */
+.ds-record-body .form-select-sm,
+.ds-record-body .form-control-sm { padding-top: 0.35rem; padding-bottom: 0.35rem; }
+
+@media (max-width: 575.98px) {
+  .ds-section .card-body { padding: 1rem 0.85rem; }
+}
+
+/* ── Dataset Intelligence panel (admin_datasets.html) ── */
+.ds-intel-toggle .ds-intel-chevron { transition: transform 0.2s ease; }
+.ds-intel-toggle[aria-expanded="true"] .ds-intel-chevron { transform: rotate(180deg); }
+.ds-intel-panel .progress { height: 8px; }
+.ds-intel-grid .text-muted,
+.ds-intel-stats .text-muted { font-size: 0.72rem; }
+.ds-intel-fp { font-size: 0.78rem; word-break: break-all; }
+.ds-intel-dict-wrap { max-height: 45vh; overflow-y: auto; }
+.ds-intel-dict-wrap thead th { position: sticky; top: 0; z-index: 1; }
+.ds-intel-role { font-size: 0.7rem; }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   Data Understanding (EDA) module — admin_eda.html / eda_dashboard.js
+   Presentation only; no data logic lives here.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+/* Dataset switcher */
+.eda-switch .btn { border-radius: 999px; }
+.eda-switch .btn.active { box-shadow: 0 2px 6px rgba(25, 135, 84, 0.25); }
+
+/* Sticky in-page jump navigation */
+.eda-jumpnav {
+  position: sticky; top: 0.5rem; z-index: 5;
+  display: flex; flex-wrap: wrap; gap: 0.35rem;
+  padding: 0.6rem 0.75rem; margin-bottom: 1.25rem;
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(4px);
+  border: 1px solid rgba(0, 0, 0, 0.06); border-radius: 0.75rem;
+}
+.eda-jumpnav a {
+  font-size: 0.74rem; text-decoration: none; color: #4b5563;
+  padding: 0.18rem 0.55rem; border-radius: 999px;
+  border: 1px solid transparent; white-space: nowrap;
+}
+.eda-jumpnav a:hover { background: #e9f7ef; color: #198754; border-color: #198754; }
+
+/* Section shells */
+.eda-section { scroll-margin-top: 4.5rem; }
+.eda-section .eda-num {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 1.7rem; height: 1.7rem; border-radius: 0.5rem;
+  background: #e9f7ef; color: #198754; font-weight: 700; font-size: 0.85rem;
+}
+.eda-section-title { transition: color 0.15s ease; }
+.eda-toggle .eda-chevron { transition: transform 0.2s ease; }
+.eda-toggle[aria-expanded="false"] .eda-chevron { transform: rotate(-90deg); }
+
+/* Stat tiles */
+.eda-tile {
+  background: #f8faf9; border: 1px solid rgba(0, 0, 0, 0.05);
+  border-radius: 0.6rem; padding: 0.75rem 0.85rem; height: 100%;
+}
+.eda-tile .eda-tile-val { font-size: 1.25rem; font-weight: 700; line-height: 1.1; }
+.eda-tile .eda-tile-lbl { font-size: 0.7rem; color: #6b7280; text-transform: uppercase; letter-spacing: 0.02em; }
+
+/* Chart canvas sizing */
+.eda-chart-box { position: relative; height: 260px; }
+.eda-chart-box.tall { height: 340px; }
+
+/* Correlation heatmap (CSS grid) */
+.eda-heatmap-wrap { overflow-x: auto; }
+.eda-heatmap { border-collapse: collapse; font-size: 0.68rem; }
+.eda-heatmap th, .eda-heatmap td {
+  border: 1px solid #fff; padding: 0.28rem 0.4rem; text-align: center;
+  white-space: nowrap;
+}
+.eda-heatmap th.rowhdr, .eda-heatmap th.colhdr {
+  background: #f1f5f4; color: #374151; font-weight: 600; position: sticky;
+}
+.eda-heatmap th.colhdr { top: 0; }
+.eda-heatmap th.rowhdr { left: 0; text-align: right; }
+.eda-heatmap td { color: #1f2937; font-variant-numeric: tabular-nums; }
+
+/* Boxplot mini-visual */
+.eda-box-track {
+  position: relative; height: 20px; background: #eef2f1;
+  border-radius: 4px; overflow: hidden;
+}
+.eda-box-range { position: absolute; top: 3px; height: 14px; background: #9ec8b1;
+  border: 1px solid #198754; border-radius: 3px; }
+.eda-box-median { position: absolute; top: 1px; height: 18px; width: 2px; background: #0b3d2a; }
+
+/* Insight / limitation / warning lists */
+.eda-insight { border-left: 3px solid #198754; background: #f3faf6; }
+.eda-limitation { border-left: 3px solid #fd7e14; background: #fff7ef; }
+.eda-warning { border-left: 3px solid #dc3545; background: #fdf1f2; }
+.eda-note { font-size: 0.78rem; color: #6b7280; }
+
+.eda-loading { min-height: 40vh; }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   Data Preparation & Feature Engineering module — admin_data_preparation.html
+   / data_preparation_dashboard.js  (CRISP-DM Phase 3). Presentation only.
+   Reuses the .eda-* primitives (switcher, jump-nav, section shells, tiles,
+   chart-box, callouts); the rules below are the Phase-3 specifics.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+/* CRISP-DM pipeline stage strip */
+.dp-pipeline { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: stretch; }
+.dp-stage {
+  flex: 1 1 150px; min-width: 150px; position: relative;
+  border: 1px solid rgba(0,0,0,0.08); border-radius: 0.6rem;
+  padding: 0.7rem 0.8rem; background: #f8faf9;
+}
+.dp-stage.na { opacity: 0.55; background: #f3f4f6; }
+.dp-stage .dp-stage-name { font-weight: 700; font-size: 0.82rem; }
+.dp-stage .dp-stage-src { font-size: 0.66rem; color: #6b7280; word-break: break-word; }
+.dp-stage .dp-stage-cols { font-size: 0.68rem; color: #198754; margin-top: 0.2rem; }
+.dp-stage-badge { font-size: 0.6rem; }
+
+/* Feature-lineage diagram (HTML/CSS) */
+.dp-lineage { display: flex; flex-direction: column; gap: 0.5rem; }
+.dp-lineage-row { display: flex; align-items: center; flex-wrap: wrap; gap: 0.4rem; font-size: 0.8rem; }
+.dp-lineage-src { background: #e9f7ef; border: 1px solid #198754; color: #14653b;
+  border-radius: 999px; padding: 0.1rem 0.55rem; font-family: var(--bs-font-monospace, monospace); font-size: 0.72rem; }
+.dp-lineage-arrow { color: #9ca3af; }
+.dp-lineage-out { background: #fff3cd; border: 1px solid #fd7e14; color: #8a4b00;
+  border-radius: 999px; padding: 0.1rem 0.55rem; font-family: var(--bs-font-monospace, monospace); font-size: 0.72rem; }
+
+/* Upstream chain */
+.dp-chain { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+.dp-chain-node { background: #eef2f1; border: 1px solid rgba(0,0,0,0.08);
+  border-radius: 0.5rem; padding: 0.3rem 0.6rem; font-size: 0.74rem; }
+
+/* Readiness check rows */
+.dp-check { display: flex; align-items: flex-start; gap: 0.6rem; padding: 0.5rem 0;
+  border-bottom: 1px dashed rgba(0,0,0,0.06); }
+.dp-check:last-child { border-bottom: 0; }
+.dp-check-icon { flex: 0 0 auto; width: 1.4rem; text-align: center; }
+
+/* Column-role badges (preview + selection) */
+.dp-badge-feature { background: #cfe2ff; color: #084298; }
+.dp-badge-target { background: #f8d7da; color: #842029; }
+.dp-badge-engineered { background: #d1e7dd; color: #0f5132; }
+.dp-badge-metadata { background: #e2e3e5; color: #41464b; }
+.dp-badge-base { background: #fff3cd; color: #664d03; }
+.dp-role-badge { font-size: 0.62rem; font-weight: 600; padding: 0.1rem 0.4rem;
+  border-radius: 0.3rem; text-transform: uppercase; letter-spacing: 0.02em; }
+
+/* Raw vs prepared mini-columns */
+.dp-cmp-tile { text-align: center; }
+.dp-cmp-tile .dp-cmp-raw { color: #6b7280; font-size: 0.95rem; }
+.dp-cmp-tile .dp-cmp-arrow { color: #9ca3af; }
+.dp-cmp-tile .dp-cmp-prep { color: #198754; font-weight: 700; font-size: 1.05rem; }
+
+/* Prepared preview table */
+.dp-preview-wrap { max-height: 55vh; overflow: auto; }
+.dp-preview-wrap table { font-size: 0.72rem; white-space: nowrap; }
+.dp-preview-wrap thead th { position: sticky; top: 0; background: #f1f5f4; z-index: 2; }
+
+/* Kind chips for cleaning actions */
+.dp-kind-modify { background: #cfe2ff; color: #084298; }
+.dp-kind-impute { background: #d1e7dd; color: #0f5132; }
+.dp-kind-flag { background: #fff3cd; color: #664d03; }
+.dp-kind-remove { background: #f8d7da; color: #842029; }
+.dp-kind-preserve { background: #e2e3e5; color: #41464b; }
+.dp-kind { font-size: 0.62rem; font-weight: 600; padding: 0.08rem 0.4rem; border-radius: 0.3rem; }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   Model Understanding module — admin_model_understanding.html /
+   model_understanding_dashboard.js  (CRISP-DM Phase 4: Modeling).
+   Reuses the .eda-* and .dp-* primitives; the rules below are Phase-4 specifics.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+/* Pest / Severity sub-model toggle */
+.mu-subtoggle .btn { border-radius: 999px; }
+
+/* Confusion-matrix grid */
+.mu-cm-wrap { overflow-x: auto; }
+.mu-cm { border-collapse: collapse; font-size: 0.72rem; }
+.mu-cm th, .mu-cm td { border: 1px solid #fff; padding: 0.3rem 0.5rem; text-align: center; white-space: nowrap; }
+.mu-cm th.corner { background: transparent; border: 0; }
+.mu-cm th.colhdr, .mu-cm th.rowhdr { background: #f1f5f4; color: #374151; font-weight: 600; }
+.mu-cm th.rowhdr { text-align: right; position: sticky; left: 0; }
+.mu-cm td { color: #1f2937; font-variant-numeric: tabular-nums; }
+.mu-cm td.diag { font-weight: 700; }
+.mu-cm-axis { font-size: 0.68rem; color: #6b7280; }
+
+/* Algorithm "why" cards */
+.mu-why-col ul { padding-left: 1.1rem; margin-bottom: 0; }
+.mu-why-col li { font-size: 0.82rem; margin-bottom: 0.15rem; }
+.mu-adv li::marker { color: #198754; }
+.mu-lim li::marker { color: #fd7e14; }
+
+/* Config key/value grid */
+.mu-config-tbl th { width: 42%; font-weight: 600; color: #374151; font-size: 0.82rem; }
+.mu-config-tbl td code { font-size: 0.76rem; }
+
+/* Overfitting verdict pills */
+.mu-verdict { font-size: 0.9rem; }
+.mu-verdict-healthy { background: #d1e7dd; color: #0f5132; }
+.mu-verdict-warn { background: #fff3cd; color: #664d03; }
+.mu-verdict-under { background: #cfe2ff; color: #084298; }
+
+/* Version timeline */
+.mu-timeline { border-left: 2px solid #d1d5db; padding-left: 1rem; margin-left: 0.4rem; }
+.mu-tl-item { position: relative; padding-bottom: 0.9rem; }
+.mu-tl-item::before {
+  content: ''; position: absolute; left: -1.42rem; top: 0.25rem; width: 0.7rem; height: 0.7rem;
+  border-radius: 50%; background: #adb5bd; border: 2px solid #fff;
+}
+.mu-tl-item.active::before { background: #198754; box-shadow: 0 0 0 3px rgba(25,135,84,.2); }
+.mu-tl-ver { font-family: var(--bs-font-monospace, monospace); font-size: 0.8rem; }
+
+/* Comparison figures */
+.mu-fig { border: 1px solid rgba(0,0,0,0.08); border-radius: 0.5rem; overflow: hidden; }
+.mu-fig img { width: 100%; height: auto; display: block; }
+.mu-fig-cap { font-size: 0.72rem; color: #6b7280; padding: 0.3rem 0.5rem; background: #f8faf9; }
+
+/* Help glossary */
+.mu-help dt { font-weight: 700; color: #14653b; margin-top: 0.5rem; font-size: 0.85rem; }
+.mu-help dd { font-size: 0.82rem; color: #4b5563; margin-bottom: 0.2rem; }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   Prediction Intelligence module — admin_prediction_intelligence.html /
+   prediction_intelligence_dashboard.js  (CRISP-DM Phase 5: Evaluation).
+   Reuses the .eda-*, .dp-*, .mu-* primitives; rules below are Phase-5 specifics.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+/* Prediction selector */
+.pi-selector { max-width: 640px; }
+.pi-pred-list { max-height: 40vh; overflow-y: auto; border: 1px solid rgba(0,0,0,0.08); border-radius: 0.5rem; }
+.pi-pred-item { cursor: pointer; padding: 0.5rem 0.75rem; border-bottom: 1px solid rgba(0,0,0,0.05); font-size: 0.82rem; }
+.pi-pred-item:last-child { border-bottom: 0; }
+.pi-pred-item:hover { background: #e9f7ef; }
+.pi-pred-item.active { background: #d1e7dd; border-left: 3px solid #198754; }
+.pi-pred-meta { font-size: 0.7rem; color: #6b7280; }
+
+/* Confidence meter */
+.pi-conf-track { height: 26px; border-radius: 6px; background: #eef2f1; overflow: hidden; position: relative; }
+.pi-conf-fill { height: 100%; display: flex; align-items: center; justify-content: flex-end; padding-right: 0.5rem; color: #fff; font-weight: 700; font-size: 0.8rem; }
+.pi-conf-high { background: #198754; }
+.pi-conf-mod { background: #fd7e14; }
+.pi-conf-low { background: #dc3545; }
+
+/* Explanation bullets */
+.pi-explain li { margin-bottom: 0.45rem; font-size: 0.86rem; }
+.pi-explain li::marker { color: #198754; }
+
+/* Feature-contribution context value chips */
+.pi-ctx-val { font-family: var(--bs-font-monospace, monospace); font-size: 0.72rem; color: #14653b; }
+
+/* Recommendations */
+.pi-rec { border-left: 3px solid #198754; background: #f3faf6; padding: 0.5rem 0.85rem; margin-bottom: 0.4rem; font-size: 0.86rem; }
+.pi-disclaimer { border-left: 3px solid #fd7e14; background: #fff7ef; padding: 0.6rem 0.85rem; font-size: 0.8rem; color: #664d03; }
+
+/* Similar-record similarity bar */
+.pi-sim-bar { height: 8px; border-radius: 4px; background: #cfe2ff; overflow: hidden; }
+.pi-sim-bar > span { display: block; height: 100%; background: #0d6efd; }
+
+/* Staleness banner */
+.pi-stale { border-left: 3px solid #ffc107; background: #fff8e1; padding: 0.6rem 0.85rem; font-size: 0.82rem; }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   Research Validation & Reporting module — admin_research_validation.html /
+   research_validation_dashboard.js  (CRISP-DM Phase 6). Final research layer.
+   Reuses the .eda-*, .dp-*, .mu-*, .pi-* primitives; rules below are specifics.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+/* Overall-readiness hero */
+.rv-hero { background: linear-gradient(135deg, #14653b 0%, #198754 100%); color: #fff; border-radius: 0.9rem; }
+.rv-hero .rv-score { font-size: 2.6rem; font-weight: 800; line-height: 1; }
+.rv-hero .rv-title { font-size: 0.95rem; opacity: 0.92; }
+.rv-hero .rv-badge { background: rgba(255,255,255,0.2); border-radius: 999px; padding: 0.15rem 0.7rem; font-size: 0.78rem; }
+
+/* Validation check rows (reuse dp-check look) */
+.rv-check { display: flex; align-items: flex-start; gap: 0.6rem; padding: 0.55rem 0; border-bottom: 1px dashed rgba(0,0,0,0.06); }
+.rv-check:last-child { border-bottom: 0; }
+.rv-check-icon { flex: 0 0 auto; width: 1.5rem; text-align: center; font-size: 1.05rem; }
+
+/* Provenance card */
+.rv-prov { border: 1px solid rgba(0,0,0,0.08); border-radius: 0.6rem; padding: 0.85rem; height: 100%; }
+.rv-prov .rv-fp { font-family: var(--bs-font-monospace, monospace); font-size: 0.72rem; word-break: break-all; color: #14653b; }
+.rv-chip { font-size: 0.66rem; background: #e9f7ef; color: #14653b; border-radius: 999px; padding: 0.08rem 0.5rem; margin: 0 0.15rem 0.15rem 0; display: inline-block; }
+
+/* Thesis-defense accordion-ish list */
+.rv-thesis dt { font-weight: 700; color: #14653b; margin-top: 0.6rem; }
+.rv-thesis dd { font-size: 0.86rem; color: #374151; margin-bottom: 0.2rem; }
+
+/* Report export grid */
+.rv-report-btn { text-align: left; }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   System Excellence & Deployment Readiness — admin_system_excellence.html /
+   system_excellence_dashboard.js  (Phase 7, Release Candidate). Read-only.
+   Reuses .eda-*, .dp-*, .mu-*, .pi-*, .rv-* primitives; rules below are specifics.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+/* RC status hero */
+.sx-hero { border-radius: 0.9rem; color: #fff; }
+.sx-hero.ok { background: linear-gradient(135deg, #14653b 0%, #198754 100%); }
+.sx-hero.warn { background: linear-gradient(135deg, #8a5b00 0%, #fd7e14 100%); }
+.sx-hero.fail { background: linear-gradient(135deg, #7a1420 0%, #dc3545 100%); }
+.sx-hero .sx-score { font-size: 2.6rem; font-weight: 800; line-height: 1; }
+
+/* Health status cards */
+.sx-card { border-radius: 0.6rem; padding: 0.7rem 0.85rem; border: 1px solid rgba(0,0,0,0.06);
+  border-left-width: 4px; height: 100%; background: #f8faf9; }
+.sx-card.Healthy, .sx-card.Passed { border-left-color: #198754; }
+.sx-card.Warning { border-left-color: #fd7e14; background: #fff7ef; }
+.sx-card.Failed { border-left-color: #dc3545; background: #fdf1f2; }
+.sx-card .sx-card-name { font-weight: 700; font-size: 0.84rem; }
+.sx-card .sx-card-detail { font-size: 0.72rem; color: #6b7280; }
+.sx-card .sx-dot { font-size: 0.85rem; }
+.sx-dot.Healthy, .sx-dot.Passed { color: #198754; }
+.sx-dot.Warning { color: #fd7e14; }
+.sx-dot.Failed { color: #dc3545; }
+
+/* Checklist rows */
+.sx-check { display: flex; align-items: flex-start; gap: 0.6rem; padding: 0.5rem 0; border-bottom: 1px dashed rgba(0,0,0,0.06); }
+.sx-check:last-child { border-bottom: 0; }
+.sx-check-icon { flex: 0 0 auto; width: 1.4rem; text-align: center; font-size: 1rem; }
+
+/* Group label */
+.sx-group-lbl { font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.03em; color: #9ca3af; }
+
+/* Doc / maintenance lists */
+.sx-doc-row { display: flex; justify-content: space-between; align-items: center; padding: 0.45rem 0; border-bottom: 1px solid rgba(0,0,0,0.05); }
+.sx-doc-row:last-child { border-bottom: 0; }
+.sx-issue { border-left: 3px solid #fd7e14; background: #fff7ef; padding: 0.6rem 0.85rem; margin-bottom: 0.4rem; }
+.sx-issue.resolved { border-left-color: #198754; background: #f3faf6; }
+.sx-issue.pending { border-left-color: #0d6efd; background: #eef4ff; }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   PHASE 8 — UX REFINEMENT & DESIGN SYSTEM  (2026-07-22, presentation only)
+   Additive layer. Consolidates the previously ad-hoc neutrals, type sizes and
+   status colors into one token set, and adds the shared page-scaffold
+   components (page header, next-action, stat tile, empty/loading/error states,
+   eyebrow) used across every template. No markup behaviour changes.
+   Tokens formalize values already in use, so nothing shifts visually.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+:root {
+  /* Neutral surfaces & text (collapses ~8 off-whites + ~10 grays) */
+  --surface-sunken: #eef2f0;
+  --border:      var(--line);
+  --text:        var(--ink);
+  --text-muted:  var(--muted);
+  --text-subtle: #8a929b;
+
+  /* Semantic status pairs (bg + fg) — match existing badge families exactly */
+  --success-bg: #d1e7dd;  --success-fg: #0f5132;
+  --warning-bg: #fff3cd;  --warning-fg: #664d03;
+  --danger-bg:  #f8d7da;  --danger-fg:  #842029;
+  --info-bg:    #cfe2ff;  --info-fg:    #084298;
+  --neutral-bg: #e9ecef;  --neutral-fg: #41464b;
+
+  /* Type scale — replaces ~30 ad-hoc rem sizes */
+  --fs-display: 2rem;
+  --fs-h1:      1.6rem;
+  --fs-h2:      1.32rem;
+  --fs-h3:      1.12rem;
+  --fs-body:    0.95rem;
+  --fs-sm:      0.82rem;
+  --fs-xs:      0.72rem;
+  --fw-regular:  400;
+  --fw-medium:   500;
+  --fw-semibold: 600;
+  --fw-bold:     700;
+
+  /* Spacing scale */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+
+  /* Radii (lg already defined) */
+  --radius-sm: 0.5rem;
+  --radius-md: 0.7rem;
+}
+
+/* ---- Accessibility: visible keyboard focus ring (WCAG 2.4.7) ---- */
+a:focus-visible,
+button:focus-visible,
+.btn:focus-visible,
+[role="button"]:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+.nav-link:focus-visible,
+.dropdown-item:focus-visible,
+summary:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--green-accent);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+/* ---- Unified uppercase eyebrow/label (aliases the older per-page classes) ---- */
+.eyebrow,
+.section-eyebrow,
+.sev-kpi-label,
+.insight-label {
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+}
+.eyebrow { color: var(--green-mid); }
+
+/* ---- Shared page header (title + one-sentence lede + optional action) ---- */
+.page-head {
+  display: flex; flex-wrap: wrap;
+  justify-content: space-between; align-items: flex-start;
+  gap: var(--space-3) var(--space-4);
+  margin-bottom: var(--space-5);
+}
+.page-head .page-title {
+  display: flex; align-items: center; gap: var(--space-2);
+  margin: 0 0 0.35rem;
+  font-size: var(--fs-h1); font-weight: var(--fw-bold);
+  color: var(--green-darker); letter-spacing: -0.01em;
+}
+.page-head .page-title-sub { font-weight: var(--fw-regular); color: var(--text-muted); font-size: var(--fs-h3); }
+.page-head .page-lede { margin: 0; max-width: 74ch; color: var(--text-muted); font-size: var(--fs-body); }
+.page-head .page-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+
+/* ---- "What to do next" guidance callout ---- */
+.next-action {
+  display: flex; align-items: flex-start; gap: var(--space-2);
+  border: 1px solid var(--line); border-left: 4px solid var(--info-fg);
+  background: var(--info-bg); color: var(--info-fg);
+  border-radius: var(--radius-md);
+  padding: 0.7rem 0.95rem; font-size: var(--fs-body);
+}
+.next-action .na-icon { font-size: 1.05rem; line-height: 1.35; flex: 0 0 auto; }
+.next-action strong { font-weight: var(--fw-semibold); }
+.next-action.tone-success { border-left-color: var(--success-fg); background: var(--success-bg); color: var(--success-fg); }
+.next-action.tone-warning { border-left-color: var(--warning-fg); background: var(--warning-bg); color: var(--warning-fg); }
+.next-action.tone-danger  { border-left-color: var(--danger-fg);  background: var(--danger-bg);  color: var(--danger-fg); }
+
+/* ---- Shared stat tile (unifies .insight-card / .sev-kpi / .kpi-tile language) ---- */
+.stat-tile {
+  border: 1px solid var(--line); border-radius: var(--radius-lg);
+  background: var(--surface); box-shadow: var(--shadow-sm);
+  padding: 0.9rem 1rem; height: 100%;
+}
+.stat-tile .st-label { text-transform: uppercase; letter-spacing: 0.06em; font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--text-muted); }
+.stat-tile .st-value { font-size: var(--fs-h1); font-weight: var(--fw-bold); line-height: 1.1; color: var(--green-darker); }
+.stat-tile .st-sub   { font-size: var(--fs-sm); color: var(--text-subtle); }
+.stat-tile.tone-success { border-left: 4px solid var(--success-fg); }
+.stat-tile.tone-success .st-value { color: var(--success-fg); }
+.stat-tile.tone-warning { border-left: 4px solid #b8860b; }
+.stat-tile.tone-warning .st-value { color: #b8860b; }
+.stat-tile.tone-danger  { border-left: 4px solid var(--danger-fg); }
+.stat-tile.tone-danger  .st-value { color: var(--danger-fg); }
+.stat-tile.tone-info    { border-left: 4px solid var(--info-fg); }
+.stat-tile.tone-info    .st-value { color: var(--info-fg); }
+
+/* ---- Standard status badges (semantic; reuse everywhere) ---- */
+.badge-status { font-size: var(--fs-xs); font-weight: var(--fw-semibold); padding: 0.3em 0.6em; border-radius: 999px; }
+.badge-status.is-success { background: var(--success-bg); color: var(--success-fg); }
+.badge-status.is-warning { background: var(--warning-bg); color: var(--warning-fg); }
+.badge-status.is-danger  { background: var(--danger-bg);  color: var(--danger-fg); }
+.badge-status.is-info    { background: var(--info-bg);    color: var(--info-fg); }
+.badge-status.is-neutral { background: var(--neutral-bg); color: var(--neutral-fg); }
+
+/* ---- Standard empty / loading / error states ---- */
+.empty-state { text-align: center; padding: 2.25rem 1rem; color: var(--text-muted); }
+.empty-state .es-icon { display: block; font-size: 2rem; color: var(--text-subtle); margin-bottom: 0.5rem; }
+.empty-state .es-title { font-weight: var(--fw-semibold); color: var(--text); margin-bottom: 0.25rem; }
+.empty-state .es-hint  { font-size: var(--fs-sm); }
+.loading-block { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.75rem; padding: 2rem 1rem; color: var(--text-muted); }
+.error-banner {
+  border: 1px solid var(--line); border-left: 4px solid var(--danger-fg);
+  background: var(--danger-bg); color: var(--danger-fg);
+  border-radius: var(--radius-md); padding: 0.7rem 0.95rem; font-size: var(--fs-body);
+}
+
+/* ---- Grouped Administration dropdown: non-clickable section headers ---- */
+.navbar .dropdown-menu .dropdown-header {
+  text-transform: uppercase; letter-spacing: 0.08em;
+  font-size: var(--fs-xs); font-weight: var(--fw-bold);
+  color: var(--green-mid); padding: 0.5rem 1rem 0.2rem;
+}
+.navbar .dropdown-menu .dropdown-header:not(:first-child) { margin-top: 0.15rem; }
+
+/* ---- Refactor legacy status-pair families onto the semantic tokens ---- */
+.intensity-high,   .dp-badge-target { background: var(--danger-bg);  color: var(--danger-fg); }
+.intensity-moderate                 { background: var(--warning-bg); color: var(--warning-fg); }
+.intensity-below                    { background: var(--success-bg); color: var(--success-fg); }
+.dp-badge-feature                   { background: var(--info-bg);    color: var(--info-fg); }
+
+/* ---- Responsive: tablet / laptop refinements (desktop stays the default) ---- */
+@media (max-width: 991.98px) {
+  .page-head { gap: var(--space-2); }
+  .page-head .page-actions { width: 100%; }
+  .eda-jumpnav { position: static; }          /* no sticky overlap on narrow viewports */
+}
+@media (max-width: 767.98px) {
+  .page-head .page-title { font-size: var(--fs-h2); }
+  .table-responsive { -webkit-overflow-scrolling: touch; }
+}
+
+/* ---- Subtle entrance for expandable bodies (respects reduced-motion below) ---- */
+.eda-section .collapse.show > .card-body,
+.eda-section .collapsing > .card-body { animation: p8-fade-in 0.25s ease; }
+@keyframes p8-fade-in { from { opacity: 0; } to { opacity: 1; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .eda-section .collapse.show > .card-body,
+  .eda-section .collapsing > .card-body { animation: none; }
+  :focus-visible { outline-offset: 1px; }
+}
+
+/* ---- Predict › Prediction Details: compact label/value pairs ----
+   Labels recede, values carry the weight, rows stay tight so the whole card
+   reads at a glance during a defence. Tokens only — no new colours. */
+.pd-list dt {
+  font-weight: var(--fw-regular); color: var(--text-subtle);
+  padding-top: 0.1rem;
+}
+.pd-list dd {
+  font-weight: var(--fw-semibold); color: var(--text);
+  margin-bottom: var(--space-2);
+}
+.pd-list dd:last-of-type { margin-bottom: 0; }
+.pd-list dd .badge { font-size: var(--fs-xs); }
+@media (max-width: 575.98px) {
+  /* Stacked: keep the pair visually joined instead of two loose lines. */
+  .pd-list dt { padding-top: var(--space-2); }
+  .pd-list dd { margin-bottom: 0; }
+}
+
+
+/* ══════════════════════════════════════════════════════════════════════════
+   Dataset / ML workflow presentation layer (Phase 9 — final polish).
+   Two components, tokens only, no new colours:
+     .wf-map   — the shared end-to-end map (Import → … → Ready for Prediction)
+     .ds-pipe  — the per-dataset processing pipeline on the dataset cards
+   Both are read-only displays of state the backend already produced.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+/* ---- Shared workflow map ---- */
+.wf-card { background: linear-gradient(180deg, #ffffff 0%, var(--surface-sunken) 160%); }
+.wf-note { font-size: var(--fs-xs); }
+.wf-map {
+  list-style: none; margin: 0; padding: 0;
+  display: flex; flex-wrap: wrap; align-items: stretch; gap: var(--space-1);
+}
+.wf-step {
+  /* Nine steps must share one row on a normal desktop container — a wrapped
+     last step reads as a broken layout, not as a ninth stage. */
+  flex: 1 1 0; min-width: 6rem; position: relative;
+  display: flex; flex-direction: column; align-items: center; text-align: center;
+  padding: var(--space-2) var(--space-1);
+  border-radius: var(--radius-sm);
+}
+/* Connector between consecutive steps (never after the last one). */
+.wf-step::after {
+  content: ''; position: absolute; top: 1.15rem; right: -0.55rem; width: 0.7rem;
+  border-top: 2px dotted var(--border);
+}
+.wf-step:last-child::after { content: none; }
+.wf-icon {
+  width: 2rem; height: 2rem; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--neutral-bg); color: var(--text-muted);
+  font-size: 0.9rem; margin-bottom: var(--space-1);
+}
+.wf-label { font-size: var(--fs-sm); font-weight: var(--fw-semibold); line-height: 1.2; color: var(--text); }
+.wf-kind  { font-size: var(--fs-xs); color: var(--text-subtle); }
+.wf-step.is-active { background: var(--success-bg); }
+.wf-step.is-active .wf-icon { background: var(--green-mid, #198754); color: #fff; }
+.wf-step.is-active .wf-label { color: var(--success-fg); }
+.wf-step.is-dim { opacity: 0.62; }
+.wf-step.is-auto .wf-kind { font-style: italic; }
+@media (max-width: 575.98px) {
+  /* Stack into a readable list rather than 9 cramped columns. */
+  .wf-map { flex-direction: column; gap: 0; }
+  .wf-step { flex-direction: row; text-align: left; gap: var(--space-2); min-width: 0; }
+  .wf-step::after { content: none; }
+  .wf-icon { margin-bottom: 0; flex: 0 0 auto; }
+  .wf-kind { margin-left: auto; }
+}
+
+/* ---- Per-dataset processing pipeline ---- */
+.ds-pipe-wrap {
+  border: 1px solid var(--border); border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-3) var(--space-2);
+  background: var(--surface-sunken);
+}
+.ds-pipe-head {
+  font-size: var(--fs-xs); font-weight: var(--fw-semibold);
+  text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted);
+  margin-bottom: var(--space-2);
+}
+.ds-pipe-when { text-transform: none; letter-spacing: 0; font-weight: var(--fw-regular); }
+.ds-pipe { list-style: none; margin: 0; padding: 0; }
+.ds-stage {
+  display: flex; gap: var(--space-2); position: relative;
+  padding: 0 0 var(--space-2) 0;
+}
+.ds-stage:last-child { padding-bottom: 0; }
+/* Vertical connector through the icon column. */
+.ds-stage:not(:last-child)::before {
+  content: ''; position: absolute; left: 0.44rem; top: 1.15rem; bottom: 0.15rem;
+  border-left: 2px dotted var(--border);
+}
+.ds-stage-icon { font-size: 0.9rem; line-height: 1.35; z-index: 1; background: var(--surface-sunken); }
+.ds-stage-body { min-width: 0; }
+.ds-stage-label { font-size: var(--fs-sm); font-weight: var(--fw-semibold); color: var(--text); line-height: 1.3; }
+.ds-stage-detail { font-size: var(--fs-xs); color: var(--text-muted); line-height: 1.35; }
+.ds-stage.is-pending .ds-stage-label,
+.ds-stage.is-skipped .ds-stage-label { font-weight: var(--fw-medium); color: var(--text-muted); }
+.ds-stage.is-current .ds-stage-label { color: #8a6d0b; }
+.ds-stage.is-failed  .ds-stage-label { color: var(--danger-fg); }
+.ds-pipe-foot {
+  font-size: var(--fs-xs); color: var(--text-subtle);
+  margin-top: var(--space-2); padding-top: var(--space-2);
+  border-top: 1px dashed var(--border);
+}
+.ds-pipe-foot code { font-size: var(--fs-xs); color: var(--text-muted); }
+
+/* Single next-step CTA on a dataset card (reuses .next-action tokens). */
+.ds-next { display: flex; }
+a.ds-next:hover { filter: brightness(0.97); }
+.ds-next-sub { font-size: var(--fs-xs); opacity: 0.85; font-weight: var(--fw-regular); }
+
+/* Quiet "Analyse:" cross-link row. */
+.ds-analyse { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.ds-analyse a { text-decoration: none; color: var(--info-fg); font-weight: var(--fw-medium); }
+.ds-analyse a:hover { text-decoration: underline; }
+
+/* Import modal: first-import vs replacement context + the automatic steps. */
+.ds-modal-context {
+  border-radius: var(--radius-sm); padding: var(--space-2) var(--space-3);
+  border-left: 4px solid var(--border);
+}
+.ds-modal-context.is-replace { background: var(--warning-bg); color: var(--warning-fg); border-left-color: #b8860b; }
+.ds-modal-context.is-first   { background: var(--success-bg); color: var(--success-fg); border-left-color: var(--success-fg); }
+.ds-modal-steps {
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  padding: var(--space-3); background: var(--surface-sunken);
+}
+.ds-modal-steps-head {
+  font-size: var(--fs-xs); font-weight: var(--fw-semibold); text-transform: uppercase;
+  letter-spacing: 0.06em; color: var(--text-muted); margin-bottom: var(--space-2);
+}
+.ds-modal-steps ol { padding-left: 1.1rem; }
+.ds-modal-steps li { font-size: var(--fs-sm); color: var(--text-muted); margin-bottom: var(--space-1); }
+.ds-modal-steps li:last-child { margin-bottom: 0; }
+
+.ds-pipe-stale { color: var(--info-fg); }
+
+
+/* ══════════════════════════════════════════════════════════════════════════
+   Predict › Prediction Review modal (confirmation only — no logic).
+   Sized to fit one laptop screen: a two-column definition grid, one wrapped
+   line of environment chips, and at most two status lines. Tokens only.
+   ══════════════════════════════════════════════════════════════════════════ */
+.review-grid {
+  display: grid; grid-template-columns: minmax(8rem, max-content) 1fr;
+  gap: 0.35rem 1rem; margin: 0;
+}
+.review-grid dt {
+  font-weight: var(--fw-regular); color: var(--text-subtle);
+  font-size: var(--fs-sm);
+}
+.review-grid dd {
+  margin: 0; font-weight: var(--fw-semibold); color: var(--text);
+  font-size: var(--fs-sm);
+}
+.review-derived {
+  font-weight: var(--fw-regular); color: var(--text-subtle); font-size: var(--fs-xs);
+}
+.review-sec-label {
+  font-size: var(--fs-xs); font-weight: var(--fw-semibold); text-transform: uppercase;
+  letter-spacing: 0.06em; color: var(--text-muted);
+  margin-bottom: var(--space-2); padding-top: var(--space-2);
+  border-top: 1px dashed var(--border);
+}
+.review-env { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.review-chip {
+  display: inline-flex; align-items: baseline; gap: 0.35rem;
+  background: var(--surface-sunken); border: 1px solid var(--border);
+  border-radius: var(--radius-sm); padding: 0.2rem 0.55rem;
+}
+.review-chip .rc-lbl { font-size: var(--fs-xs); color: var(--text-muted); }
+.review-chip .rc-val { font-size: var(--fs-sm); font-weight: var(--fw-semibold); color: var(--text); }
+.review-status { list-style: none; margin: 0; padding: 0; }
+.review-status li {
+  display: flex; gap: var(--space-2); align-items: flex-start;
+  font-size: var(--fs-sm); line-height: 1.35; margin-bottom: var(--space-1);
+}
+.review-status li:last-child { margin-bottom: 0; }
+.review-status li.ok   { color: var(--success-fg); }
+.review-status li.warn { color: var(--warning-fg); }
+.review-status .rs-detail {
+  display: block; font-size: var(--fs-xs); color: var(--text-muted);
+  font-weight: var(--fw-regular);
+}
+@media (max-width: 575.98px) {
+  .review-grid { grid-template-columns: 1fr; gap: 0.1rem; }
+  .review-grid dd { margin-bottom: var(--space-2); }
+}
+
+
+/* ══════════════════════════════════════════════════════════════════════════
+   Information Popover system (contextual help).
+   One reusable floating panel + the two anchor affordances. Presentation only:
+   the content comes from /api/help. Tokens only — no new colour values.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+/* ---- Anchor affordances ---- */
+.help-term {
+  border-bottom: 1px dotted var(--text-subtle);
+  cursor: help;
+}
+.help-term:focus-visible { outline: 2px solid var(--green-mid, #198754); outline-offset: 2px; }
+.help-dot {
+  display: inline-block; cursor: help; color: var(--text-subtle);
+  font-size: 0.78em; line-height: 1; vertical-align: baseline;
+  margin-left: 0.25rem; opacity: 0.75;
+}
+.help-dot:hover, .help-dot:focus-visible { opacity: 1; color: var(--info-fg); }
+.help-dot:focus-visible { outline: 2px solid var(--green-mid, #198754); outline-offset: 2px; border-radius: 50%; }
+[data-help][data-help-open] { text-decoration-color: var(--info-fg); }
+
+/* ---- The single popover ---- */
+.info-pop {
+  position: absolute; z-index: 1080; top: 0; left: 0;
+  width: max-content; max-width: min(20rem, calc(100vw - 1rem));
+  background: #fff; color: var(--text);
+  border: 1px solid var(--border); border-radius: var(--radius-md);
+  box-shadow: 0 8px 24px rgba(16, 24, 32, 0.14);
+  padding: var(--space-3) var(--space-3) var(--space-2);
+  font-size: var(--fs-sm); line-height: 1.45;
+  max-height: min(22rem, 70vh); overflow-y: auto;
+  opacity: 0; visibility: hidden; transform: translateY(-4px);
+  transition: opacity 160ms ease, transform 160ms ease, visibility 160ms;
+  pointer-events: none;
+}
+.info-pop.is-open { opacity: 1; visibility: visible; transform: translateY(0); pointer-events: auto; }
+.info-pop.is-above { transform: translateY(4px); }
+.info-pop.is-above.is-open { transform: translateY(0); }
+
+.info-pop-eyebrow {
+  font-size: var(--fs-xs); font-weight: var(--fw-semibold); text-transform: uppercase;
+  letter-spacing: 0.05em; color: var(--text-muted); margin-bottom: 0.15rem;
+}
+.info-pop-title { font-size: var(--fs-body); font-weight: var(--fw-bold); line-height: 1.25; }
+.info-pop-sub { font-size: var(--fs-xs); color: var(--text-subtle); font-style: italic; }
+.info-pop-head { margin-bottom: var(--space-2); }
+.info-pop-desc { margin: 0 0 var(--space-2); color: var(--text); }
+.info-pop-block { margin-bottom: var(--space-2); }
+.info-pop-block:last-of-type { margin-bottom: 0; }
+.info-pop-label {
+  font-size: var(--fs-xs); font-weight: var(--fw-semibold);
+  color: var(--text-muted); margin-bottom: 0.15rem;
+}
+.info-pop-block ul { margin: 0; padding-left: 1.05rem; }
+.info-pop-block li { margin-bottom: 0.1rem; }
+.info-pop-block p { margin: 0; color: var(--text-muted); }
+.info-pop-note {
+  margin-top: var(--space-2); padding-top: var(--space-2);
+  border-top: 1px dashed var(--border);
+  font-size: var(--fs-xs); color: var(--text-subtle);
+}
+
+/* ---- Mobile: bottom sheet instead of a cramped floating box ---- */
+.info-pop-backdrop {
+  position: fixed; inset: 0; z-index: 1079; background: rgba(16, 24, 32, 0.32);
+  opacity: 0; visibility: hidden; transition: opacity 160ms ease, visibility 160ms;
+}
+.info-pop-backdrop.is-open { opacity: 1; visibility: visible; }
+.info-pop.info-pop-sheet {
+  position: fixed; top: auto !important; left: 0 !important; right: 0; bottom: 0;
+  width: auto; max-width: none;
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+  border-bottom: 0; transform: translateY(100%);
+  padding-bottom: calc(var(--space-4) + env(safe-area-inset-bottom, 0px));
+  max-height: 72vh;
+  box-shadow: 0 -8px 28px rgba(16, 24, 32, 0.2);
+}
+.info-pop.info-pop-sheet.is-open { transform: translateY(0); }
+.info-pop.info-pop-sheet .info-pop-head::before {
+  content: ''; display: block; width: 2.25rem; height: 0.25rem; margin: 0 auto var(--space-3);
+  border-radius: 999px; background: var(--border);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .info-pop, .info-pop-backdrop { transition: none; }
+  .info-pop, .info-pop.is-above { transform: none; }
+  .info-pop.info-pop-sheet { transform: none; }
+}
+
+/* ============================================================================
+ * Forecast Model Management (/admin/forecast)
+ * Presentation only — reuses the existing .eda-* section system; these classes
+ * cover the four-stage workflow strip, the crop summary cards and the
+ * readiness check list.
+ * ========================================================================== */
+.fm-stages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .75rem;
+}
+.fm-stage {
+  display: flex;
+  align-items: flex-start;
+  gap: .5rem;
+  flex: 1 1 200px;
+  padding: .6rem .75rem;
+  border: 1px solid var(--bs-border-color, #dee2e6);
+  border-radius: .5rem;
+  background: #fff;
+  font-size: .875rem;
+}
+.fm-stage.is-done {
+  border-color: #198754;
+  background: rgba(25, 135, 84, .06);
+}
+.fm-stage-num {
+  flex: 0 0 auto;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+  background: #198754;
+  color: #fff;
+  font-size: .8rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.fm-card .fm-dl dt { font-weight: 400; }
+.fm-card .fm-dl dd { margin-bottom: .15rem; }
+.fm-checks { margin: 0; }
+.fm-check { padding: .35rem 0; border-bottom: 1px solid rgba(0, 0, 0, .05); }
+.fm-check:last-child { border-bottom: 0; }

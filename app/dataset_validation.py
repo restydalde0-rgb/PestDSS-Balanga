@@ -1,0 +1,365 @@
+"""Dataset validation, cleaning, and preparation engine.
+
+This module owns the *value-level* rules for the managed datasets. It reuses the
+project's existing feature logic and NEVER duplicates a transform:
+
+  * ``feature_engineering``  — shared classifiers + the Rice feature pipeline
+    (``run_feature_engineering`` regenerates ``features.csv`` and the encoder
+    artifacts, exactly as the CRISP-DM pipeline does).
+  * ``build_crop_datasets``  — the per-crop growth-stage encodings
+    (``MANGO_STAGES`` / ``EGGPLANT_STAGES``).
+  * ``pest_taxonomy``        — the canonical Crop -> {Pest, Disease} vocabulary.
+  * ``data_preprocessing``   — the month-name -> integer map.
+
+Separation of concerns: ``app.datasets`` owns the column contract, backups and
+atomic file writes; this module only receives an already schema-checked
+DataFrame and returns cleaned / rejected rows plus a prepared (feature-derived)
+frame. That keeps the two modules free of a circular import.
+
+Public API
+  clean_and_validate(key, df) -> (clean_df, rejected_df, summary)
+  prepare(key, clean_df)      -> prepared_df   (final on-disk column shape)
+  SELF_PERSISTS               -> keys whose prepare() also writes model artifacts
+"""
+import os
+import sys
+import time
+from difflib import get_close_matches
+
+import pandas as pd
+
+# The feature modules live under src/. app.routes adds this too, but this module
+# may be imported (via app.datasets) before app.routes runs, so ensure it here.
+_SRC = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'src')
+if _SRC not in sys.path:
+    sys.path.insert(0, _SRC)
+
+import feature_engineering as fe                      # noqa: E402
+from build_crop_datasets import MANGO_STAGES, EGGPLANT_STAGES  # noqa: E402
+from pest_taxonomy import CROP_OUTBREAKS              # noqa: E402
+from data_preprocessing import MONTH_MAP             # noqa: E402
+
+
+# ── Per-dataset metadata ─────────────────────────────────────────────────────
+
+# Crop label carried by each managed training dataset.
+CROP_OF = {'rice': 'Rice', 'mango': 'Mango', 'eggplant': 'Eggplant'}
+
+# Growth-stage vocabulary per crop (reused, not redefined).
+STAGE_MAP_OF = {
+    'rice':     fe.GROWTH_STAGE_ORDER,
+    'mango':    MANGO_STAGES,
+    'eggplant': EGGPLANT_STAGES,
+}
+
+# Columns that are DERIVED from base inputs. Their uploaded values are ignored
+# (re-derived in prepare()), so they are never value-validated.
+DERIVED_COLS = {
+    'rice':     {'temp_range', 'humidity_risk', 'season', 'growth_stage_enc',
+                 'pest_label'},
+    'mango':    {'temp_range', 'humidity_risk', 'season', 'growth_stage_enc'},
+    'eggplant': {'temp_range', 'humidity_risk', 'season', 'growth_stage_enc'},
+    'weather':  set(),
+}
+
+# Provenance / bookkeeping columns: kept verbatim, never invented, not required.
+PROVENANCE_COLS = {'is_real', 'source', 'label_source', 'synthetic_reason',
+                   'generation_method'}
+
+# Numeric bounds: column -> (low, high or None, human description). Shared across
+# the crop datasets; the weather dataset uses its own subset below.
+_CROP_NUMERIC = {
+    'Year':          (1900, 2200, 'a 4-digit year'),
+    'Month':         (1, 12, 'a month from 1 to 12'),
+    'temp':          (0, 60, 'temperature in °C'),
+    'tempmax':       (0, 65, 'max temperature in °C'),
+    'tempmin':       (-5, 60, 'min temperature in °C'),
+    'humidity':      (0, 100, 'relative humidity 0–100%'),
+    'rainfall':      (0, None, 'non-negative rainfall (mm)'),
+    'Area_Affected': (0, None, 'a non-negative area'),
+}
+
+# The auxiliary Weather Data.csv (Visual Crossing export) is in FAHRENHEIT, unlike
+# the Celsius training data — so temperature bounds are deliberately wide enough to
+# accept °F while still catching corrupt values. Weather feeds analytics only.
+_WEATHER_NUMERIC = {
+    'tempmax':  (0, 140, 'max temperature'),
+    'tempmin':  (0, 120, 'min temperature'),
+    'temp':     (0, 130, 'temperature'),
+    'humidity': (0, 100, 'relative humidity 0–100%'),
+    'precip':   (0, None, 'non-negative precipitation'),
+}
+
+# Numeric columns that may legitimately be blank on some rows (not required).
+#   * Area_Affected — only the real anchor rows in the crop datasets carry it;
+#     synthetic observation rows have none, so a blank must not be rejected.
+#   * Every weather numeric is optional (analytics-only; only datetime is required).
+OPTIONAL_NUMERIC = {'Area_Affected'}
+
+# prepare() for these keys writes model artifacts to disk as a side effect
+# (Rice re-runs feature engineering, which regenerates the encoder .pkl files).
+SELF_PERSISTS = {'rice'}
+
+
+def valid_pests(key):
+    """Canonical Pest/Disease names accepted for a crop dataset."""
+    groups = CROP_OUTBREAKS.get(CROP_OF.get(key, ''), {})
+    names = []
+    for lst in groups.values():
+        names.extend(lst)
+    return names
+
+
+# ── Cleaning helpers ─────────────────────────────────────────────────────────
+
+def _canonical(value, choices):
+    """Case-insensitive match of a stripped string to a canonical choice.
+    Returns the canonical spelling, or None if there is no exact (case-folded)
+    match."""
+    v = str(value).strip()
+    low = {c.lower(): c for c in choices}
+    return low.get(v.lower())
+
+
+def _suggest(value, choices):
+    m = get_close_matches(str(value).strip(), list(choices), n=1, cutoff=0.6)
+    return f'did you mean "{m[0]}"?' if m else ''
+
+
+# ── Validation + cleaning ────────────────────────────────────────────────────
+
+def clean_and_validate(key, df):
+    """Clean an already schema-checked DataFrame and split it into rows that
+    pass validation and rows that must be rejected.
+
+    Returns (clean_df, rejected_df, summary). ``clean_df`` keeps the SAME column
+    set/order as the input (derived columns are re-computed later in prepare()).
+    ``rejected_df`` prepends ``_row_number`` / ``_reason`` / ``_suggestion``.
+    """
+    started = time.time()
+    df = df.reset_index(drop=True)
+    n_uploaded = len(df)
+    is_weather = key == 'weather'
+    numeric = _WEATHER_NUMERIC if is_weather else _CROP_NUMERIC
+    derived = DERIVED_COLS.get(key, set())
+    stage_map = STAGE_MAP_OF.get(key)
+    pests = None if is_weather else valid_pests(key)
+
+    original = df.copy()                       # to detect per-row corrections
+    work = df.copy()
+
+    # 1) Trim whitespace on every text cell.
+    for c in work.columns:
+        if work[c].dtype == object:
+            work[c] = work[c].map(lambda x: x.strip() if isinstance(x, str) else x)
+
+    # 2) Month name -> integer (crop datasets only).
+    if 'Month' in work.columns and not is_weather:
+        if not pd.api.types.is_numeric_dtype(work['Month']):
+            work['Month'] = work['Month'].map(
+                lambda x: MONTH_MAP.get(str(x).strip().title(), x))
+
+    # 3) Canonicalise categorical labels (case-insensitive) where possible.
+    if not is_weather:
+        if 'Pest' in work.columns:
+            work['Pest'] = work['Pest'].map(
+                lambda x: _canonical(x, pests) or x)
+        if 'Growth_Stage' in work.columns and stage_map:
+            work['Growth_Stage'] = work['Growth_Stage'].map(
+                lambda x: _canonical(x, stage_map.keys()) or x)
+        if 'Crop' in work.columns:
+            work['Crop'] = work['Crop'].map(
+                lambda x: _canonical(x, [CROP_OF[key]]) or x)
+
+    # 4) Coerce numeric columns (invalid -> NaN, caught in validation).
+    for c in numeric:
+        if c in work.columns:
+            work[c] = pd.to_numeric(work[c], errors='coerce')
+
+    # ── Per-row validation ──
+    reasons, suggestions, corrected = [], [], []
+    for i in range(len(work)):
+        row = work.iloc[i]
+        errs, sugg = [], []
+
+        # numeric bounds + emptiness
+        for c, (lo, hi, desc) in numeric.items():
+            if c not in work.columns:
+                continue
+            optional = is_weather or c in OPTIONAL_NUMERIC
+            val = row[c]
+            if pd.isna(val):
+                if not optional:
+                    errs.append(f'{c} is missing or not a number ({desc})')
+                continue
+            if lo is not None and val < lo:
+                errs.append(f'{c}={val} below minimum ({desc})')
+            if hi is not None and val > hi:
+                errs.append(f'{c}={val} above maximum ({desc})')
+
+        # cross-field temperature sanity
+        if {'tempmax', 'tempmin'}.issubset(work.columns):
+            tx, tn = row.get('tempmax'), row.get('tempmin')
+            if pd.notna(tx) and pd.notna(tn) and tx < tn:
+                errs.append(f'tempmax ({tx}) is below tempmin ({tn})')
+                sugg.append('swap tempmax and tempmin')
+
+        if not is_weather:
+            # severity ∈ {0,1,2}
+            if 'severity' in work.columns:
+                sv = pd.to_numeric(pd.Series([row.get('severity')]),
+                                   errors='coerce').iloc[0]
+                if pd.isna(sv) or int(sv) not in (0, 1, 2):
+                    errs.append(f'severity={row.get("severity")!r} is not 0, 1 or 2')
+            # Pest in taxonomy
+            if 'Pest' in work.columns:
+                p = row.get('Pest')
+                if not str(p).strip():
+                    errs.append('Pest is empty')
+                elif p not in pests:
+                    errs.append(f'Pest "{p}" is not a known {CROP_OF[key]} '
+                                'pest/disease')
+                    sugg.append(_suggest(p, pests))
+            # Growth_Stage in crop vocabulary
+            if 'Growth_Stage' in work.columns and stage_map:
+                gs = row.get('Growth_Stage')
+                if not str(gs).strip():
+                    errs.append('Growth_Stage is empty')
+                elif gs not in stage_map:
+                    errs.append(f'Growth_Stage "{gs}" is not valid for '
+                                f'{CROP_OF[key]}')
+                    sugg.append(_suggest(gs, stage_map.keys()))
+            # Crop label must match
+            if 'Crop' in work.columns and row.get('Crop') != CROP_OF[key]:
+                errs.append(f'Crop "{row.get("Crop")}" must be {CROP_OF[key]}')
+        else:
+            # weather: datetime must be present and parseable
+            if 'datetime' in work.columns:
+                dtv = row.get('datetime')
+                if not str(dtv).strip() or pd.isna(
+                        pd.to_datetime(dtv, errors='coerce')):
+                    errs.append(f'datetime "{dtv}" is empty or unparseable')
+
+        reasons.append('; '.join(errs))
+        suggestions.append('; '.join(s for s in sugg if s))
+
+        # a row is "corrected" if cleaning changed any cell but it still passed
+        changed = not original.iloc[i].astype(str).equals(
+            work.iloc[i].astype(str))
+        corrected.append(changed and not errs)
+
+    work = work.reset_index(drop=True)
+    reasons = pd.Series(reasons)
+    bad_mask = reasons.str.len() > 0
+
+    rejected = original[bad_mask.values].copy()
+    if len(rejected):
+        rejected.insert(0, '_suggestion',
+                        pd.Series(suggestions)[bad_mask.values].values)
+        rejected.insert(0, '_reason', reasons[bad_mask.values].values)
+        # 1-based data row number as it appeared in the uploaded CSV
+        rejected.insert(0, '_row_number',
+                        [i + 2 for i in original.index[bad_mask.values]])
+
+    clean = work[~bad_mask.values].copy()
+    n_before_dedup = len(clean)
+    clean = clean.drop_duplicates().reset_index(drop=True)
+    duplicates_removed = n_before_dedup - len(clean)
+    rows_corrected = int(sum(c for c, b in zip(corrected, ~bad_mask.values) if b))
+
+    summary = {
+        'uploaded_rows':      n_uploaded,
+        'valid_rows':         n_before_dedup,
+        'rows_corrected':     rows_corrected,
+        'duplicates_removed': duplicates_removed,
+        'rows_rejected':      int(bad_mask.sum()),
+        'final_row_count':    len(clean),
+        'columns':            len(clean.columns),
+        'processing_seconds': round(time.time() - started, 2),
+    }
+    return clean, rejected, summary
+
+
+# ── Preparation (feature derivation) ─────────────────────────────────────────
+
+def prepare(key, clean_df):
+    """Return the final on-disk DataFrame for a dataset, re-deriving every
+    engineered column from the (validated) base columns so the file is always
+    internally consistent and matches how the model is trained.
+
+    * Rice     -> reuse feature_engineering.run_feature_engineering, which also
+                  regenerates the encoder artifacts (severity_thresholds.pkl,
+                  pest_label_map.pkl, pest_categories.pkl). Rice is therefore in
+                  SELF_PERSISTS: it writes features.csv + artifacts itself; the
+                  caller still re-writes features.csv atomically for uniformity.
+    * Mango /
+      Eggplant -> re-derive temp_range / humidity_risk / season /
+                  growth_stage_enc with the shared classifiers + crop stage map;
+                  severity and Pest are kept as validated (severity is a causal
+                  target; crop pest_label is built inside train_crop_rf).
+    * Weather  -> identity (already the final artifact).
+    """
+    if key == 'rice':
+        # Full reuse of the Rice feature pipeline (no duplicated transform).
+        return fe.run_feature_engineering(clean_df.copy())
+
+    if key in ('mango', 'eggplant'):
+        df = clean_df.copy()
+        stage_map = STAGE_MAP_OF[key]
+        df['temp_range'] = (pd.to_numeric(df['tempmax'], errors='coerce')
+                            - pd.to_numeric(df['tempmin'], errors='coerce'))
+        df['humidity_risk'] = pd.to_numeric(df['humidity'], errors='coerce') \
+            .map(fe.classify_humidity)
+        df['season'] = pd.to_numeric(df['Month'], errors='coerce').astype(int) \
+            .map(fe.classify_season)
+        df['growth_stage_enc'] = df['Growth_Stage'].map(
+            lambda s: stage_map.get(s, 0))
+        return df
+
+    # weather (and any other) — already final
+    return clean_df.copy()
+
+
+def prepare_row(key, row):
+    """Re-derive the engineered columns of a SINGLE record (used by the
+    record-level add/edit forms) without touching any model artifact.
+
+    Uses the same shared classifiers as the batch path. For Rice, ``pest_label``
+    is looked up in the encoder map the pipeline already saved (Pest values are
+    validated against the known taxonomy, so the lookup always resolves); the
+    map is left untouched — it is only regenerated by a full feature-engineering
+    run during a bulk Prepare.
+    """
+    row = dict(row)
+    if key == 'weather':
+        return row
+
+    def _num(v):
+        try:
+            return float(v)
+        except (TypeError, ValueError):
+            return None
+
+    tx, tn = _num(row.get('tempmax')), _num(row.get('tempmin'))
+    if tx is not None and tn is not None:
+        row['temp_range'] = round(tx - tn, 2)
+    hum = _num(row.get('humidity'))
+    if hum is not None:
+        row['humidity_risk'] = fe.classify_humidity(hum)
+    month = _num(row.get('Month'))
+    if month is not None:
+        row['season'] = fe.classify_season(int(month))
+    stage_map = STAGE_MAP_OF.get(key, {})
+    row['growth_stage_enc'] = stage_map.get(row.get('Growth_Stage'), 0)
+
+    if key == 'rice':
+        try:
+            import joblib
+            pmap = joblib.load(os.path.join(
+                os.path.dirname(os.path.dirname(__file__)),
+                'models', 'pest_label_map.pkl'))
+            if row.get('Pest') in pmap:
+                row['pest_label'] = int(pmap[row['Pest']])
+        except Exception:                               # noqa: BLE001
+            pass
+    return row

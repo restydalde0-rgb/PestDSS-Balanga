@@ -1,0 +1,1670 @@
+"""
+routes.py
+---------
+Flask route definitions for the Pest DSS web application.
+Prediction backends (see verification in PROJECT_STATUS.md):
+  * Rice     — Machine Learning, Decision Tree   (predict.py)
+  * Mango    — Machine Learning, Random Forest    (predict_crops.predict_mango_ml)
+  * Eggplant — Machine Learning, Random Forest    (predict_crops.predict_eggplant_ml)
+Mango/Eggplant degrade gracefully to the rule-based expert system (rule_based.py)
+if a model cannot be loaded or a prediction fails.
+Plus a Crop Intelligence module (Rice, Mango, Eggplant) from official Balanga City records.
+"""
+
+import os
+import sys
+import json
+import sqlite3
+from datetime import datetime
+
+import joblib
+import pandas as pd
+from flask import (Blueprint, g, jsonify, redirect, render_template,
+                   request, session, url_for)
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src'))
+
+from predict       import predict as rice_predict, GROWTH_STAGE_ORDER, SEVERITY_LABELS
+from predict_crops  import predict_mango_ml, predict_eggplant_ml
+from pest_taxonomy  import attach_outbreak_type, crop_outbreaks  # factual Pest/Disease taxonomy (NOT prediction logic)
+import analytics  # descriptive trends + demonstration forecasting (separate module)
+# Optional weather PRE-FILL for the Predict form. Convenience + provenance only —
+# it fills editable inputs and never participates in the ML pipeline.
+from app import weather_service
+# Post-inference transparency metadata (which engine / model version answered).
+# Read-only and derived after the fact — it never reaches a model.
+from app import model_metadata
+
+main = Blueprint('main', __name__)
+
+
+@main.before_request
+def _require_login():
+    """Every DSS page requires a signed-in account (any role).
+
+    API endpoints answer with JSON 401 instead of an HTML redirect so
+    client-side fetch() callers can handle expiry cleanly.
+    """
+    if g.get('user') is not None:
+        return None
+    if request.path.startswith('/api/'):
+        return jsonify({'status': 'error',
+                        'message': 'Authentication required'}), 401
+    return redirect(url_for('auth.login', next=request.path))
+
+
+BASE_DIR      = os.path.dirname(os.path.dirname(__file__))
+MODELS_DIR    = os.path.join(BASE_DIR, 'models')
+PROCESSED_DIR = os.path.join(BASE_DIR, 'data', 'processed')
+DB_PATH       = os.path.join(BASE_DIR, 'predictions.db')
+
+MONTH_NAMES = [
+    '', 'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December'
+]
+
+BARANGAYS = [
+    'Tenejero', 'Ibayo', 'Cupang Proper', 'Bagong Silang', 'San Jose',
+    'Camacho', 'Central', 'Tortugas', 'Puerto Rivas Ibaba', 'Puerto Rivas Itaas',
+]
+
+CROP_TYPES = ['Rice', 'Mango', 'Eggplant']
+
+GROWTH_STAGES_BY_CROP = {
+    'Rice':     ['Vegetative', 'Tillering', 'Booting', 'Heading', 'Flowering', 'Ripening'],
+    'Mango':    ['Vegetative', 'Flowering', 'Fruiting', 'Harvesting'],
+    'Eggplant': ['Transplanting', 'Vegetative', 'Flowering', 'Fruiting', 'Harvesting'],
+}
+
+# ── PAGASA monthly climate normals — City of Balanga (official PAGASA data) ───
+# Source: PAGASA CLIMAP, City of Balanga_municipal_monthly.csv
+
+PAGASA_MONTHLY = {
+    1:  {'month': 'January',   'rainfall':   9.23, 'max_temp': 29.24, 'min_temp': 23.28, 'mean_temp': 26.26},
+    2:  {'month': 'February',  'rainfall':  10.85, 'max_temp': 30.02, 'min_temp': 23.45, 'mean_temp': 26.74},
+    3:  {'month': 'March',     'rainfall':  16.01, 'max_temp': 31.46, 'min_temp': 24.38, 'mean_temp': 27.92},
+    4:  {'month': 'April',     'rainfall':  21.85, 'max_temp': 32.72, 'min_temp': 25.76, 'mean_temp': 29.24},
+    5:  {'month': 'May',       'rainfall': 207.20, 'max_temp': 32.09, 'min_temp': 26.24, 'mean_temp': 29.17},
+    6:  {'month': 'June',      'rainfall': 464.71, 'max_temp': 30.76, 'min_temp': 25.82, 'mean_temp': 28.29},
+    7:  {'month': 'July',      'rainfall': 713.05, 'max_temp': 29.82, 'min_temp': 25.32, 'mean_temp': 27.57},
+    8:  {'month': 'August',    'rainfall': 779.87, 'max_temp': 29.29, 'min_temp': 25.31, 'mean_temp': 27.30},
+    9:  {'month': 'September', 'rainfall': 586.53, 'max_temp': 29.66, 'min_temp': 25.21, 'mean_temp': 27.43},
+    10: {'month': 'October',   'rainfall': 191.61, 'max_temp': 30.33, 'min_temp': 25.14, 'mean_temp': 27.73},
+    11: {'month': 'November',  'rainfall':  66.66, 'max_temp': 30.24, 'min_temp': 24.77, 'mean_temp': 27.50},
+    12: {'month': 'December',  'rainfall':  42.68, 'max_temp': 29.49, 'min_temp': 24.07, 'mean_temp': 26.78},
+}
+
+# ── Official Balanga City Agriculture Office outbreak records ─────────────────
+# Source: Balanga City Agriculture Office document (balanga_outbreak_records.xlsx)
+# These are REAL government records, not ML-generated data.
+
+OUTBREAK_RECORDS = {
+    'rice_stem_borer': {
+        'crop': 'Rice', 'pest': 'Stem Borer',
+        'population_threshold': '2 insects / sq.m.',
+        'typical_season': 'Wet Season',
+        'color': 'success',
+        'records': [
+            {'period': 'WS-2021', 'area_has': 31.0},
+            {'period': 'WS-2022', 'area_has': 42.0},
+            {'period': 'WS-2023', 'area_has': 26.0},
+            {'period': 'WS-2024', 'area_has': 24.0},
+            {'period': 'WS-2025', 'area_has': 15.0},
+        ],
+    },
+    'rice_bug': {
+        'crop': 'Rice', 'pest': 'Rice Bug',
+        'population_threshold': '3–4 insects / sq.m.',
+        'typical_season': 'Wet Season',
+        'color': 'success',
+        'records': [
+            {'period': 'WS-2021', 'area_has': 16.0},
+            {'period': 'WS-2022', 'area_has': 23.0},
+            {'period': 'WS-2023', 'area_has': 51.0},
+            {'period': 'WS-2024', 'area_has': 42.0},
+            {'period': 'WS-2025', 'area_has': 17.0},
+        ],
+    },
+    'eggplant_fruit_borer': {
+        'crop': 'Eggplant', 'pest': 'Fruit Borer',
+        'population_threshold': '6 larvae / plant',
+        'typical_season': 'Dry Season',
+        'color': 'purple',
+        'records': [
+            {'period': 'Jan–May 2022',       'area_has': 4.0},
+            {'period': 'Oct 2022–Jan 2023',  'area_has': 3.0},
+            {'period': 'Jan–Apr 2024',       'area_has': 6.0},
+            {'period': 'Oct 2024–Jan 2025',  'area_has': 5.0},
+        ],
+    },
+    'mango_hoppers': {
+        'crop': 'Mango', 'pest': 'Mango Hoppers',
+        'population_threshold': '51 insects / flower panicle',
+        'typical_season': 'Dry Season',
+        'color': 'warning',
+        'records': [
+            {'period': 'Nov–Dec 2021',      'area_has': 15.0},
+            {'period': 'Nov–Dec 2022',      'area_has': 18.0},
+            {'period': 'Jan–Feb 2023',      'area_has': 21.0},
+            {'period': 'Nov–Dec 2024 (A)',  'area_has': 17.0},
+            {'period': 'Nov–Dec 2024 (B)',  'area_has': 14.0},
+        ],
+    },
+}
+
+
+def _get_pagasa_advisory(month: int) -> str:
+    """Return a short PAGASA-informed seasonal advisory for the given month."""
+    d = PAGASA_MONTHLY.get(month, {})
+    if not d:
+        return ''
+    rainfall = d['rainfall']
+    month_name = d['month']
+    if rainfall >= 400:
+        return (
+            f'{month_name} is in Balanga\'s PEAK WET SEASON. '
+            f'PAGASA records show average rainfall of {rainfall} mm — '
+            'conditions strongly favor Brown Planthopper, Leaf Folder, and fungal disease outbreaks.'
+        )
+    elif rainfall >= 100:
+        return (
+            f'{month_name} has MODERATE rainfall ({rainfall} mm, PAGASA normals). '
+            'Wet season pest pressure is building. Increase field monitoring frequency.'
+        )
+    elif rainfall >= 30:
+        return (
+            f'{month_name} is transitioning between seasons ({rainfall} mm avg rainfall). '
+            'Monitor for stem borer activity and green leafhoppers (tungro vector).'
+        )
+    else:
+        return (
+            f'{month_name} is in Balanga\'s DRY SEASON ({rainfall} mm avg rainfall). '
+            'Low rainfall reduces fungal disease risk, but insect pests remain active.'
+        )
+
+
+# ── Database helpers ──────────────────────────────────────────────────────────
+
+def _get_db():
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+# ── Weather provenance (transparency metadata — NEVER a model feature) ────────
+#
+# The Predict form offers three ways to FILL the five environmental inputs:
+# type them (manual), retrieve them live (current), or load a validated
+# historical month (historical). Whichever is used, the user reviews and
+# submits the same editable fields, and the model sees only those five numbers.
+# The helpers below merely record which method was used, so a reader of the
+# History table or the thesis appendix can see where a row's numbers came from.
+
+WEATHER_MODES = ('manual', 'current', 'historical')
+
+WEATHER_SOURCE_LABELS = {
+    'manual':     'Manual Input',
+    'current':    'Visual Crossing',
+    'historical': 'Historical Dataset',
+}
+
+_RAINFALL_AGG_TYPES = ('month_to_date', 'monthly_total')
+
+# The five values a provider can pre-fill, used for the "was it edited?" diff.
+_WEATHER_VALUE_FIELDS = ('temp', 'tempmax', 'tempmin', 'humidity', 'rainfall')
+
+
+def _iso_date_or_none(value):
+    """Accept only a well-formed YYYY-MM-DD string; anything else -> None."""
+    value = (value or '').strip()
+    try:
+        return datetime.strptime(value, '%Y-%m-%d').date().isoformat()
+    except ValueError:
+        return None
+
+
+def _int_or_none(value, lo=None, hi=None):
+    try:
+        n = int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    if lo is not None and n < lo:
+        return None
+    if hi is not None and n > hi:
+        return None
+    return n
+
+
+def _weather_values_edited(form, submitted):
+    """Was any PRE-FILLED value changed before submission?
+
+    The browser posts ``weather_snapshot`` — a JSON copy of exactly what the
+    provider returned — so the flag is re-derived here from the snapshot rather
+    than trusted from the client. Returns 1, 0, or None when no snapshot is
+    available to compare against.
+    """
+    try:
+        snapshot = json.loads(form.get('weather_snapshot') or '')
+    except (TypeError, ValueError):
+        snapshot = None
+    if not isinstance(snapshot, dict) or not snapshot:
+        return None
+
+    for field in _WEATHER_VALUE_FIELDS:
+        original  = snapshot.get(field)
+        entered   = submitted.get(field)
+        if original is None:
+            # A field the provider left blank (e.g. incomplete daily rainfall)
+            # counts as edited once the user supplies a number.
+            if entered is not None:
+                return 1
+            continue
+        try:
+            if entered is None or abs(float(original) - float(entered)) > 1e-6:
+                return 1
+        except (TypeError, ValueError):
+            return 1
+    return 0
+
+
+def _build_weather_meta(form, submitted):
+    """Derive the 11 provenance columns from the submitted form.
+
+    Defensive by design: if a non-manual mode arrives without the provenance
+    that mode requires (for example the user switched to Current but never
+    pressed Get Current Weather), the row is recorded as Manual Input rather
+    than claiming a source it cannot substantiate.
+    """
+    mode = (form.get('weather_mode') or 'manual').strip().lower()
+    if mode not in WEATHER_MODES:
+        mode = 'manual'
+
+    reference_date = _iso_date_or_none(form.get('weather_reference_date'))
+    ref_year       = _int_or_none(form.get('weather_reference_year'), 1900, 2999)
+    ref_month      = _int_or_none(form.get('weather_reference_month'), 1, 12)
+
+    if mode == 'current' and not reference_date:
+        mode = 'manual'
+    if mode == 'historical' and not (ref_year and ref_month):
+        mode = 'manual'
+
+    meta = {
+        'weather_source':            WEATHER_SOURCE_LABELS[mode],
+        'weather_mode':              mode,
+        'weather_retrieved_at':      None,
+        'weather_reference_date':    None,
+        'weather_reference_year':    None,
+        'weather_reference_month':   None,
+        'weather_modified_by_user':  None,
+        'rainfall_aggregation_type': 'manual',
+        'rainfall_period_start':     None,
+        'rainfall_period_end':       None,
+        'rainfall_is_partial':       None,
+    }
+    if mode == 'manual':
+        # Nothing was pre-filled, so there is nothing to have been edited.
+        return meta
+
+    meta['weather_modified_by_user'] = _weather_values_edited(form, submitted)
+
+    if mode == 'current':
+        retrieved = (form.get('weather_retrieved_at') or '').strip()
+        agg       = (form.get('rainfall_aggregation_type') or '').strip()
+        meta.update({
+            'weather_retrieved_at':      retrieved[:40] or None,
+            'weather_reference_date':    reference_date,
+            'rainfall_aggregation_type': agg if agg in _RAINFALL_AGG_TYPES
+                                         else 'month_to_date',
+            'rainfall_period_start': _iso_date_or_none(
+                form.get('rainfall_period_start')),
+            'rainfall_period_end': _iso_date_or_none(
+                form.get('rainfall_period_end')),
+            'rainfall_is_partial':
+                1 if (form.get('rainfall_is_partial') or '') == '1' else 0,
+        })
+    else:  # historical
+        meta.update({
+            'weather_reference_year':    ref_year,
+            'weather_reference_month':   ref_month,
+            # The historical file stores real monthly totals.
+            'rainfall_aggregation_type': 'monthly_total',
+        })
+    return meta
+
+
+def _save_prediction(crop_type, barangay, month, temp, tempmax, tempmin,
+                     humidity, rainfall, growth_stage, predicted_pest, severity,
+                     confidence, predicted_by=None, weather_meta=None):
+    """Persist one prediction.
+
+    ``weather_meta`` records HOW the five environmental values reached the
+    form (typed manually, retrieved live, or loaded from the validated
+    historical file). It is transparency/audit metadata only — it played no
+    part in the prediction above and is never read back as a model feature.
+    """
+    wm = weather_meta or {}
+    conn = _get_db()
+    conn.execute("""
+        INSERT INTO predictions
+          (crop_type, barangay, month, temp, tempmax, tempmin,
+           humidity, rainfall, growth_stage, predicted_pest, severity,
+           confidence, predicted_by,
+           weather_source, weather_mode, weather_retrieved_at,
+           weather_reference_date, weather_reference_year,
+           weather_reference_month, weather_modified_by_user,
+           rainfall_aggregation_type, rainfall_period_start,
+           rainfall_period_end, rainfall_is_partial)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, (crop_type, barangay, month, temp, tempmax, tempmin,
+          humidity, rainfall, growth_stage, predicted_pest, severity,
+          confidence, predicted_by,
+          wm.get('weather_source'), wm.get('weather_mode'),
+          wm.get('weather_retrieved_at'), wm.get('weather_reference_date'),
+          wm.get('weather_reference_year'), wm.get('weather_reference_month'),
+          wm.get('weather_modified_by_user'),
+          wm.get('rainfall_aggregation_type'), wm.get('rainfall_period_start'),
+          wm.get('rainfall_period_end'), wm.get('rainfall_is_partial')))
+    conn.commit()
+    conn.close()
+
+
+def _load_db_chart_data(barangay_filter='All', crop_filter='All'):
+    conn = _get_db()
+
+    clauses, params = [], []
+    if barangay_filter and barangay_filter != 'All':
+        clauses.append('barangay = ?')
+        params.append(barangay_filter)
+    if crop_filter and crop_filter != 'All':
+        clauses.append('crop_type = ?')
+        params.append(crop_filter)
+    where = ('WHERE ' + ' AND '.join(clauses)) if clauses else ''
+
+    monthly_rows = conn.execute(
+        f'SELECT month, COUNT(*) as cnt FROM predictions {where} '
+        f'GROUP BY month ORDER BY month',
+        params
+    ).fetchall()
+
+    pest_rows = conn.execute(
+        f'SELECT predicted_pest, COUNT(*) as cnt FROM predictions {where} '
+        f'GROUP BY predicted_pest ORDER BY cnt DESC',
+        params
+    ).fetchall()
+
+    sev_rows = conn.execute(
+        f'SELECT severity, COUNT(*) as cnt FROM predictions {where} '
+        f'GROUP BY severity',
+        params
+    ).fetchall()
+
+    recent_rows = conn.execute(
+        f'SELECT * FROM predictions {where} ORDER BY created_at DESC LIMIT 10',
+        params
+    ).fetchall()
+
+    total = conn.execute(
+        f'SELECT COUNT(*) as cnt FROM predictions {where}', params
+    ).fetchone()['cnt']
+
+    conn.close()
+
+    monthly_data = {
+        'labels': [MONTH_NAMES[int(r['month'])] for r in monthly_rows],
+        'values': [r['cnt'] for r in monthly_rows],
+        'ylabel': 'Prediction Count',
+    }
+    pest_data = {
+        'labels': [r['predicted_pest'] for r in pest_rows],
+        'values': [r['cnt'] for r in pest_rows],
+    }
+    sev_order  = ['Low', 'Moderate', 'High']
+    sev_lookup = {r['severity']: r['cnt'] for r in sev_rows}
+    sev_data   = {
+        'labels': [s for s in sev_order if s in sev_lookup],
+        'values': [sev_lookup[s] for s in sev_order if s in sev_lookup],
+    }
+
+    recent = []
+    for row in recent_rows:
+        r = dict(row)
+        try:
+            r['created_at_fmt'] = datetime.fromisoformat(
+                r['created_at']
+            ).strftime('%b %d, %Y %H:%M')
+        except Exception:
+            r['created_at_fmt'] = r.get('created_at', '')
+        recent.append(r)
+
+    return monthly_data, pest_data, sev_data, recent, total
+
+
+def _load_training_chart_data():
+    """Fallback: use training CSV when the predictions DB has no records."""
+    path = os.path.join(PROCESSED_DIR, 'features.csv')
+    if not os.path.exists(path):
+        return {}, {}, {}
+
+    df = pd.read_csv(path)
+
+    monthly = df.groupby('Month')['Area_Affected'].mean().reset_index()
+    monthly_data = {
+        'labels': [MONTH_NAMES[int(m)] for m in monthly['Month']],
+        'values': [round(float(v), 2) for v in monthly['Area_Affected']],
+        'ylabel': 'Avg Area Affected (ha) — Training Data',
+    }
+
+    pest_dist = df['Pest'].value_counts().reset_index()
+    pest_dist.columns = ['pest', 'count']
+    pest_data = {
+        'labels': pest_dist['pest'].tolist(),
+        'values': pest_dist['count'].tolist(),
+    }
+
+    sev_map  = {0: 'Low', 1: 'Moderate', 2: 'High'}
+    sev_dist = df['severity'].value_counts().reset_index()
+    sev_dist.columns = ['severity', 'count']
+    sev_data = {
+        'labels': [sev_map.get(int(s), str(s)) for s in sev_dist['severity']],
+        'values': sev_dist['count'].tolist(),
+    }
+
+    return monthly_data, pest_data, sev_data
+
+
+def load_evaluation():
+    path = os.path.join(MODELS_DIR, 'evaluation_results.json')
+    if os.path.exists(path):
+        with open(path) as f:
+            return json.load(f)
+    return {}
+
+
+def load_crop_models():
+    """Compact Mango/Eggplant Random Forest metrics for the dashboard, read from
+    the evaluation report written by train_crop_rf.py. Returns {} if absent."""
+    path = os.path.join(MODELS_DIR, 'crop_models_report.json')
+    if not os.path.exists(path):
+        return {}
+    with open(path) as f:
+        rep = json.load(f)
+
+    def _m(d):
+        cv = d.get('cross_validation', {})
+        # precision/recall ARE computed by train_crop_rf.py (weighted average, the
+        # same methodology as the Rice evaluate_model.py) — surface them so the
+        # dashboard table is consistent across all crops instead of showing "—".
+        return {
+            'accuracy':  d.get('accuracy'),
+            'precision': d.get('precision'),
+            'recall':    d.get('recall'),
+            'f1':        d.get('f1_score'),
+            'cv_mean':   cv.get('mean_accuracy'),
+            'cv_std':    cv.get('std'),
+        }
+
+    out = {}
+    if 'mango' in rep:
+        out['mango_pest']     = _m(rep['mango']['pest_model'])
+        out['mango_severity'] = _m(rep['mango']['severity_model'])
+        out['mango_classes']  = rep['mango'].get('pest_classes', [])
+        out['mango_pest_fi']  = rep['mango']['pest_model'].get('feature_importance', [])
+    if 'eggplant' in rep:
+        out['eggplant_severity'] = _m(rep['eggplant']['severity_model'])
+        # Eggplant is now multi-class — surface its pest model + classes when present.
+        if 'pest_model' in rep['eggplant']:
+            out['eggplant_pest']    = _m(rep['eggplant']['pest_model'])
+            out['eggplant_classes'] = rep['eggplant'].get('pest_classes', [])
+            out['eggplant_pest_fi'] = rep['eggplant']['pest_model'].get('feature_importance', [])
+    return out
+
+
+def _build_pagasa_chart_data() -> dict:
+    """Prepare PAGASA monthly data for Chart.js rendering."""
+    months    = [PAGASA_MONTHLY[m]['month'][:3] for m in range(1, 13)]
+    rainfall  = [PAGASA_MONTHLY[m]['rainfall']  for m in range(1, 13)]
+    max_temps = [PAGASA_MONTHLY[m]['max_temp']   for m in range(1, 13)]
+    min_temps = [PAGASA_MONTHLY[m]['min_temp']   for m in range(1, 13)]
+    return {'labels': months, 'rainfall': rainfall,
+            'max_temp': max_temps, 'min_temp': min_temps}
+
+
+def _barangay_risk_summary() -> dict:
+    """Return the most recent prediction per barangay for risk visualization."""
+    conn = _get_db()
+    rows = conn.execute("""
+        SELECT p.barangay, p.crop_type, p.predicted_pest, p.severity, p.created_at
+        FROM predictions p
+        INNER JOIN (
+            SELECT barangay, MAX(id) as max_id
+            FROM predictions
+            GROUP BY barangay
+        ) latest ON p.id = latest.max_id
+        ORDER BY p.barangay
+    """).fetchall()
+    conn.close()
+    result = {}
+    for row in rows:
+        result[row['barangay']] = dict(row)
+    return result
+
+
+def _norm_bgy(name: str) -> str:
+    """Normalise a barangay name for matching DB values against GeoJSON ADM4_EN
+    (handles 'Puerto'⇄'Pto.', punctuation, spacing, casing)."""
+    s = str(name or '').lower()
+    s = s.replace('puerto', 'pto').replace('pto.', 'pto')
+    return ''.join(ch for ch in s if ch.isalnum())
+
+
+def _load_gis_barangay_names() -> list:
+    """Official barangay names from the prepared GeoJSON (single source for the
+    map + the Barangay filter). Falls back to the app BARANGAYS list if the
+    prepared layer is not present yet."""
+    path = os.path.join(BASE_DIR, 'static', 'gis', 'balanga_barangays.geojson')
+    if not os.path.exists(path):
+        return sorted(BARANGAYS)
+    try:
+        with open(path, encoding='utf-8') as f:
+            gj = json.load(f)
+        names = [ft.get('properties', {}).get('name')
+                 for ft in gj.get('features', [])]
+        return sorted(n for n in names if n)
+    except Exception:
+        return sorted(BARANGAYS)
+
+
+def get_barangays() -> list:
+    """Single source of truth for the barangay dropdowns across Predict, History
+    and Analytics: the OFFICIAL barangay names from the prepared GeoJSON (Section
+    6 — auto-populated, not hard-coded). Falls back to the legacy hard-coded list
+    only if the GeoJSON layer is missing."""
+    names = _load_gis_barangay_names()
+    return names if names else sorted(BARANGAYS)
+
+
+def _prediction_recommendation(severity: str) -> str:
+    """Plain-language, severity-based action note for the map popup / barangay
+    panel. Decision support only — derived from the logged prediction's risk."""
+    return {
+        'High':     'High risk on record — scout the affected fields now, verify against '
+                    'action thresholds, and coordinate with the Balanga City Agriculture Office.',
+        'Moderate': 'Moderate risk on record — increase scouting to weekly and prepare '
+                    'preventive measures.',
+        'Low':      'Low risk on record — maintain routine weekly monitoring.',
+    }.get(severity, 'Maintain routine field monitoring.')
+
+
+def _barangay_prediction_history() -> dict:
+    """Per-barangay LOGGED prediction history from predictions.db, keyed by the
+    official GeoJSON barangay name so the map can colour/click each polygon.
+
+    These are GENUINE recorded predictions (or empty) — never fabricated outbreak
+    statistics. Barangays with no records are simply omitted, and the UI shows an
+    explicit 'no records' message for them (academic-honesty requirement)."""
+    gis_names = _load_gis_barangay_names()
+    norm_to_gis = {_norm_bgy(n): n for n in gis_names}
+
+    conn = _get_db()
+    rows = conn.execute(
+        'SELECT barangay, crop_type, month, predicted_pest, severity, confidence, '
+        'created_at FROM predictions ORDER BY id DESC'
+    ).fetchall()
+    conn.close()
+
+    out = {}
+    for row in rows:
+        gis_name = norm_to_gis.get(_norm_bgy(row['barangay']))
+        if not gis_name:
+            continue  # logged barangay has no matching official polygon
+        try:
+            ts = datetime.fromisoformat(row['created_at']).strftime('%b %d, %Y %H:%M')
+        except Exception:
+            ts = row['created_at'] or ''
+        rec = {
+            'crop':       row['crop_type'],
+            'month':      MONTH_NAMES[int(row['month'])] if row['month'] else '—',
+            'pest':       row['predicted_pest'],
+            'severity':   row['severity'],
+            'confidence': row['confidence'],
+            'created_at': ts,
+        }
+        entry = out.setdefault(gis_name, {'predictions': [], 'count': 0})
+        entry['predictions'].append(rec)
+        entry['count'] += 1
+
+    # First row per barangay is the latest (query is id DESC); attach a derived
+    # latest summary + plain-language recommendation for the popup.
+    for name, entry in out.items():
+        latest = entry['predictions'][0]
+        entry['latest'] = latest
+        entry['recommendation'] = _prediction_recommendation(latest['severity'])
+    return out
+
+
+def _build_outbreak_summary() -> dict:
+    """Build summary stats from OUTBREAK_RECORDS for the dashboard panel."""
+    summary = {}
+    for key, rec in OUTBREAK_RECORDS.items():
+        areas = [r['area_has'] for r in rec['records']]
+        summary[key] = {
+            'crop':    rec['crop'],
+            'pest':    rec['pest'],
+            'season':  rec['typical_season'],
+            'color':   rec['color'],
+            'total_records': len(areas),
+            'total_area':    round(sum(areas), 1),
+            'peak_area':     max(areas),
+            'avg_area':      round(sum(areas) / len(areas), 1),
+            'periods':       [r['period'] for r in rec['records']],
+            'areas':         areas,
+        }
+    return summary
+
+
+def _build_dashboard_insights(pest_data, sev_data, barangay_risk, recent,
+                              using_training_data) -> dict:
+    """Compose farmer-oriented, decision-support insights for the dashboard from
+    data already loaded by the route (no model calls, no extra DB hits beyond
+    what the dashboard view already performs). Everything degrades gracefully
+    when the prediction log is empty (training-data view)."""
+    # Most active pest = top of the (count-desc) pest distribution.
+    pest_labels = (pest_data or {}).get('labels', [])
+    most_active_pest = pest_labels[0] if pest_labels else '—'
+
+    # Severity counts (Low/Moderate/High) for the immediate-recommendation logic.
+    sev_lookup = dict(zip((sev_data or {}).get('labels', []),
+                          (sev_data or {}).get('values', [])))
+    high_n = int(sev_lookup.get('High', 0))
+    mod_n  = int(sev_lookup.get('Moderate', 0))
+    low_n  = int(sev_lookup.get('Low', 0))
+
+    # Highest-risk barangay = most recent High (else Moderate) prediction.
+    rank = {'High': 3, 'Moderate': 2, 'Low': 1}
+    hi_bgy, hi_bgy_sev, hi_bgy_pest = '—', None, None
+    best = 0
+    for bgy, row in (barangay_risk or {}).items():
+        sev = row.get('severity')
+        if rank.get(sev, 0) > best:
+            best, hi_bgy, hi_bgy_sev, hi_bgy_pest = (
+                rank.get(sev, 0), bgy, sev, row.get('predicted_pest'))
+
+    # Highest-risk crop = crop with the most High/Moderate recent predictions.
+    crop_score = {}
+    for row in (recent or []):
+        crop_score[row.get('crop_type')] = crop_score.get(row.get('crop_type'), 0) + \
+            rank.get(row.get('severity'), 0)
+    hi_crop = max(crop_score, key=crop_score.get) if crop_score else '—'
+
+    if high_n:
+        rec = ('High-risk predictions are present — scout the affected fields now, '
+               'verify against action thresholds, and coordinate with the Balanga '
+               'City Agriculture Office before treating.')
+        rec_level = 'danger'
+    elif mod_n:
+        rec = ('Moderate risk detected — increase field scouting to weekly and '
+               'prepare preventive measures for the months ahead.')
+        rec_level = 'warning'
+    else:
+        rec = ('No elevated risk in the current records — maintain routine weekly '
+               'monitoring, especially as the wet season approaches.')
+        rec_level = 'success'
+
+    return {
+        'most_active_pest':   most_active_pest,
+        'highest_risk_bgy':   hi_bgy,
+        'highest_risk_bgy_sev':  hi_bgy_sev,
+        'highest_risk_bgy_pest': hi_bgy_pest,
+        'highest_risk_crop':  hi_crop,
+        # Executive metrics for the slimmed dashboard (KPI cards replace the
+        # standalone severity chart; the high-alert count drives a live KPI).
+        'severity_counts':    {'Low': low_n, 'Moderate': mod_n, 'High': high_n},
+        'active_high_alerts': high_n,
+        'recommendation':     rec,
+        'recommendation_level': rec_level,
+        'wet_season_advisory': ('Balanga’s wet season (June–November) brings '
+            '67–780 mm of rain per month (PAGASA). Official records confirm Rice '
+            'Stem Borer and Rice Bug outbreaks every wet season — prepare monitoring '
+            'and traps before June.'),
+        'using_training_data': using_training_data,
+    }
+
+
+def _build_dt_outbreak_outlook(growth_stage: str = 'Heading') -> dict:
+    """Module 3 — outbreak risk outlook from the EXISTING Decision Tree.
+
+    Surfaces the already-trained classification model (predict.py) as a 12-month
+    outlook answering, per month, "will an outbreak occur, and at what risk
+    level?". For each calendar month it feeds the monthly climatological MEAN of
+    the processed inputs (temp/humidity) into the unchanged Decision Tree,
+    holding growth stage fixed at a peak-vulnerability stage to isolate the
+    seasonal climate signal.
+
+    The classification pipeline is NOT modified or retrained — this only calls
+    predict(). Reads the dataset through analytics.load_features() so it adapts
+    to a replacement (e.g. PAGASA-based) dataset with flexible column names, and
+    falls back to PAGASA monthly normals for any weather column the dataset does
+    not carry, so the outlook stays functional with partial data.
+
+    "Will an outbreak occur?" is a presentation mapping of the model's risk
+    output: Low risk -> No, Moderate/High risk -> Yes (the risk level is shown
+    alongside so the severity is never lost).
+    """
+    from collections import Counter
+
+    df = analytics.load_features()
+    if df.empty:
+        return {'available': False}
+
+    def _month_val(sub, col, default):
+        if col in sub.columns and sub[col].notna().any():
+            return float(sub[col].mean())
+        return float(default)
+
+    sev_rank = {'Low': 1, 'Moderate': 2, 'High': 3}
+    months, pests, sev_labels, sev_values, outbreak_flags = [], [], [], [], []
+    confidences = []
+    rows = []
+    humidity_sources = set()
+    # Risk-count summary (satisfies "risk prediction count"): full month names
+    # grouped by the outlook level the EXISTING Decision Tree returns.
+    risk_groups = {'High': [], 'Moderate': [], 'Low': []}
+
+    for m in range(1, 13):
+        sub = df[df['Month'] == m]
+        if sub.empty:
+            continue
+        pg = PAGASA_MONTHLY.get(m, {})
+        temp     = _month_val(sub, 'temp',     pg.get('mean_temp', 29.0))
+        tempmax  = _month_val(sub, 'tempmax',  pg.get('max_temp', 33.0))
+        tempmin  = _month_val(sub, 'tempmin',  pg.get('min_temp', 24.0))
+        # rainfall is a first-class model feature: use the processed dataset's
+        # monthly mean, falling back to PAGASA normals so the outlook adapts to
+        # replacement/partial datasets without breaking.
+        rainfall = _month_val(sub, 'rainfall', pg.get('rainfall', 0.0))
+        # Humidity (the model's top feature) is resolved through a documented
+        # priority chain — processed dataset → weather file → climatology — so
+        # the outlook never breaks and adapts to PAGASA/external weather data.
+        humidity, h_src = analytics.resolve_monthly_humidity(m, sub)
+        humidity_sources.add(h_src)
+        try:
+            r = rice_predict(m, temp, tempmax, tempmin, humidity, rainfall, growth_stage)
+        except Exception:
+            continue
+        risk   = r['severity']
+        occurs = 'Yes' if risk in ('Moderate', 'High') else 'No'
+        # Confidence comes straight from the EXISTING model's predict_proba — no
+        # retraining. We surface the severity (risk) confidence as the headline
+        # number and keep the pest confidence alongside.
+        sev_conf  = r.get('severity_confidence')
+        pest_conf = r.get('pest_confidence')
+        months.append(MONTH_NAMES[m][:3])
+        pests.append(r['predicted_pest'])
+        sev_labels.append(risk)
+        sev_values.append(sev_rank.get(risk, 0))
+        outbreak_flags.append(occurs)
+        confidences.append(sev_conf)
+        rows.append({
+            'month':           MONTH_NAMES[m],
+            'month_abbr':      MONTH_NAMES[m][:3],
+            'pest':            r['predicted_pest'],
+            'outbreak':        occurs,
+            'risk':            risk,
+            'confidence':      sev_conf,
+            'pest_confidence': pest_conf,
+        })
+        if risk in risk_groups:
+            risk_groups[risk].append(MONTH_NAMES[m])
+
+    if not months:
+        return {'available': False}
+
+    avg_conf = round(sum(c for c in confidences if c is not None) /
+                     len([c for c in confidences if c is not None]), 1) \
+        if any(c is not None for c in confidences) else None
+
+    # Most likely outbreak pest = modal predicted pest among the months where an
+    # outbreak is flagged (fallback: modal pest across all months).
+    outbreak_pests = [r['pest'] for r in rows if r['outbreak'] == 'Yes']
+    pool = outbreak_pests or pests
+    most_likely_pest = Counter(pool).most_common(1)[0][0] if pool else '—'
+
+    return {
+        'available':       True,
+        'labels':          months,
+        'pests':           pests,
+        'sev_labels':      sev_labels,
+        'sev_values':      sev_values,
+        'outbreak_flags':  outbreak_flags,
+        'confidences':     confidences,
+        'avg_confidence':  avg_conf,
+        'rows':            rows,
+        'risk_groups':     risk_groups,
+        'risk_counts':     {k: len(v) for k, v in risk_groups.items()},
+        'outbreak_count':  len(outbreak_pests),
+        'most_likely_pest': most_likely_pest,
+        'growth_stage':    growth_stage,
+        'humidity_source': ' / '.join(sorted(humidity_sources)) if humidity_sources else '—',
+        'source': ('Existing Decision Tree (unchanged) applied to monthly '
+                   'climatological means of the processed training inputs. '
+                   'Confidence is the model\'s own predict_proba — no retraining. '
+                   'Demonstration only.'),
+    }
+
+
+def _build_risk_outlook(crop: str) -> dict:
+    """Per-crop 12-month Machine-Learning RISK OUTLOOK (Section 3) — reuses the
+    EXISTING trained models, never retrains:
+
+      * Rice     → Decision Tree   (delegates to ``_build_dt_outbreak_outlook``)
+      * Mango    → Random Forest    (predict_crops.predict_mango_ml)
+      * Eggplant → Random Forest    (predict_crops.predict_eggplant_ml)
+
+    For Mango/Eggplant it feeds each calendar month's CLIMATOLOGICAL MEAN of the
+    crop's own historical inputs (temp/humidity/rainfall …) into the unchanged
+    Random Forest, holding the growth stage at a peak-vulnerability stage to
+    isolate the seasonal climate signal — exactly the rice approach, applied to
+    the crop's own data. No model is modified; confidence is the model's own
+    predict_proba."""
+    from collections import Counter
+
+    if crop == 'Rice':
+        out = _build_dt_outbreak_outlook()
+        out['model'] = 'Decision Tree'
+        out['crop'] = 'Rice'
+        return out
+
+    predictor = predict_mango_ml if crop == 'Mango' else predict_eggplant_ml
+    stage     = 'Flowering' if crop == 'Mango' else 'Fruiting'
+
+    # Monthly climatological means from the crop's own hybrid training records.
+    recs = [r for r in analytics.build_crop_records() if r['crop'] == crop]
+    if not recs:
+        return {'available': False}
+    by_month = {}
+    for r in recs:
+        by_month.setdefault(r['month'], []).append(r)
+
+    def _avg(rows, key, default):
+        vals = [x[key] for x in rows if x.get(key) is not None]
+        return float(sum(vals) / len(vals)) if vals else float(default)
+
+    sev_rank = {'Low': 1, 'Moderate': 2, 'High': 3}
+    labels, pests, sev_labels, sev_values = [], [], [], []
+    outbreak_flags, confidences, rows = [], [], []
+    risk_groups = {'High': [], 'Moderate': [], 'Low': []}
+
+    for m in range(1, 13):
+        sub = by_month.get(m)
+        if not sub:
+            continue
+        pg = PAGASA_MONTHLY.get(m, {})
+        temp     = _avg(sub, 'temp',     pg.get('mean_temp', 29.0))
+        tempmax  = _avg(sub, 'tempmax',  pg.get('max_temp', 33.0))
+        tempmin  = _avg(sub, 'tempmin',  pg.get('min_temp', 24.0))
+        humidity = _avg(sub, 'humidity', 80.0)
+        rainfall = _avg(sub, 'rainfall', pg.get('rainfall', 0.0))
+        try:
+            res = predictor(m, temp, tempmax, tempmin, humidity, rainfall, stage)
+        except Exception:
+            continue
+        risk   = res['severity']
+        occurs = 'Yes' if risk in ('Moderate', 'High') else 'No'
+        conf   = res.get('severity_confidence')
+        labels.append(MONTH_NAMES[m][:3])
+        pests.append(res['predicted_pest'])
+        sev_labels.append(risk)
+        sev_values.append(sev_rank.get(risk, 0))
+        outbreak_flags.append(occurs)
+        confidences.append(conf)
+        rows.append({
+            'month':           MONTH_NAMES[m],
+            'month_abbr':      MONTH_NAMES[m][:3],
+            'pest':            res['predicted_pest'],
+            'outbreak':        occurs,
+            'risk':            risk,
+            'confidence':      conf,
+            'pest_confidence': res.get('pest_confidence'),
+        })
+        if risk in risk_groups:
+            risk_groups[risk].append(MONTH_NAMES[m])
+
+    if not labels:
+        return {'available': False}
+
+    confs = [c for c in confidences if c is not None]
+    avg_conf = round(sum(confs) / len(confs), 1) if confs else None
+    outbreak_pests = [r['pest'] for r in rows if r['outbreak'] == 'Yes']
+    pool = outbreak_pests or pests
+    most_likely = Counter(pool).most_common(1)[0][0] if pool else '—'
+
+    return {
+        'available':       True,
+        'model':           'Random Forest',
+        'crop':            crop,
+        'labels':          labels,
+        'pests':           pests,
+        'sev_labels':      sev_labels,
+        'sev_values':      sev_values,
+        'outbreak_flags':  outbreak_flags,
+        'confidences':     confidences,
+        'avg_confidence':  avg_conf,
+        'rows':            rows,
+        'risk_groups':     risk_groups,
+        'risk_counts':     {k: len(v) for k, v in risk_groups.items()},
+        'outbreak_count':  len(outbreak_pests),
+        'most_likely_pest': most_likely,
+        'growth_stage':    stage,
+        'source': (f'Existing {crop} Random Forest (unchanged) applied to monthly '
+                   f'climatological means of the crop\'s hybrid training inputs. '
+                   f'Confidence is the model\'s own predict_proba — no retraining.'),
+    }
+
+
+def _build_executive_summary(data: dict, dt_outlook: dict) -> dict:
+    """Compose the top-of-page executive summary from the analytics bundle and
+    the Decision-Tree outlook. Pure presentation aggregation — no model calls."""
+    cards = data.get('cards', {})
+    meta  = data.get('meta', {})
+    prov  = data.get('provenance', {})
+    dt_ok = bool(dt_outlook.get('available'))
+
+    # Forecast figures now come from the unified MONTHLY OBSERVATION FREQUENCY
+    # projection (records/month), not Area_Affected. Use the dataset's modelling
+    # crop (Rice) so the page-level summary matches the trend module's metric.
+    # Reuses the existing statistical functions — no model is trained or touched.
+    fcast = analytics.build_forecast_modules('Rice', min_end_year=2028)
+    lr    = fcast.get('lr_forecast', {})
+    sa    = fcast.get('sarima_forecast', {})
+    fmeta = fcast.get('meta', {}) or meta
+
+    # Hybrid-dataset composition for the executive summary — CANONICAL counts of the
+    # modelling/analytics table itself (matches the EDA, About page and
+    # PROJECT_STATUS): real anchors injected (is_real=1) + synthetic rows = total
+    # table. This avoids the earlier double-count (6 source records + 268 table =
+    # 274); the 268-row table already contains the 2 anchors. Pure presentation
+    # counts from the provenance bundle (no model touched).
+    n_real  = int(prov.get('n_real_anchors', 0))
+    n_synth = int(prov.get('n_synth_rows', 0))
+
+    rc = dt_outlook.get('risk_counts', {}) if dt_ok else {}
+    if rc.get('High'):
+        highest_risk = 'High'
+    elif rc.get('Moderate'):
+        highest_risk = 'Moderate'
+    elif dt_ok:
+        highest_risk = 'Low'
+    else:
+        highest_risk = '—'
+
+    if lr.get('available'):
+        peak_month, peak_val = lr.get('peak_label', '—'), lr.get('peak_value', 0)
+    elif sa.get('available'):
+        peak_month, peak_val = sa.get('peak_label', '—'), sa.get('peak_value', 0)
+    else:
+        peak_month, peak_val = '—', 0
+
+    # ── Highest Predicted Risk Month ──────────────────────────────────────────
+    # The single highest point in the whole forecast horizon (peak_month, e.g.
+    # "Aug 2028") annotated with the Decision Tree's predicted pest + risk for
+    # that calendar month — one consistent, cross-module headline finding.
+    hrm_label, hrm_pest, hrm_risk = '—', '—', '—'
+    if dt_ok and peak_month and peak_month != '—':
+        parts = peak_month.split()
+        abbr = parts[0] if parts else ''
+        for r in dt_outlook.get('rows', []):
+            if r.get('month_abbr') == abbr:
+                hrm_pest, hrm_risk = r.get('pest', '—'), r.get('risk', '—')
+                break
+        # Full month name for presentation (e.g. "August 2028").
+        _MONTH_FULL = {m[:3]: m for m in MONTH_NAMES[1:]}
+        hrm_label = (f"{_MONTH_FULL.get(abbr, abbr)} {parts[1]}"
+                     if len(parts) > 1 else _MONTH_FULL.get(abbr, abbr))
+
+    return {
+        'total_records':        cards.get('total_records', 0),
+        'ground_truth_records': n_real,
+        'synthetic_records':    n_synth,
+        'total_dataset':        n_real + n_synth,
+        'real_year_range':      prov.get('anchor_year_range', '') or prov.get('real_year_range', ''),
+        'synth_year_range':     prov.get('synth_year_range', ''),
+        'total_area':          cards.get('total_area', 0),
+        'dominant_pest':       cards.get('dominant_pest', '—'),
+        'most_likely_pest':    dt_outlook.get('most_likely_pest', '—') if dt_ok else '—',
+        # Forecast peak is now an observation-frequency value (records/month).
+        'forecast_metric':     'count',
+        'peak_forecast_month': peak_month,
+        'peak_forecast_value': peak_val,
+        'highest_risk':        highest_risk,
+        'highest_risk_month':  hrm_label,
+        'highest_risk_pest':   hrm_pest,
+        'highest_risk_level':  hrm_risk,
+        'avg_confidence':      dt_outlook.get('avg_confidence') if dt_ok else None,
+        'outbreak_months':     dt_outlook.get('outbreak_count', 0) if dt_ok else 0,
+        'forecast_horizon':    f"{fmeta.get('fcast_start', '')} – {fmeta.get('fcast_end', '')}".strip(' –'),
+        'forecast_period':     f"{fmeta.get('fcast_start', '')} – {fmeta.get('fcast_end', '')}".strip(' –'),
+        'forecast_months':     fmeta.get('fcast_months', 0),
+        # Per-year illustrative observation activity (records), not hectares.
+        'annual_area':         lr.get('fcast_annual', []) if lr.get('available') else [],
+        'highlight_years':     fmeta.get('highlight_years', []),
+        'year_range':          cards.get('year_range', ''),
+    }
+
+
+# ── Routes ────────────────────────────────────────────────────────────────────
+
+@main.route('/')
+def index():
+    return render_template('index.html')
+
+
+@main.route('/analytics')
+def analytics_view():
+    """Trends & Patterns (Module 1), Linear-Regression forecast (Module 2),
+    Decision-Tree outbreak outlook (Module 3), and SARIMA forecast (Module 4).
+    Forecasts continue chronologically from the last historical month through
+    at least December 2028, and are demonstration-only on the historical
+    dataset — kept separate from the classification pipeline."""
+    data = analytics.build_all(min_end_year=2028)
+    dt_outlook = _build_dt_outbreak_outlook()
+    executive  = _build_executive_summary(data, dt_outlook)
+
+    # ── Interactive layer (client-side filtering / GIS / insights) ────────────
+    # Unified descriptive records across all 3 crops (cached parse), the official
+    # barangay names from the prepared GeoJSON, and the GENUINE per-barangay
+    # prediction history from predictions.db. No model is touched; nothing is
+    # fabricated — barangays without records are simply absent from the history.
+    crop_records      = analytics.build_crop_records()
+    crop_provenance   = analytics.crop_provenance()
+    gis_barangays     = _load_gis_barangay_names()
+    barangay_history  = _barangay_prediction_history()
+
+    # NOTE: the approved forecast package is deliberately NOT resolved here. It
+    # is crop-dependent and the crop is a client-side filter, so the page fetches
+    # it from /api/analytics/crop-modules once the scope is known (see
+    # static/js/analytics_dashboard.js). Resolving 'Rice' server-side was dead
+    # work: no template ever referenced it.
+
+    # Pass RAW dicts; the template serialises for JS with Jinja's `| tojson`
+    # filter (autoescape-safe) and renders tables/cards server-side directly.
+    return render_template(
+        'analytics.html',
+        available=data.get('available', False),
+        cards=data.get('cards', {}),
+        meta=data.get('meta', {}),
+        provenance=data.get('provenance', {}),
+        executive=executive,
+        historical=data.get('historical', {}),
+        monthly=data.get('monthly', {}),
+        seasonal=data.get('seasonal', {}),
+        frequency=data.get('frequency', {}),
+        heatmap=data.get('heatmap', {}),
+        lr_forecast=data.get('lr_forecast', {}),
+        sarima_forecast=data.get('sarima_forecast', {}),
+        dt_outlook=dt_outlook,
+        crop_records=crop_records,
+        crop_provenance=crop_provenance,
+        gis_barangays=gis_barangays,
+        barangay_history=barangay_history,
+        # Central Crop → Outbreak Type → Specific taxonomy (single source for the
+        # filter cascade; only model-predictable classes — see pest_taxonomy.py).
+        crop_outbreaks=crop_outbreaks(),
+    )
+
+
+@main.route('/predict', methods=['GET', 'POST'])
+def predict_view():
+    result = None
+    error  = None
+
+    if request.method == 'POST':
+        try:
+            crop_type    = request.form['crop_type']
+            barangay     = request.form['barangay']
+            month        = int(request.form['month'])
+            temp         = float(request.form['temp'])
+            humidity     = float(request.form['humidity'])
+            growth_stage = request.form['growth_stage']
+            # Standardized environmental inputs — all entered manually by the user
+            # for every crop (NOT auto-filled from PAGASA climatology).
+            tempmax      = float(request.form['tempmax'])
+            tempmin      = float(request.form['tempmin'])
+            rainfall     = float(request.form['rainfall'])
+
+            if not (0 <= humidity <= 100):
+                raise ValueError('Humidity must be between 0 and 100.')
+            if tempmax < tempmin:
+                raise ValueError('Max temperature must be ≥ min temperature.')
+            if rainfall < 0:
+                raise ValueError('Rainfall must be ≥ 0 mm.')
+            if crop_type not in CROP_TYPES:
+                raise ValueError(f'Unknown crop type: {crop_type}')
+            if barangay not in get_barangays():
+                raise ValueError(f'Unknown barangay: {barangay}')
+
+            # All three crops consume the SAME user-entered environmental inputs
+            # (temp / tempmax / tempmin / humidity / rainfall / growth stage).
+            # Rice = Decision Tree (pest) + Random Forest (severity); Mango/Eggplant
+            # = Random Forest (auto rule-based fallback). rainfall is now a
+            # first-class model feature for every crop. This method string is only a
+            # FALLBACK label — the Prediction Details card reads the real algorithm
+            # of each sub-model from its live estimator (app/model_metadata.py).
+            if crop_type == 'Rice':
+                result = rice_predict(month, temp, tempmax, tempmin, humidity, rainfall, growth_stage)
+                result['method']        = 'Machine Learning (Decision Tree + Random Forest)'
+                result['model_backend'] = 'dt'
+                result['is_ml']         = True
+            elif crop_type == 'Mango':
+                # Random Forest (auto-falls back to rule-based on failure; the
+                # returned dict carries method / model_backend / is_ml itself).
+                result = predict_mango_ml(month, temp, tempmax, tempmin, humidity, rainfall, growth_stage)
+            else:
+                result = predict_eggplant_ml(month, temp, tempmax, tempmin, humidity, rainfall, growth_stage)
+
+            result['crop_type']  = crop_type
+            result['barangay']   = barangay
+            result['month_name'] = MONTH_NAMES[month]
+
+            # Annotate the MODEL-SELECTED class with its biological category
+            # (Insect Pest vs Fungal/Viral Disease) so the output aligns with the
+            # thesis title. This is static taxonomy metadata about the predicted
+            # class — it does NOT change which class was predicted or its risk.
+            attach_outbreak_type(result)
+
+            # Attach PAGASA advisory for the selected month
+            result['pagasa_advisory'] = _get_pagasa_advisory(month)
+            result['pagasa_month']    = PAGASA_MONTHLY.get(month, {})
+
+            # Compute i18n keys for client-side FIL translation of dynamic strings
+            _ADVICE_SLUG = {
+                'Brown Planthopper': 'bph',  'Rice Blast': 'blast',
+                'Stem Borer':        'sb',   'Rice Tungro': 'tungro',
+                'Leaf Folder':       'lf',   'Anthracnose': 'anthracnose',
+                'Fruit Fly':         'fruitfly', 'Mealybugs': 'mealybugs',
+                'Fruit Borer':       'eggplant',
+                # newly-added model classes (FIL keys fall back to 'generic' if absent)
+                'Bacterial Leaf Blight': 'blb', 'Powdery Mildew': 'pmildew',
+                'Sooty Mold': 'sootymold', 'Aphids': 'aphids',
+                'Bacterial Wilt': 'bwilt', 'Phomopsis Blight': 'phomopsis',
+                'Cercospora Leaf Spot': 'cercospora',
+            }
+            _pest_slug = _ADVICE_SLUG.get(result.get('predicted_pest', ''), 'generic')
+            result['advice_key']   = f"advice-{_pest_slug}-{result['severity'].lower()}"
+            result['seasonal_key'] = f"seasonal-{_pest_slug}"
+            result['pagasa_key']   = f"pagasa-adv-{month}"
+
+            # Weather PROVENANCE. Derived only AFTER the prediction above has
+            # been computed, from hidden form fields — deliberately sequenced
+            # so it is self-evident that no part of it can influence the model.
+            weather_meta = _build_weather_meta(request.form, {
+                'temp': temp, 'tempmax': tempmax, 'tempmin': tempmin,
+                'humidity': humidity, 'rainfall': rainfall,
+            })
+            result['weather_meta']  = weather_meta
+            result['weather_month_name'] = (
+                MONTH_NAMES[weather_meta['weather_reference_month']]
+                if weather_meta['weather_reference_month'] else None
+            )
+
+            # Prediction PROVENANCE. Which engine produced the result above, from
+            # which model version, against which dataset state, and which weather
+            # source filled the form — resolved from the tags the predictors
+            # themselves attached, the model registry, and the weather provenance
+            # just built. Derived LAST, after everything it describes already
+            # exists, so it cannot take part in the prediction.
+            result['prediction_details'] = model_metadata.build_prediction_details(result)
+
+            _save_prediction(
+                crop_type, barangay, month, temp, tempmax, tempmin,
+                humidity, rainfall, growth_stage,
+                result['predicted_pest'],
+                result['severity'],
+                result.get('pest_confidence'),
+                predicted_by=session.get('username'),
+                weather_meta=weather_meta,
+            )
+
+        except FileNotFoundError:
+            error = 'Rice ML models not found. Please run run_pipeline.py first.'
+        except Exception as e:
+            error = str(e)
+
+    return render_template(
+        'predict.html',
+        result=result,
+        error=error,
+        months=MONTH_NAMES[1:],
+        barangays=get_barangays(),
+        crop_types=CROP_TYPES,
+        growth_stages_by_crop=json.dumps(GROWTH_STAGES_BY_CROP),
+        # Historical reference is offered ONLY for the years that actually exist
+        # in data/raw/weather_data.csv — no extrapolation, no substitution.
+        weather_years=weather_service.available_years(),
+        # Display-only data for the pre-submit Prediction Review modal: the wet
+        # -season months and each crop's training envelope, read from the same
+        # sources the server itself uses (feature_engineering + ood_check). It
+        # is never sent to a model — see model_metadata.prediction_review_meta.
+        review_meta=model_metadata.prediction_review_meta(),
+    )
+
+
+@main.route('/dashboard')
+def dashboard():
+    barangay_filter = request.args.get('barangay', 'All')
+    crop_filter     = request.args.get('crop', 'All')
+
+    eval_data  = load_evaluation()
+    crop_models = load_crop_models()
+    monthly_data, pest_data, sev_data, recent, total_count = _load_db_chart_data(
+        barangay_filter, crop_filter
+    )
+
+    using_training_data = False
+    if total_count == 0:
+        monthly_data, pest_data, sev_data = _load_training_chart_data()
+        using_training_data = True
+        recent = []
+
+    fi_data = []
+    if eval_data and 'pest_model' in eval_data:
+        fi_data = eval_data['pest_model'].get('feature_importance', [])
+
+    # Feature importance for every crop pest model that exposes it. All three are
+    # genuinely computed by their training pipelines (Rice DecisionTree in
+    # evaluate_model.py; Mango/Eggplant RandomForest in train_crop_rf.py) — this
+    # just surfaces the values that already exist so the dashboard can offer a
+    # Rice/Mango/Eggplant selector instead of showing Rice alone.
+    fi_by_crop = {}
+    if fi_data:
+        fi_by_crop['Rice'] = fi_data
+    if crop_models.get('mango_pest_fi'):
+        fi_by_crop['Mango'] = crop_models['mango_pest_fi']
+    if crop_models.get('eggplant_pest_fi'):
+        fi_by_crop['Eggplant'] = crop_models['eggplant_pest_fi']
+
+    # Algorithm labels read LIVE from the deployed estimators (single source of
+    # truth — model_metadata.track_algorithms). Rice is a hybrid (pest Decision
+    # Tree + severity Random Forest); the crops are uniform Random Forest. The
+    # template renders these instead of hardcoded strings, so the table always
+    # matches whatever models are actually deployed.
+    algo_labels = {ck: model_metadata.track_algorithms(ck)
+                   for ck in ('rice', 'mango', 'eggplant')}
+
+    pagasa_chart_data  = _build_pagasa_chart_data()
+    outbreak_summary   = _build_outbreak_summary()
+    barangay_risk      = _barangay_risk_summary()
+    insights           = _build_dashboard_insights(
+        pest_data, sev_data, barangay_risk, recent, using_training_data
+    )
+
+    # Barangays that currently have a logged prediction, ordered by risk
+    # (High → Moderate → Low) so the worst-affected appears first. Empty
+    # barangays are rendered behind a "Show all" toggle in the template.
+    barangays_all = get_barangays()
+    _sev_rank = {'High': 3, 'Moderate': 2, 'Low': 1}
+    _with_data = [(b, barangay_risk[b]) for b in barangays_all if b in barangay_risk]
+    _with_data.sort(key=lambda t: _sev_rank.get(t[1].get('severity'), 0), reverse=True)
+    barangay_risk_sorted = [{**risk, 'barangay': b} for b, risk in _with_data]
+
+    return render_template(
+        'dashboard.html',
+        eval_data=eval_data,
+        crop_models=crop_models,
+        algo_labels=algo_labels,
+        insights=insights,
+        monthly_data=json.dumps(monthly_data),
+        pest_data=json.dumps(pest_data),
+        sev_data=json.dumps(sev_data),
+        fi_data=json.dumps(fi_data),
+        fi_by_crop=fi_by_crop,
+        recent=recent,
+        barangay_filter=barangay_filter,
+        crop_filter=crop_filter,
+        barangays=barangays_all,
+        crop_types=CROP_TYPES,
+        total_count=total_count,
+        using_training_data=using_training_data,
+        pagasa_chart_data=json.dumps(pagasa_chart_data),
+        outbreak_summary=outbreak_summary,
+        barangay_risk=barangay_risk,
+        barangay_risk_sorted=barangay_risk_sorted,
+        total_barangays=len(barangays_all),
+        outbreak_records_json=json.dumps({
+            k: {**v, 'records': v['records']}
+            for k, v in OUTBREAK_RECORDS.items()
+        }),
+    )
+
+
+@main.route('/crop-intelligence')
+def crop_intelligence():
+    """Historical Intelligence Dashboard (the reference counterpart to the
+    predictive /analytics page). Two data layers, both EXISTING and disclosed:
+
+      1. Official Balanga City Agriculture Office outbreak records (OUTBREAK_RECORDS)
+         — the authoritative, real government evidence (primary focus).
+      2. The project's documented pest/disease observation dataset, reused from the
+         analytics module (build_crop_records / crop_provenance) and grouped by the
+         factual Pest/Disease taxonomy (crop_outbreaks) — enrichment that surfaces
+         the COMPLETE documented catalog per crop (Most Active Pests/Diseases,
+         Monthly Occurrence, Seasonal Activity).
+
+    No model is loaded/trained here and nothing is fabricated — this is pure
+    descriptive reuse of data the DSS already holds, with provenance disclosed in
+    the page via per-visualization source badges."""
+    outbreak_summary = _build_outbreak_summary()
+    return render_template(
+        'crop_intelligence.html',
+        outbreak_records=OUTBREAK_RECORDS,
+        outbreak_summary=outbreak_summary,
+        pagasa_monthly=PAGASA_MONTHLY,
+        # Raw objects serialised in-template via Jinja's autoescape-safe `| tojson`
+        # (JSON data-islands) so the executable <script> stays pure JS.
+        crop_records=analytics.build_crop_records(),   # documented observation layer
+        crop_provenance=analytics.crop_provenance(),   # per-crop real/synth/total + years
+        crop_outbreaks=crop_outbreaks(),               # Crop → {Pest:[...], Disease:[...]}
+        pagasa_chart_data=_build_pagasa_chart_data(),
+    )
+
+
+@main.route('/about')
+def about():
+    return render_template('about.html')
+
+
+@main.route('/history')
+def history():
+    crop_filter     = request.args.get('crop', 'All')
+    barangay_filter = request.args.get('barangay', 'All')
+    severity_filter = request.args.get('severity', 'All')
+    page            = max(1, int(request.args.get('page', 1) or 1))
+    per_page        = 20
+
+    conn = _get_db()
+    clauses, params = [], []
+    if crop_filter != 'All':
+        clauses.append('crop_type = ?')
+        params.append(crop_filter)
+    if barangay_filter != 'All':
+        clauses.append('barangay = ?')
+        params.append(barangay_filter)
+    if severity_filter != 'All':
+        clauses.append('severity = ?')
+        params.append(severity_filter)
+    where = ('WHERE ' + ' AND '.join(clauses)) if clauses else ''
+
+    total  = conn.execute(
+        f'SELECT COUNT(*) as cnt FROM predictions {where}', params
+    ).fetchone()['cnt']
+
+    rows = conn.execute(
+        f'SELECT * FROM predictions {where} ORDER BY id DESC LIMIT ? OFFSET ?',
+        params + [per_page, (page - 1) * per_page]
+    ).fetchall()
+
+    # Quick statistics over the FULL filtered set (not just the current page).
+    sev_rows = conn.execute(
+        f'SELECT severity, COUNT(*) c FROM predictions {where} GROUP BY severity', params
+    ).fetchall()
+    sev_counts = {r['severity']: r['c'] for r in sev_rows}
+    top_pest_row = conn.execute(
+        f'SELECT predicted_pest p, COUNT(*) c FROM predictions {where} '
+        f'GROUP BY predicted_pest ORDER BY c DESC LIMIT 1', params
+    ).fetchone()
+    top_bgy_row = conn.execute(
+        f'SELECT barangay b, COUNT(*) c FROM predictions {where} '
+        f'GROUP BY barangay ORDER BY c DESC LIMIT 1', params
+    ).fetchone()
+    conn.close()
+
+    stats = {
+        'total':    total,
+        'low':      sev_counts.get('Low', 0),
+        'moderate': sev_counts.get('Moderate', 0),
+        'high':     sev_counts.get('High', 0),
+        'top_pest':     top_pest_row['p'] if top_pest_row else '—',
+        'top_barangay': top_bgy_row['b'] if top_bgy_row else '—',
+    }
+
+    records = []
+    for row in rows:
+        r = dict(row)
+        try:
+            r['created_at_fmt'] = datetime.fromisoformat(
+                r['created_at']
+            ).strftime('%b %d, %Y %H:%M')
+        except Exception:
+            r['created_at_fmt'] = r.get('created_at', '')
+        records.append(r)
+
+    total_pages = max(1, (total + per_page - 1) // per_page)
+
+    return render_template(
+        'history.html',
+        records=records,
+        total=total,
+        stats=stats,
+        page=page,
+        total_pages=total_pages,
+        per_page=per_page,
+        crop_filter=crop_filter,
+        barangay_filter=barangay_filter,
+        severity_filter=severity_filter,
+        barangays=get_barangays(),
+        crop_types=CROP_TYPES,
+        month_names=MONTH_NAMES,
+    )
+
+
+@main.route('/api/help')
+def api_help():
+    """Contextual-help registry for the Information Popover component (JSON).
+
+    Presentation only: this returns explanatory TEXT about vocabulary the system
+    already uses. It reads no prediction, touches no model and writes nothing.
+    Login is enforced by the blueprint's before_request, which answers /api/*
+    with a JSON 401 rather than an HTML redirect.
+
+    Cached client-side by ``version``, which is a hash of the content — a deploy
+    that changes any wording invalidates the cached copy automatically.
+    """
+    from app import help_registry
+
+    registry = help_registry.get_registry()
+    etag = f'"help-{registry["version"]}"'
+    if request.headers.get('If-None-Match') == etag:
+        return '', 304, {'ETag': etag, 'Cache-Control': 'private, max-age=3600'}
+
+    response = jsonify(registry)
+    response.headers['ETag'] = etag
+    response.headers['Cache-Control'] = 'private, max-age=3600'
+    return response
+
+
+@main.route('/api/weather')
+def api_weather():
+    """Weather PRE-FILL for the Predict form (login required, JSON).
+
+    Params:
+      ``mode=current``    + ``date=YYYY-MM-DD``
+      ``mode=historical`` + ``year=YYYY`` + ``month=1..12``
+      ``barangay`` is accepted and echoed back as the location of interest, but
+      Balanga is served by a single weather point — disclosed in the UI as
+      "nearest available weather data, not exact barangay-level measurements".
+
+    Always answers HTTP 200 with ``{ok: true|false, ...}`` so the browser can
+    fall back to Manual entry cleanly. This endpoint is READ-ONLY: it retrieves
+    numbers for an editable form and never runs, loads or influences a model.
+    """
+    mode = (request.args.get('mode') or '').strip().lower()
+
+    if mode == 'current':
+        payload = weather_service.get_weather(
+            'current', reference_date=request.args.get('date'))
+    elif mode == 'historical':
+        payload = weather_service.get_weather(
+            'historical',
+            year=request.args.get('year'),
+            month=request.args.get('month'))
+    else:
+        payload = {'ok': False, 'fallback': 'manual',
+                   'error': 'Unknown weather source. '
+                            'Please enter the values manually.'}
+
+    if payload.get('ok'):
+        payload['barangay'] = request.args.get('barangay') or None
+    return jsonify(payload)
+
+
+@main.route('/api/predict', methods=['POST'])
+def api_predict():
+    try:
+        data         = request.get_json()
+        crop_type    = data.get('crop_type', 'Rice')
+        barangay     = data.get('barangay', 'Central')
+        month        = int(data['month'])
+        temp         = float(data['temp'])
+        humidity     = float(data['humidity'])
+        growth_stage = data['growth_stage']
+
+        # Standardized environmental inputs — all from the caller (manual), never
+        # substituted with PAGASA climatology. rainfall is a required model feature
+        # for every crop; tempmax/tempmin fall back to temp±4 only if omitted.
+        tempmax  = float(data.get('tempmax', temp + 4))
+        tempmin  = float(data.get('tempmin', temp - 4))
+        rainfall = float(data['rainfall'])
+
+        if crop_type == 'Rice':
+            result  = rice_predict(month, temp, tempmax, tempmin, humidity, rainfall, growth_stage)
+            result['method']        = 'Machine Learning (Decision Tree + Random Forest)'
+            result['model_backend'] = 'dt'
+            result['is_ml']         = True
+        elif crop_type == 'Mango':
+            result = predict_mango_ml(month, temp, tempmax, tempmin, humidity, rainfall, growth_stage)
+        elif crop_type == 'Eggplant':
+            result = predict_eggplant_ml(month, temp, tempmax, tempmin, humidity, rainfall, growth_stage)
+        else:
+            return jsonify({'status': 'error',
+                            'message': f'Unsupported crop type: {crop_type}. Use Rice, Mango, or Eggplant.'}), 400
+
+        result['crop_type']       = crop_type
+        result['barangay']        = barangay
+        result['month_name']      = MONTH_NAMES[month]
+        result['pagasa_advisory'] = _get_pagasa_advisory(month)
+        attach_outbreak_type(result)  # factual Pest/Disease label (presentation only)
+
+        return jsonify({'status': 'success', 'result': result})
+    except Exception as e:
+        return jsonify({'status': 'error', 'message': str(e)}), 400
+
+
+@main.route('/api/analytics/crop-modules')
+def api_crop_modules():
+    """Read-only per-crop forecast + risk modules for the Analytics page (Sections
+    3/14/15). Lets the Trend Direction, Seasonal Projection and Risk Outlook follow
+    the Crop filter WITHOUT retraining or touching prediction logic — it only
+    re-runs the existing statistical functions / trained models on the selected
+    crop's own historical records. Does not write to the database.
+
+    Two scope modes:
+      * crop == 'All'  → NOTHING crop-specific is computed. The exploratory
+        projections and the ML Risk Outlook each need one crop (different
+        dataset, historical period and trained model per crop), so instead of
+        silently substituting Rice the endpoint reports requires_crop and
+        returns the per-crop approved-forecast comparison. Raw observation
+        counts from the three crop datasets are never merged.
+      * a specific crop → the previous behaviour, plus the ACTIVE APPROVED
+        package is now returned even when a Pest filter is active. It stays
+        crop-level and is labelled as such (package_scope / package_scope_label)
+        so a crop-level version can never read as pest-specific."""
+    crop = request.args.get('crop', 'All') or 'All'
+    if crop not in CROP_TYPES:
+        crop = 'All'
+    # Forecast filters (Trend & Seasonal Pattern Projection follows these via a
+    # transparent hierarchical fallback). The Risk Outlook stays crop-only because
+    # it queries the trained ML models per calendar month, not a filtered series.
+    pest     = request.args.get('pest', 'All') or 'All'
+    month    = request.args.get('month', 'All') or 'All'
+    year     = request.args.get('year', 'All') or 'All'
+    barangay = request.args.get('barangay', 'All') or 'All'
+    # Explicit broaden consent (Part 2): the client sends confirm_broaden=1 only
+    # after the user clicks [Broaden Analysis]; otherwise the Pest filter is never
+    # silently widened.
+    confirm  = str(request.args.get('confirm_broaden', '')).lower() in ('1', 'true', 'yes')
+    # Two INDEPENDENT horizons, deliberately never shared:
+    #   horizon      → which slice of the ACTIVE APPROVED package to display
+    #   exp_horizon  → how far the EXPLORATORY filtered projection runs
+    # The approved horizon is never copied into the exploratory analysis (or the
+    # reverse): they are separate analyses with separate provenance.
+    horizon  = request.args.get('horizon')
+    exp_horizon = analytics.clean_exploratory_horizon(request.args.get('exp_horizon'))
+    try:
+        from app import forecast_active
+
+        # ── Scope mode: All Crops ────────────────────────────────────────────
+        # Nothing crop-specific is computed and nothing is merged. The client
+        # renders a "select a crop" card for the exploratory projections and the
+        # ML Risk Outlook, and the approved comparison cards from `comparison`.
+        if crop == 'All':
+            requires = {
+                'available': False,
+                'requires_crop': True,
+                'reason': ('Trend Direction, Seasonal Projection and the ML Risk '
+                           'Outlook require one crop, because each crop uses a '
+                           'different dataset, historical period and trained '
+                           'model. Observation counts from different crop '
+                           'datasets are never combined.'),
+            }
+            return jsonify({
+                'status': 'success', 'crop': 'All', 'scope_mode': 'all_crops',
+                'forecast': dict(requires), 'risk_outlook': dict(requires),
+                'package': None, 'package_state': 'requires_crop',
+                'package_scope': None, 'package_scope_label': None,
+                'pest_filter_active': pest not in ('All', '', None),
+                'comparison': forecast_active.comparison_summary(),
+                'forecast_source': 'requires_crop',
+                'exploratory_note': None,
+                'exploratory_horizon': exp_horizon,
+            })
+
+        # ── Scope mode: one crop ─────────────────────────────────────────────
+        forecast = analytics.build_forecast_modules(
+            crop, pest=pest, month=month, year=year, barangay=barangay,
+            min_end_year=2028, confirm_broaden=confirm,
+            horizon_months=exp_horizon)
+        risk     = _build_risk_outlook(crop)
+
+        # ── Approved forecast package (Forecast Model Lifecycle) ─────────────
+        # The page serves the ACTIVE APPROVED version instead of re-running model
+        # selection on every request. The approved version is always CROP-LEVEL:
+        # it covers every recorded pest and disease for the crop. It is therefore
+        # still returned when a Pest filter is active — withholding it would hide
+        # the only backtested output on the page — but it is returned WITH an
+        # explicit crop-level label, and the pest-specific projection is produced
+        # separately in the exploratory section (`forecast` below, whose Broaden
+        # Analysis consent gate is untouched). A crop-level version must never be
+        # presented as pest-specific, which is what package_scope encodes.
+        package = forecast_active.get_active_package(crop, horizon=horizon)
+        pest_active = pest not in ('All', '', None)
+        payload = {'status': 'success', 'crop': crop, 'scope_mode': 'single_crop',
+                   'forecast': forecast, 'risk_outlook': risk,
+                   'package': package,
+                   'package_state': 'active' if package else 'none',
+                   'package_scope': 'crop_level' if package else None,
+                   'package_scope_label': (
+                       'Approved crop-level forecast — all recorded %s pests '
+                       'and diseases' % crop if package else None),
+                   'pest_filter_active': pest_active,
+                   'exploratory_horizon': exp_horizon,
+                   'comparison': None,
+                   'forecast_source': ('approved_package' if package
+                                       else 'live_exploratory'),
+                   'exploratory_note': (
+                       None if package else
+                       'No approved forecast version is active for this scope. '
+                       'The projection shown is an exploratory calculation, not '
+                       'an approved forecast version.')}
+        return jsonify(payload)
+    except Exception as e:
+        return jsonify({'status': 'error', 'message': str(e)}), 400

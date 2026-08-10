@@ -1,0 +1,652 @@
+"""Forecast Model Management — read-only page-section builder.
+
+Mirrors app/model_analysis.py: one _sNN_*() function per numbered section of the
+admin page, each returning a JSON-serialisable dict, assembled by build(track).
+
+STRICTLY READ-ONLY. It composes what app/forecast_ops.py and src/forecasting.py
+already produced (registry rows + versioned artifacts) and computes nothing that
+would change state. It never fits a model, never writes the database, and never
+touches a pest/severity classifier.
+"""
+import csv
+import io
+import json
+import os
+from datetime import datetime
+
+from app import forecast_ops as ops
+
+#: (anchor, number, icon, title) — the section registry. The template renders
+#: shells from this list and the JavaScript fills them by anchor, so adding a
+#: section means adding one tuple here and one renderer in the JS.
+ORDER = [
+    ('dataset',     1,  'bi-database',          'Forecast Dataset Status'),
+    ('series',      2,  'bi-calendar3',         'Monthly-Series Preparation'),
+    ('readiness',   3,  'bi-clipboard-check',   'Forecast Readiness'),
+    ('composition', 4,  'bi-pie-chart',         'Data Composition and Provenance'),
+    ('candidates',  5,  'bi-sliders',           'Candidate Model Configuration'),
+    ('backtest_cfg', 6, 'bi-arrow-repeat',      'Rolling Backtest Configuration'),
+    ('console',     7,  'bi-terminal',          'Live Run Console'),
+    ('comparison',  8,  'bi-bar-chart-line',    'Candidate Comparison'),
+    ('diagnostics', 9,  'bi-activity',          'Forecast Diagnostics'),
+    ('champion',    10, 'bi-trophy',            'Recommended Champion'),
+    ('approval',    11, 'bi-shield-check',      'Approval and Activation'),
+    ('active',      12, 'bi-broadcast',         'Active Forecast Summary'),
+    ('history',     13, 'bi-clock-history',     'Version History and Restore'),
+    ('limitations', 14, 'bi-exclamation-triangle', 'Limitations'),
+]
+
+#: Sections open by default. Everything else starts collapsed (progressive
+#: disclosure) — advanced configuration and raw diagnostics stay out of the way.
+DEFAULT_OPEN = ('dataset', 'readiness', 'champion', 'active')
+
+EXPORT_KINDS = ('readiness', 'comparison', 'backtest', 'diagnostics',
+                'active_summary', 'package')
+
+
+def _fmt_pct(v, dp=1):
+    return None if v is None else round(float(v) * 100.0, dp)
+
+
+def _candidate_version(track):
+    """The most recent version row, active or not — what the page reviews."""
+    return ops.latest_version(track)
+
+
+# ── Sections ──────────────────────────────────────────────────────────────────
+
+def _s1_dataset(track, latest, active, status):
+    from src import forecasting as F
+    from src import analytics
+    crop = ops.track_crop(track)
+    key = ops.dataset_key(track)
+    prov = analytics.crop_provenance().get(crop, {})
+    path = analytics.CROP_TRAINING_CSV.get(crop)
+    current_fp = ops.current_dataset_fingerprint(track)
+    active_fp = (active or {}).get('dataset_fingerprint')
+    return {
+        'available': True,
+        'crop': crop, 'track': track, 'dataset_key': key,
+        'dataset_file': os.path.basename(path or ''),
+        'dataset_exists': bool(path and os.path.exists(path)),
+        'dataset_rows': prov.get('n_total'),
+        'dataset_fingerprint': current_fp,
+        'active_fingerprint': active_fp,
+        'fingerprint_match': (None if not (current_fp and active_fp)
+                              else current_fp == active_fp),
+        'state': status['state'], 'state_tone': status['tone'],
+        'state_detail': status['detail'],
+        'scope': f'All recorded {crop} pests and diseases',
+        'target': F.TARGET_LABEL,
+        'target_note': F.TARGET_DISCLAIMER,
+        'modified': (datetime.fromtimestamp(os.path.getmtime(path))
+                     .strftime('%b %d, %Y %I:%M %p')
+                     if path and os.path.exists(path) else None),
+        'next_action': _next_action(status['state']),
+    }
+
+
+def _next_action(state):
+    return {
+        ops.S_NONE: 'Run Validate Forecast Dataset, then Fit & Backtest Candidates.',
+        ops.S_NEEDS_REVALIDATION: ('The dataset changed. Re-validate and re-run '
+                                   'Fit & Backtest, then approve and activate the '
+                                   'new candidate.'),
+        ops.S_AWAITING_APPROVAL: 'Review the candidate results, then Approve Recommended Model.',
+        ops.S_CANDIDATE_READY: 'Approved. Use Activate Selected Model to put it live.',
+        ops.S_ACTIVE: 'Nothing to do — the approved forecast is live.',
+        ops.S_BACKTEST_FAILED: 'Review the run log, correct the issue, and re-run.',
+        ops.S_ACTIVATION_FAILED: ('Activation was refused. The previous forecast is '
+                                  'still live; re-run Fit & Backtest.'),
+    }.get(state, 'Review the sections below.')
+
+
+def _s2_series(track, latest):
+    from src import forecasting as F
+    crop = ops.track_crop(track)
+    try:
+        s = F.build_series(crop)
+        facts = F.series_facts(s)
+        points = [{'month': d.strftime('%Y-%m'), 'value': int(v)}
+                  for d, v in zip(s.index, s.values)]
+    except Exception as exc:
+        return {'available': False, 'reason': f'Could not build the series: {exc}'}
+    by_month = {}
+    for d, v in zip(s.index, s.values):
+        by_month.setdefault(d.month, []).append(float(v))
+    return {
+        'available': True,
+        'facts': facts,
+        'series': points,
+        'seasonal_profile': [
+            {'month': F.MONTH_ABBR[m],
+             'mean': round(sum(by_month.get(m, [0])) / max(len(by_month.get(m, [1])), 1), 2)}
+            for m in range(1, 13)],
+        'zero_note': F.ZERO_MONTH_NOTE,
+        'method': ('Records are grouped by year and month, counted, then '
+                   'reindexed onto a complete month-start calendar. Calendar '
+                   'months with no record become a true zero.'),
+        'series_fingerprint': F.series_fingerprint(s),
+        'artifact': 'monthly_series.csv',
+    }
+
+
+def _s3_readiness(track, latest):
+    rd = ops.validate_dataset(track, write_audit=False)
+    if not rd.get('available'):
+        return {'available': False, 'reason': rd.get('reason', 'Unavailable.')}
+    return {
+        'available': True,
+        'status': rd['status'], 'reason': rd['reason'],
+        'can_backtest': rd['can_backtest'],
+        'checks': rd['checks'],
+        'checks_passed': rd['checks_passed'], 'checks_total': rd['checks_total'],
+        'warnings': rd['warnings'],
+        'facts': rd['facts'], 'scope': rd['scope'],
+        'composition_label': rd['composition_label'],
+        'dataset_fingerprint': rd['dataset_fingerprint'],
+        'series_fingerprint': rd['series_fingerprint'],
+        'field_validation': rd['field_validation'],
+        'design_preview': rd.get('design_preview'),
+        'recorded_status': (latest or {}).get('readiness_status'),
+    }
+
+
+def _s4_composition(track, latest, active):
+    from src import forecasting as F
+    from src import analytics
+    crop = ops.track_crop(track)
+    prov = analytics.crop_provenance().get(crop, {})
+    views = []
+    for comp in F.COMPOSITIONS:
+        try:
+            s = F.build_series(crop, composition=comp)
+            facts = F.series_facts(s)
+            usable = (facts['n_months'] >= F.MIN_MONTHS
+                      and facts['n_active_months'] >= F.MIN_ACTIVE_MONTHS)
+        except Exception:
+            facts, usable = F.series_facts(None), False
+        views.append({
+            'composition': comp, 'label': F.COMPOSITION_LABEL[comp],
+            'n_months': facts['n_months'],
+            'n_active_months': facts['n_active_months'],
+            'total_records': facts['total_records'],
+            'coverage': facts['coverage_label'],
+            'forecastable': usable,
+            'note': (None if usable else
+                     'Forecast unavailable: insufficient field-confirmed '
+                     'observation history.' if comp == 'real' else
+                     'Insufficient history for a statistically meaningful '
+                     'projection.'),
+        })
+    return {
+        'available': True,
+        'n_real': prov.get('n_real'), 'n_synth': prov.get('n_synth'),
+        'n_total': prov.get('n_total'),
+        'real_pct': (round(100.0 * (prov.get('n_real') or 0)
+                           / max(prov.get('n_total') or 1, 1), 2)),
+        'year_range': prov.get('year_range'),
+        'views': views,
+        'active_composition': (active or {}).get('composition'),
+        'note': ('Real anchors are field-confirmed records from the official '
+                 'outbreak dataset. Generated observations are the rule-labelled '
+                 'augmentation used to make the series modellable. No real '
+                 'observation is ever fabricated or interpolated.'),
+    }
+
+
+def _s5_candidates(track, latest):
+    from src import forecasting as F
+    return {
+        'available': True,
+        'candidates': F.list_candidates(),
+        'baseline': 'seasonal_naive',
+        'extensible_note': ('New methods (Exponential Smoothing, Poisson, '
+                            'Negative Binomial) register through the same '
+                            'interface; no page or database change is required.'),
+        'evaluated': [c['key'] for c in ((latest or {}).get('candidates') or [])],
+    }
+
+
+def _s6_backtest_cfg(track, latest):
+    from src import forecasting as F
+    crop = ops.track_crop(track)
+    try:
+        s = F.build_series(crop)
+        n = F.series_facts(s)['n_months']
+    except Exception:
+        n = 0
+    return {
+        'available': True,
+        'defaults': F.DEFAULT_BACKTEST,
+        'bounds': {k: {'min': lo, 'max': hi}
+                   for k, (lo, hi) in F.BACKTEST_BOUNDS.items()},
+        'preview': F.design_backtest(n) if n else None,
+        'recorded': (latest or {}).get('backtest_design'),
+        'scheme_note': ('Expanding-window rolling origin. The training window '
+                        'grows by one step each fold; each fold forecasts the '
+                        'next validation window and is scored against the '
+                        'actual recorded monthly frequencies.'),
+        'validation_note': ('All values are validated server-side against the '
+                            'bounds above. A configuration that could not '
+                            'produce enough valid folds is rejected with a '
+                            'reason, never silently adjusted.'),
+    }
+
+
+def _s7_console(track, latest):
+    job = ops.get_status()
+    return {
+        'available': True,
+        'running': bool(job.get('running') and job.get('track') == track),
+        'job': {k: v for k, v in job.items() if k != 'log_tail'},
+        'last_result': job.get('last_result'),
+        'log_available': bool((latest or {}).get('run_log_path')),
+        'note': ('The console streams the real run log. A run writes a new '
+                 'version directory and never overwrites an existing one.'),
+    }
+
+
+def _s8_comparison(track, latest):
+    if not latest:
+        return {'available': False,
+                'reason': 'No backtest has been run for this track yet.'}
+    metrics = latest.get('metrics') or {}
+    champ = metrics.get('champion') or {}
+    rows = champ.get('ranking') or []
+    if not rows:
+        rows = [{'key': c['key'], 'label': c.get('label'),
+                 'mase': (c.get('metrics') or {}).get('mase'),
+                 'smape': (c.get('metrics') or {}).get('smape'),
+                 'mae': (c.get('metrics') or {}).get('mae'),
+                 'rmse': (c.get('metrics') or {}).get('rmse'),
+                 'coverage80': (c.get('metrics') or {}).get('coverage80'),
+                 'coverage95': (c.get('metrics') or {}).get('coverage95'),
+                 'valid_folds': c.get('valid_folds'),
+                 'failed_folds': c.get('failed_folds')}
+                for c in (latest.get('candidates') or [])]
+    return {
+        'available': bool(rows),
+        'version_label': latest['version_label'],
+        'primary_metric': latest.get('primary_metric') or 'MASE',
+        'primary_metric_explanation': champ.get('primary_metric_explanation'),
+        'rows': rows,
+        'excluded': champ.get('excluded') or [],
+        'required_folds': champ.get('required_folds'),
+        'design': latest.get('backtest_design'),
+        'per_candidate_detail': latest.get('candidates') or [],
+        'artifact': 'candidate_comparison.csv',
+    }
+
+
+def _s9_diagnostics(track, latest):
+    if not latest:
+        return {'available': False, 'reason': 'No backtest has been run yet.'}
+    diag = latest.get('diagnostics') or {}
+    return {
+        'available': bool(diag),
+        'version_label': latest['version_label'],
+        'diagnostics': diag,
+        'validation': latest.get('validation') or {},
+        'aic_note': diag.get('aic_note'),
+        'artifact': 'diagnostics.json',
+    }
+
+
+def _s10_champion(track, latest):
+    if not latest:
+        return {'available': False,
+                'reason': 'No candidate has been fitted for this track yet.'}
+    metrics = latest.get('metrics') or {}
+    champ = metrics.get('champion') or {}
+    if not champ:
+        return {'available': False, 'reason': 'No champion was recorded.'}
+    return {
+        'available': True,
+        'version_label': latest['version_label'],
+        'champion': champ.get('champion'),
+        'champion_label': champ.get('champion_label'),
+        'reason': champ.get('reason'),
+        'runner_up': champ.get('runner_up_label') or champ.get('runner_up'),
+        'delta_text': champ.get('delta_text'),
+        'delta_mase': champ.get('delta_mase'),
+        'confidence': champ.get('confidence'),
+        'confidence_reasons': champ.get('confidence_reasons') or [],
+        'beats_baseline': champ.get('beats_baseline'),
+        'primary_metric': champ.get('primary_metric'),
+        'primary_metric_value': champ.get('primary_metric_value'),
+        'primary_metric_explanation': champ.get('primary_metric_explanation'),
+        'metrics': champ.get('metrics') or {},
+        'coverage80_pct': _fmt_pct((champ.get('metrics') or {}).get('coverage80')),
+        'coverage95_pct': _fmt_pct((champ.get('metrics') or {}).get('coverage95')),
+        'tie_rule_fired': champ.get('tie_rule_fired'),
+        'approval_note': champ.get('approval_note'),
+        'auto_activate': False,
+    }
+
+
+def _s11_approval(track, latest, active, status):
+    pending = None
+    if latest and not latest['active']:
+        pending = {
+            'id': latest['id'], 'version_label': latest['version_label'],
+            'approval_status': latest['approval_status'],
+            'activation_status': latest['activation_status'],
+            'validation_status': latest['validation_status'],
+            'champion_method': latest['champion_method'],
+            'primary_metric_value': latest['primary_metric_value'],
+            'approved_by': latest['approved_by'],
+            'approved_at': latest['approved_at'],
+            'failure_reason': latest['failure_reason'],
+            'can_approve': latest['approval_status'] == 'draft',
+            'can_activate': (latest['approval_status'] == 'approved'
+                             and not latest['active']),
+        }
+    return {
+        'available': True,
+        'state': status['state'], 'state_tone': status['tone'],
+        'pending': pending,
+        'active': ({'id': active['id'], 'version_label': active['version_label'],
+                    'champion_method': active['champion_method'],
+                    'activated_by': active['activated_by'],
+                    'activated_at': active['activated_at']} if active else None),
+        'workflow': [
+            {'step': 1, 'label': 'Validate Forecast Dataset',
+             'done': bool(latest)},
+            {'step': 2, 'label': 'Fit & Backtest Candidates',
+             'done': bool(latest)},
+            {'step': 3, 'label': 'Review Candidate Results',
+             'done': bool(latest and latest['approval_status'] != 'draft')},
+            {'step': 4, 'label': 'Approve and Activate',
+             'done': bool(active)},
+        ],
+        'rules': [
+            'Fitting a candidate never activates it.',
+            'Only an approved candidate can be activated.',
+            'Activation re-verifies the package before switching the pointer.',
+            'A failed activation retains the previously active forecast.',
+            'Every approval, activation and restore writes an audit entry.',
+        ],
+    }
+
+
+def _s12_active(track, active):
+    if not active:
+        return {'available': False,
+                'reason': 'No approved forecast is active for this crop. The '
+                          'Trends & Forecast page shows an exploratory '
+                          'projection instead.'}
+    payload = ops.read_artifact_json(active, 'forecast_output.json') or {}
+    fc = payload.get('forecast') or {}
+    current_fp = ops.current_dataset_fingerprint(track)
+    stale = bool(current_fp and active.get('dataset_fingerprint')
+                 and current_fp != active['dataset_fingerprint'])
+    return {
+        'available': True,
+        'version_label': active['version_label'],
+        'method': active['champion_method'],
+        'method_label': payload.get('method_label'),
+        'engine_version': active['engine_version'],
+        'created_at': active['created_at'], 'created_by': active['created_by'],
+        'approved_by': active['approved_by'], 'approved_at': active['approved_at'],
+        'activated_by': active['activated_by'], 'activated_at': active['activated_at'],
+        'dataset_file': active['dataset_file'],
+        'dataset_fingerprint': active['dataset_fingerprint'],
+        'current_fingerprint': current_fp,
+        'stale': stale,
+        'series_fingerprint': active['series_fingerprint'],
+        'coverage': f"{active['series_start']} – {active['series_end']}",
+        'n_months': active['n_months'], 'n_active_months': active['n_active_months'],
+        'n_zero_months': active['n_zero_months'],
+        'n_real': active['n_real'], 'n_generated': active['n_generated'],
+        'n_valid_folds': active['n_valid_folds'],
+        'primary_metric': active['primary_metric'],
+        'primary_metric_value': active['primary_metric_value'],
+        'mae': active['mae'], 'rmse': active['rmse'],
+        'smape': active['smape'], 'mase': active['mase'],
+        'coverage80_pct': _fmt_pct(active['coverage80']),
+        'coverage95_pct': _fmt_pct(active['coverage95']),
+        'confidence': active['confidence'],
+        'horizon_months': active['horizon_months'],
+        'forecast_start': active['forecast_start'], 'forecast_end': active['forecast_end'],
+        'validation_status': active['validation_status'],
+        'readiness_status': active['readiness_status'],
+        'field_validation': 'Not yet available',
+        'default_horizon': payload.get('default_horizon'),
+        'annual': (payload.get('annual') or {}).get('12'),
+        'preview': [{'label': l, 'point': p}
+                    for l, p in zip((fc.get('labels') or [])[:12],
+                                    (fc.get('point') or [])[:12])],
+    }
+
+
+def _s13_history(track):
+    versions = ops.list_versions(track, limit=50)
+    rows = []
+    for v in versions:
+        vdir = ops.version_dir(v)
+        rows.append({
+            'id': v['id'], 'version_label': v['version_label'],
+            'created_at': v['created_at'], 'created_by': v['created_by'],
+            'method': v['champion_method'],
+            'primary_metric_value': v['primary_metric_value'],
+            'n_valid_folds': v['n_valid_folds'],
+            'readiness_status': v['readiness_status'],
+            'validation_status': v['validation_status'],
+            'approval_status': v['approval_status'],
+            'activation_status': v['activation_status'],
+            'active': bool(v['active']),
+            'dataset_fingerprint': v['dataset_fingerprint'],
+            'artifacts_present': bool(vdir and os.path.isdir(vdir)),
+            'can_restore': bool(v['approval_status'] == 'approved'
+                                and not v['active']
+                                and vdir and os.path.isdir(vdir)),
+        })
+    return {
+        'available': bool(rows), 'rows': rows, 'count': len(rows),
+        'reason': (None if rows else
+                   'No forecast versions have been created for this track yet.'),
+        'note': ('Restoring a version re-verifies its package and then switches '
+                 'the active pointer. No artifact is copied or overwritten.'),
+    }
+
+
+def _s14_limitations(track, latest, active):
+    from src import forecasting as F
+    items = []
+    src_version = active or latest
+    if src_version:
+        items = src_version.get('limitations') or []
+    if not items:
+        items = [
+            'The forecast target is monthly OBSERVATION FREQUENCY (records per '
+            'month in the project dataset). It is not a count of confirmed '
+            'outbreaks, affected hectares, or actual field cases.',
+            F.BACKTEST_DISCLAIMER,
+            F.ZERO_MONTH_NOTE,
+        ]
+    return {
+        'available': True,
+        'items': items,
+        'defense_statement': F.BACKTEST_DISCLAIMER,
+        'target_disclaimer': F.TARGET_DISCLAIMER,
+        'source_version': (src_version or {}).get('version_label'),
+        'field_validation': 'Not yet available',
+    }
+
+
+# ── Assembly ──────────────────────────────────────────────────────────────────
+
+def build(track):
+    """All 14 sections for one forecast track."""
+    if not ops.valid_track(track):
+        return None
+    latest = _candidate_version(track)
+    active = ops.active_version(track)
+    status = ops.forecast_status(track)
+
+    sections = {}
+    builders = {
+        'dataset':      lambda: _s1_dataset(track, latest, active, status),
+        'series':       lambda: _s2_series(track, latest),
+        'readiness':    lambda: _s3_readiness(track, latest),
+        'composition':  lambda: _s4_composition(track, latest, active),
+        'candidates':   lambda: _s5_candidates(track, latest),
+        'backtest_cfg': lambda: _s6_backtest_cfg(track, latest),
+        'console':      lambda: _s7_console(track, latest),
+        'comparison':   lambda: _s8_comparison(track, latest),
+        'diagnostics':  lambda: _s9_diagnostics(track, latest),
+        'champion':     lambda: _s10_champion(track, latest),
+        'approval':     lambda: _s11_approval(track, latest, active, status),
+        'active':       lambda: _s12_active(track, active),
+        'history':      lambda: _s13_history(track),
+        'limitations':  lambda: _s14_limitations(track, latest, active),
+    }
+    for anchor, fn in builders.items():
+        # One failing section must never blank the whole page.
+        try:
+            sections[anchor] = fn()
+        except Exception as exc:
+            sections[anchor] = {'available': False,
+                                'reason': f'{type(exc).__name__}: {exc}'}
+
+    return {
+        'exists': True, 'track': track, 'crop': ops.track_crop(track),
+        'state': status['state'], 'state_tone': status['tone'],
+        'state_detail': status['detail'],
+        'latest_version_id': (latest or {}).get('id'),
+        'active_version_id': (active or {}).get('id'),
+        'sections': sections,
+        'generated_at': datetime.now().strftime('%b %d, %Y %I:%M:%S %p'),
+    }
+
+
+# ── Exports ───────────────────────────────────────────────────────────────────
+
+def export_report(track, kind):
+    """(filename, mimetype, text) or None. Same contract as the other engines."""
+    if not ops.valid_track(track) or kind not in EXPORT_KINDS:
+        return None
+    from src import forecasting as F
+    data = build(track)
+    if not data:
+        return None
+    s = data['sections']
+    stamp = datetime.now().strftime('%Y%m%d_%H%M')
+    crop = data['crop']
+
+    def limitations_block():
+        out = ['', '## Limitations and data composition', '']
+        for item in (s['limitations'].get('items') or []):
+            out.append(f'- {item}')
+        out += ['', f'**Defence-safe statement.** {F.BACKTEST_DISCLAIMER}', '']
+        return out
+
+    if kind == 'comparison':
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(['# ' + F.TARGET_DISCLAIMER])
+        w.writerow(['# ' + F.BACKTEST_DISCLAIMER])
+        w.writerow([])
+        w.writerow(['candidate', 'label', 'mase', 'smape_pct', 'mae', 'rmse',
+                    'coverage80', 'coverage95', 'valid_folds', 'failed_folds'])
+        for r in (s['comparison'].get('rows') or []):
+            w.writerow([r.get('key'), r.get('label'), r.get('mase'),
+                        r.get('smape'), r.get('mae'), r.get('rmse'),
+                        r.get('coverage80'), r.get('coverage95'),
+                        r.get('valid_folds'), r.get('failed_folds')])
+        return (f'{track}_candidate_comparison_{stamp}.csv', 'text/csv', buf.getvalue())
+
+    if kind == 'package':
+        payload = {'track': track, 'crop': crop, 'generated_at': data['generated_at'],
+                   'state': data['state'], 'sections': s,
+                   'target_disclaimer': F.TARGET_DISCLAIMER,
+                   'backtest_disclaimer': F.BACKTEST_DISCLAIMER}
+        return (f'{track}_forecast_package_{stamp}.json', 'application/json',
+                json.dumps(payload, indent=2, ensure_ascii=False, default=str))
+
+    lines = [f'# Forecast Report — {crop} ({track})', '',
+             f'**Generated:** {data["generated_at"]}  ',
+             f'**Forecast state:** {data["state"]}  ',
+             f'**Target:** {F.TARGET_LABEL}  ',
+             '', f'> {F.TARGET_DISCLAIMER}', '']
+
+    if kind == 'readiness':
+        r = s['readiness']
+        lines += ['## Forecast Readiness', '',
+                  f'- **Status:** {r.get("status")}',
+                  f'- **Reason:** {r.get("reason")}',
+                  f'- **Scope:** {r.get("scope")}',
+                  f'- **Composition:** {r.get("composition_label")}',
+                  f'- **Dataset fingerprint:** {r.get("dataset_fingerprint")}',
+                  f'- **Field-validation status:** {r.get("field_validation")}', '',
+                  '### Checks', '', '| Check | Result | Detail |', '|---|---|---|']
+        for c in (r.get('checks') or []):
+            lines.append(f'| {c["label"]} | {"PASS" if c["ok"] else "FAIL"} | {c["detail"]} |')
+        lines += ['', '### Warnings', '']
+        lines += ([f'- {w["text"]}' for w in (r.get('warnings') or [])]
+                  or ['- None.'])
+
+    elif kind == 'backtest':
+        c = s['comparison']
+        d = c.get('design') or {}
+        lines += ['## Rolling-origin backtest', '',
+                  f'- **Scheme:** {d.get("scheme")}',
+                  f'- **Folds:** {d.get("n_folds")}',
+                  f'- **Validation horizon:** {d.get("horizon")} months',
+                  f'- **Minimum training window:** {d.get("min_train")} months',
+                  f'- **Primary metric:** {c.get("primary_metric")}',
+                  '', f'> {c.get("primary_metric_explanation") or ""}', '',
+                  '| Candidate | MASE | sMAPE % | MAE | RMSE | 80% cov | 95% cov | Valid folds | Failed |',
+                  '|---|---|---|---|---|---|---|---|---|']
+        for r in (c.get('rows') or []):
+            lines.append(f'| {r.get("label")} | {r.get("mase")} | {r.get("smape")} | '
+                         f'{r.get("mae")} | {r.get("rmse")} | {r.get("coverage80")} | '
+                         f'{r.get("coverage95")} | {r.get("valid_folds")} | '
+                         f'{r.get("failed_folds")} |')
+        ch = s['champion']
+        if ch.get('available'):
+            lines += ['', '## Recommended champion', '',
+                      f'- **Method:** {ch.get("champion_label")}',
+                      f'- **Reason:** {ch.get("reason")}',
+                      f'- **Runner-up:** {ch.get("runner_up")}',
+                      f'- **Difference:** {ch.get("delta_text")}',
+                      f'- **Confidence:** {ch.get("confidence")}',
+                      '', '_The recommendation is not active until an '
+                      'administrator approves and activates it._']
+
+    elif kind == 'diagnostics':
+        d = s['diagnostics']
+        lines += ['## Forecast diagnostics', '']
+        if not d.get('available'):
+            lines.append(d.get('reason', 'Unavailable.'))
+        else:
+            for k, v in (d.get('diagnostics') or {}).items():
+                lines.append(f'- **{k}:** {v}')
+
+    elif kind == 'active_summary':
+        a = s['active']
+        lines += ['## Active forecast summary', '']
+        if not a.get('available'):
+            lines.append(a.get('reason', 'No active forecast.'))
+        else:
+            for label, key in (('Version', 'version_label'), ('Method', 'method'),
+                               ('Coverage', 'coverage'), ('Monthly periods', 'n_months'),
+                               ('Active months', 'n_active_months'),
+                               ('Zero-filled months', 'n_zero_months'),
+                               ('Real anchors', 'n_real'),
+                               ('Generated observations', 'n_generated'),
+                               ('Rolling folds', 'n_valid_folds'),
+                               ('MASE', 'primary_metric_value'), ('sMAPE %', 'smape'),
+                               ('MAE', 'mae'), ('RMSE', 'rmse'),
+                               ('80% coverage', 'coverage80_pct'),
+                               ('95% coverage', 'coverage95_pct'),
+                               ('Horizon (months)', 'horizon_months'),
+                               ('Validation status', 'validation_status'),
+                               ('Field validation', 'field_validation'),
+                               ('Approved by', 'approved_by'),
+                               ('Activated by', 'activated_by')):
+                lines.append(f'- **{label}:** {a.get(key)}')
+
+    lines += limitations_block()
+    return (f'{track}_{kind}_{stamp}.md', 'text/markdown', '\n'.join(lines))

@@ -1,0 +1,19 @@
+Interviewee,Question Category,Observation / Response,Related System Feature,Potential ML Value
+Farmer A,Seasonal Pest Pattern,Tag-ulan: Stem borer outbreaks causing empty rice grains; Tag-araw: drought affects rice health,Season-based prediction,High
+Farmer A,Common Pests,"Kulisap, uod, maya, kambubuli, daga are common during dry season; most pests increase during rainy season",Pest frequency analysis,High
+Farmer A,Crop Seasonal Planting,Corn planted during rainy and dry seasons; rice varieties depend on season,Crop type contextualization,Medium
+Farmer A,Insurance Feedback,Insurance support is insufficient for farmers,Recommendation / DSS insights,Low
+Farmer A,Farmer Knowledge,Most farmers already have farming knowledge but struggle with high capital,User profile context,Low
+Farmer A,Information Sources,Farmers attend technician meetings and farm seminars,Decision support awareness,Low
+Farmer A,Income Stability,Income is unstable because crop prices constantly change,Agricultural risk context,Low
+Farmer A,Technology Usage,Limited use of modern farming technologies; tractors and harvesters are commonly used,Future DSS expansion,Medium
+Farmer A,Disease Indicators,Rice leaves and grains change appearance during disease outbreaks such as tungro and stem borer damage,Symptom-based analysis,High
+Farmer A,Pesticide Usage,Different pesticides are used depending on pest type,Recommendation system,Medium
+Farmer A,Advice to Farmers,Study crop varieties carefully and work hard,Knowledge base,Low
+Farmer B,Cause of Rice Disease,"Root problems, worms, and insects commonly damage rice",Pest causation analysis,High
+Farmer B,Pesticide Usage,Uses Furodan and Symbos pesticides,Treatment recommendation,Medium
+Farmer B,Crop Type,Only rice is planted,Crop focus validation,Medium
+Farmer B,Insurance Feedback,Insurance compensation is insufficient,Agricultural impact analysis,Low
+Farmer B,Farmer Income,Farming income is unstable and often only recovers expenses,Socioeconomic context,Low
+Farmer B,Disease Indicators,Rice leaves become reddish and grains become pale or empty,Symptom detection support,High
+Farmer B,Importance of Early Prediction,Early prediction allows faster pesticide response,Decision Support System justification,High

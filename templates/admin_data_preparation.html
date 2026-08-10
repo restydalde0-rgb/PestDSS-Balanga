@@ -1,0 +1,115 @@
+{% extends "base.html" %}
+{% block title %}Data Preparation — Pest DSS{% endblock %}
+
+{# Section registry drives both the jump-nav and the section shells so the two
+   never drift. Bodies are filled by static/js/data_preparation_dashboard.js from
+   the /admin/data-preparation/<key>/data JSON. #}
+{% set prep_sections = [
+     ('overview',         1,  'bi-clipboard-data',     'Preparation Overview'),
+     ('pipeline',         2,  'bi-diagram-3',          'CRISP-DM Preparation Pipeline'),
+     ('raw_prepared',     3,  'bi-arrow-left-right',   'Raw vs Prepared'),
+     ('cleaning',         4,  'bi-eraser',             'Cleaning Actions'),
+     ('missing',          5,  'bi-question-octagon',   'Missing-Value Strategy'),
+     ('duplicates',       6,  'bi-files',              'Duplicate Handling'),
+     ('dtypes',           7,  'bi-type',               'Data-Type Conversion'),
+     ('feature_registry', 8,  'bi-magic',              'Feature Engineering Registry'),
+     ('selection',        9,  'bi-funnel',             'Feature Selection & Exclusion'),
+     ('target',           10, 'bi-bullseye',           'Target Variable Construction'),
+     ('encoding',         11, 'bi-sliders',            'Encoding & Scaling'),
+     ('preview',          12, 'bi-table',              'Prepared Dataset Preview'),
+     ('readiness',        13, 'bi-clipboard-check',    'Readiness Assessment'),
+     ('warnings',         14, 'bi-exclamation-triangle','Warnings & Limitations'),
+     ('lineage',          15, 'bi-signpost-split',     'Data Lineage & Reproducibility'),
+     ('summary',          16, 'bi-card-checklist',     'Research Summary')
+   ] %}
+
+{% set prep_open = ['overview', 'readiness', 'summary'] %}
+{% block content %}
+<div class="container py-4" id="prepRoot"
+     data-prep-datasets-url="{{ url_for('admin.datasets_page') }}"
+     data-prep-ml-url="{{ url_for('admin.ml_page') }}">
+
+  <!-- Header -->
+  <div class="mb-3 fade-rise">
+    <h2 class="fw-bold mb-1">
+      <i class="bi bi-diagram-3 text-success me-2"></i>Data Preparation <span class="text-muted fw-normal fs-5">&amp; Feature Engineering</span>
+    </h2>
+    <p class="text-muted mb-0">
+      CRISP-DM <strong>Data Preparation</strong> phase — a read-only, dynamically computed explanation of
+      how each raw dataset becomes a model-ready training table. This page changes nothing; it exposes the
+      existing pipeline.
+    </p>
+  </div>
+
+  <div class="dss-advisory mb-4 fade-rise-2">
+    <i class="bi bi-shield-check me-2"></i>
+    Every figure is recomputed live from the current file and the project's own preparation rules. To actually
+    prepare a dataset or retrain a model, use the buttons below — they open the existing, protected workflows.
+  </div>
+
+  <!-- Dataset switcher + deep-link actions -->
+  <div class="d-flex flex-wrap align-items-center gap-2 mb-3 eda-switch fade-rise-2" id="prepSwitch">
+    <span class="text-muted small me-1"><i class="bi bi-database me-1"></i>Dataset:</span>
+    {% for d in datasets %}
+    <button type="button"
+            class="btn btn-sm btn-outline-success{% if loop.first %} active{% endif %}"
+            data-prep-key="{{ d.key }}"
+            data-prep-url="{{ url_for('admin.data_preparation_data', key=d.key) }}">
+      <i class="bi {{ d.icon }} me-1"></i>{{ d.label }}
+      <span class="badge bg-light text-muted ms-1">{{ d.records }}</span>
+    </button>
+    {% endfor %}
+    <span class="vr d-none d-lg-inline mx-1"></span>
+    <a class="btn btn-sm btn-success" href="{{ url_for('admin.datasets_page') }}">
+      <i class="bi bi-upload me-1"></i>Import Dataset
+    </a>
+    <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('admin.ml_page') }}">
+      <i class="bi bi-cpu me-1"></i>Retrain in ML Management
+    </a>
+  </div>
+
+  <!-- In-page jump navigation -->
+  <div class="next-action mb-4 fade-rise-3">
+    <i class="bi bi-arrow-right-circle na-icon"></i>
+    <div><strong>What to do next:</strong> Read the Preparation Overview and the Readiness Assessment first. Expand any pipeline step to see exactly how each feature was cleaned, engineered or selected.</div>
+  </div>
+  <nav class="eda-jumpnav fade-rise-3" aria-label="Data-preparation sections">
+    {% for anchor, num, icon, title in prep_sections %}
+    <a href="#prep-{{ anchor }}" data-jump="{{ anchor }}"><i class="bi {{ icon }} me-1"></i>{{ num }}. {{ title }}</a>
+    {% endfor %}
+  </nav>
+
+  <!-- Loading / error banners -->
+  <div id="prepLoading" class="text-center text-muted eda-loading d-flex flex-column justify-content-center align-items-center">
+    <div class="spinner-border text-success mb-3" role="status"><span class="visually-hidden">Loading…</span></div>
+    <div>Computing preparation analysis…</div>
+  </div>
+  <div id="prepError" class="alert alert-danger d-none" role="alert"></div>
+
+  <!-- Section shells (bodies injected by data_preparation_dashboard.js) -->
+  <div id="prepSections" class="d-none">
+    {% for anchor, num, icon, title in prep_sections %}
+    <section class="card border-0 shadow-sm mb-3 eda-section" id="prep-{{ anchor }}" data-section="{{ anchor }}">
+      <div class="card-header bg-white border-0 py-3 d-flex align-items-center gap-2 eda-toggle"
+           role="button" data-bs-toggle="collapse" data-bs-target="#prepbody-{{ anchor }}"
+           aria-expanded="{{ 'true' if anchor in prep_open else 'false' }}" aria-controls="prepbody-{{ anchor }}">
+        <span class="eda-num">{{ num }}</span>
+        <h5 class="fw-bold mb-0 eda-section-title"><i class="bi {{ icon }} text-success me-2"></i>{{ title }}</h5>
+        <span class="badge bg-light text-muted ms-2 d-none" data-section-badge></span>
+        <i class="bi bi-chevron-down ms-auto text-muted eda-chevron"></i>
+      </div>
+      <div class="collapse{{ ' show' if anchor in prep_open else '' }}" id="prepbody-{{ anchor }}">
+        <div class="card-body pt-0" data-section-body>
+          <div class="text-muted small">Loading…</div>
+        </div>
+      </div>
+    </section>
+    {% endfor %}
+  </div>
+
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/data_preparation_dashboard.js') }}"></script>
+{% endblock %}

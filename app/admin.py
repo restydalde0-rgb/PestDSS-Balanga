@@ -1,0 +1,1244 @@
+"""Administration blueprint: user management, dataset management,
+database backup/restore, ML management, and the audit log viewer.
+
+Every route in this blueprint is administrator-only, enforced once by the
+blueprint-level before_request guard below (login first, role second).
+"""
+import math
+import os
+import shutil
+import sqlite3
+import tempfile
+from datetime import datetime
+
+from flask import (Blueprint, abort, flash, g, jsonify, redirect,
+                   render_template, request, send_file, session, url_for)
+from werkzeug.security import generate_password_hash
+from werkzeug.utils import secure_filename
+
+from app import datasets as ds
+from app.db import DB_PATH, get_db, log_action
+
+admin = Blueprint('admin', __name__, url_prefix='/admin')
+
+
+#: Endpoints polled by JavaScript at ~1 Hz. They must answer with JSON in EVERY
+#: outcome, because an HTML login page or error page fed to JSON.parse throws in
+#: the poller once per second. str.startswith accepts a tuple, so adding a path
+#: here costs nothing.
+_JSON_POLL_PREFIXES = ('/admin/ml/status', '/admin/forecast/status')
+
+
+@admin.before_request
+def _require_admin():
+    """Login check first (redirect to login), role check second (403).
+
+    The role branch answers polling endpoints with JSON too. Previously it
+    always abort(403)'d, so a logged-in non-admin who still had an ML page open
+    received an HTML error page into JSON.parse every second.
+    """
+    is_poll = request.path.startswith(_JSON_POLL_PREFIXES)
+    if g.get('user') is None:
+        if is_poll:
+            return jsonify({'status': 'error',
+                            'message': 'Authentication required'}), 401
+        return redirect(url_for('auth.login', next=request.path))
+    if g.user['role'] != 'admin':
+        if is_poll:
+            return jsonify({'status': 'error',
+                            'message': 'Administrator access required'}), 403
+        abort(403)
+    return None
+
+
+# ============================================================ User Management
+
+def _count_other_active_admins(conn, exclude_id):
+    return conn.execute(
+        "SELECT COUNT(*) FROM users "
+        "WHERE role = 'admin' AND status = 'active' AND id != ?",
+        (exclude_id,)
+    ).fetchone()[0]
+
+
+def _get_user_or_404(conn, uid):
+    user = conn.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
+    if user is None:
+        conn.close()
+        abort(404)
+    return user
+
+
+@admin.route('/users')
+def users_page():
+    conn = get_db()
+    users = conn.execute(
+        "SELECT * FROM users ORDER BY role = 'admin' DESC, username"
+    ).fetchall()
+    conn.close()
+    stats = {
+        'total':  len(users),
+        'active': sum(1 for u in users if u['status'] == 'active'),
+        'admins': sum(1 for u in users if u['role'] == 'admin'),
+    }
+    return render_template('admin_users.html', users=users, stats=stats)
+
+
+@admin.route('/users/add', methods=['POST'])
+def users_add():
+    fullname = (request.form.get('fullname') or '').strip()
+    username = (request.form.get('username') or '').strip()
+    password = request.form.get('password') or ''
+    role     = request.form.get('role') or 'user'
+
+    if role not in ('admin', 'user'):
+        role = 'user'
+    if not fullname or not username or not password:
+        flash('Full name, username and password are all required.', 'danger')
+        return redirect(url_for('admin.users_page'))
+    if len(password) < 6:
+        flash('Password must be at least 6 characters long.', 'danger')
+        return redirect(url_for('admin.users_page'))
+
+    conn = get_db()
+    try:
+        conn.execute(
+            "INSERT INTO users (fullname, username, password_hash, role) "
+            "VALUES (?, ?, ?, ?)",
+            (fullname, username, generate_password_hash(password), role)
+        )
+        conn.commit()
+    except sqlite3.IntegrityError:
+        conn.close()
+        log_action('User Add', target=username, status='Failed',
+                   details='Username already exists')
+        flash(f'Username "{username}" is already taken.', 'danger')
+        return redirect(url_for('admin.users_page'))
+    conn.close()
+    log_action('User Add', target=username, details=f'role={role}')
+    flash(f'User "{username}" created successfully.', 'success')
+    return redirect(url_for('admin.users_page'))
+
+
+@admin.route('/users/<int:uid>/edit', methods=['POST'])
+def users_edit(uid):
+    fullname = (request.form.get('fullname') or '').strip()
+    role     = request.form.get('role') or 'user'
+    if role not in ('admin', 'user'):
+        role = 'user'
+    if not fullname:
+        flash('Full name is required.', 'danger')
+        return redirect(url_for('admin.users_page'))
+
+    conn = get_db()
+    user = _get_user_or_404(conn, uid)
+
+    if uid == g.user['id']:
+        # Administrators cannot change their own role (the form disables the
+        # select for the own row; enforce it server-side as well).
+        role = user['role']
+    if (user['role'] == 'admin' and role != 'admin'
+            and _count_other_active_admins(conn, uid) == 0):
+        conn.close()
+        flash('Cannot demote the last active administrator.', 'warning')
+        return redirect(url_for('admin.users_page'))
+
+    conn.execute("UPDATE users SET fullname = ?, role = ? WHERE id = ?",
+                 (fullname, role, uid))
+    conn.commit()
+    conn.close()
+    log_action('User Edit', target=user['username'],
+               details=f'fullname={fullname}, role={role}')
+    flash(f'User "{user["username"]}" updated.', 'success')
+    return redirect(url_for('admin.users_page'))
+
+
+@admin.route('/users/<int:uid>/reset-password', methods=['POST'])
+def users_reset_password(uid):
+    password = request.form.get('password') or ''
+    if len(password) < 6:
+        flash('Password must be at least 6 characters long.', 'danger')
+        return redirect(url_for('admin.users_page'))
+
+    conn = get_db()
+    user = _get_user_or_404(conn, uid)
+    conn.execute("UPDATE users SET password_hash = ? WHERE id = ?",
+                 (generate_password_hash(password), uid))
+    conn.commit()
+    conn.close()
+    log_action('User Password Reset', target=user['username'])
+    flash(f'Password for "{user["username"]}" has been reset.', 'success')
+    return redirect(url_for('admin.users_page'))
+
+
+@admin.route('/users/<int:uid>/toggle-status', methods=['POST'])
+def users_toggle_status(uid):
+    conn = get_db()
+    user = _get_user_or_404(conn, uid)
+
+    if uid == g.user['id']:
+        conn.close()
+        flash('You cannot deactivate your own account.', 'warning')
+        return redirect(url_for('admin.users_page'))
+
+    new_status = 'inactive' if user['status'] == 'active' else 'active'
+    if (new_status == 'inactive' and user['role'] == 'admin'
+            and _count_other_active_admins(conn, uid) == 0):
+        conn.close()
+        flash('Cannot deactivate the last active administrator.', 'warning')
+        return redirect(url_for('admin.users_page'))
+
+    conn.execute("UPDATE users SET status = ? WHERE id = ?", (new_status, uid))
+    conn.commit()
+    conn.close()
+    verb = 'deactivated' if new_status == 'inactive' else 'reactivated'
+    log_action('User ' + ('Deactivate' if new_status == 'inactive' else 'Activate'),
+               target=user['username'])
+    flash(f'User "{user["username"]}" {verb}.', 'success')
+    return redirect(url_for('admin.users_page'))
+
+
+@admin.route('/users/<int:uid>/delete', methods=['POST'])
+def users_delete(uid):
+    conn = get_db()
+    user = _get_user_or_404(conn, uid)
+
+    if uid == g.user['id']:
+        conn.close()
+        flash('You cannot delete your own account.', 'warning')
+        return redirect(url_for('admin.users_page'))
+    if user['role'] == 'admin' and _count_other_active_admins(conn, uid) == 0:
+        conn.close()
+        flash('Cannot delete the last active administrator.', 'warning')
+        return redirect(url_for('admin.users_page'))
+
+    conn.execute("DELETE FROM users WHERE id = ?", (uid,))
+    conn.commit()
+    conn.close()
+    log_action('User Delete', target=user['username'])
+    flash(f'User "{user["username"]}" deleted.', 'success')
+    return redirect(url_for('admin.users_page'))
+
+
+# ========================================================= Dataset Management
+
+def _dataset_or_404(key):
+    if key not in ds.DATASETS:
+        abort(404)
+    return ds.DATASETS[key]
+
+
+@admin.route('/datasets')
+def datasets_page():
+    # `stages` is a display-only view of what the import pipeline already did
+    # (ds.pipeline_stages re-reads the stored summary; it computes nothing new
+    # and writes nothing). Attached here rather than inside get_meta() so every
+    # other consumer of the meta dict is untouched.
+    return render_template(
+        'admin_datasets.html',
+        datasets=[dict(m, stages=ds.pipeline_stages(m),
+                       summary_current=ds.summary_describes_current_file(m))
+                  for m in ds.all_meta()])
+
+
+@admin.route('/dataset-intelligence')
+def dataset_intelligence_page():
+    """Read-only Dataset Intelligence — a quality/readiness analysis report for
+    each managed dataset. Renders only the shell + dataset chip selector; the
+    per-dataset analysis is fetched client-side from the shared
+    ``/datasets/<key>/profile`` JSON (see dataset_profile.get_profile). No write
+    path, no model, no dataset mutation — mirrors datasets_page()."""
+    return render_template('admin_dataset_intelligence.html',
+                           datasets=ds.all_meta())
+
+
+@admin.route('/datasets/<key>')
+def dataset_view(key):
+    _dataset_or_404(key)
+    per_page = 25
+    page = max(request.args.get('page', 1, type=int), 1)
+    search = (request.args.get('q') or '').strip()
+
+    try:
+        df = ds.read_df(key)
+    except ds.DatasetError as exc:
+        flash(str(exc), 'danger')
+        return redirect(url_for('admin.datasets_page'))
+
+    total_all = len(df)
+    if search:
+        mask = df.apply(
+            lambda col: col.str.contains(search, case=False, regex=False))
+        df = df[mask.any(axis=1)]
+
+    total = len(df)
+    total_pages = max(math.ceil(total / per_page), 1)
+    page = min(page, total_pages)
+    start = (page - 1) * per_page
+    chunk = df.iloc[start:start + per_page]
+
+    # Rows carry their absolute position in the CSV so edit/delete target the
+    # right record even when a search filter is active.
+    rows = [{'idx': int(i), 'values': list(r)}
+            for i, r in zip(chunk.index, chunk.itertuples(index=False))]
+
+    return render_template(
+        'dataset_view.html',
+        meta=ds.get_meta(key),
+        columns=ds.DATASETS[key]['expected_columns'],
+        rows=rows,
+        page=page, total_pages=total_pages,
+        total=total, total_all=total_all, search=search,
+    )
+
+
+@admin.route('/datasets/<key>/rows/add', methods=['POST'])
+def dataset_row_add(key):
+    _dataset_or_404(key)
+    try:
+        bak = ds.add_row(key, request.form)
+    except ds.DatasetError as exc:
+        log_action('Dataset Record Add', target=key, status='Failed',
+                   details=str(exc))
+        flash(str(exc), 'danger')
+        return redirect(url_for('admin.dataset_view', key=key))
+    log_action('Dataset Record Add', target=key, details=f'backup={bak}')
+    flash(f'Record added. A backup of the previous dataset was saved ({bak}).',
+          'success')
+    return redirect(url_for('admin.dataset_view', key=key))
+
+
+@admin.route('/datasets/<key>/rows/<int:rid>/edit', methods=['POST'])
+def dataset_row_edit(key, rid):
+    _dataset_or_404(key)
+    try:
+        bak = ds.edit_row(key, rid, request.form)
+    except ds.DatasetError as exc:
+        log_action('Dataset Record Edit', target=f'{key}#{rid}',
+                   status='Failed', details=str(exc))
+        flash(str(exc), 'danger')
+        return redirect(url_for('admin.dataset_view', key=key))
+    log_action('Dataset Record Edit', target=f'{key}#{rid}',
+               details=f'backup={bak}')
+    flash(f'Record #{rid + 1} updated. A backup was saved ({bak}).', 'success')
+    return redirect(url_for('admin.dataset_view', key=key,
+                            page=request.args.get('page', 1)))
+
+
+@admin.route('/datasets/<key>/rows/<int:rid>/delete', methods=['POST'])
+def dataset_row_delete(key, rid):
+    _dataset_or_404(key)
+    try:
+        bak = ds.delete_row(key, rid)
+    except ds.DatasetError as exc:
+        log_action('Dataset Record Delete', target=f'{key}#{rid}',
+                   status='Failed', details=str(exc))
+        flash(str(exc), 'danger')
+        return redirect(url_for('admin.dataset_view', key=key))
+    log_action('Dataset Record Delete', target=f'{key}#{rid}',
+               details=f'backup={bak}')
+    flash(f'Record #{rid + 1} deleted. A backup was saved ({bak}).', 'success')
+    return redirect(url_for('admin.dataset_view', key=key,
+                            page=request.args.get('page', 1)))
+
+
+@admin.route('/datasets/<key>/import', methods=['POST'])
+def dataset_import(key):
+    _dataset_or_404(key)
+    file = request.files.get('file')
+    if file is None or file.filename == '':
+        flash('Please choose a CSV file to import.', 'warning')
+        return redirect(url_for('admin.datasets_page'))
+    try:
+        summary = ds.prepare_import(key, file)
+    except ds.DatasetError as exc:
+        log_action('CSV Import', target=key, status='Failed', details=str(exc))
+        flash(str(exc), 'danger')
+        return redirect(url_for('admin.datasets_page'))
+
+    if not summary.get('committed'):
+        log_action('CSV Import', target=key, status='Failed',
+                   details=(f"{summary['uploaded_rows']} uploaded, 0 valid, "
+                            f"{summary['rows_rejected']} rejected"))
+        flash(f"Import rejected — no valid rows survived validation. "
+              f"{summary['uploaded_rows']} uploaded, {summary['rows_rejected']} "
+              f"rejected. Open the dataset to download the rejected-rows report.",
+              'danger')
+        return redirect(url_for('admin.datasets_page'))
+
+    log_action('CSV Import', target=key,
+               details=(f"{summary['final_row_count']} imported, "
+                        f"{summary['rows_corrected']} cleaned, "
+                        f"{summary['duplicates_removed']} duplicates removed, "
+                        f"{summary['rows_rejected']} rejected, "
+                        f"backup={summary['backup']}, status={summary['status']}"))
+    note = ('' if key == 'weather' else
+            ' The affected model is now marked "Needs Retraining" — retrain it '
+            'from ML Management.')
+    flash(f"Dataset prepared: {summary['final_row_count']} valid records saved "
+          f"({summary['rows_rejected']} rejected, "
+          f"{summary['duplicates_removed']} duplicates removed). Previous version "
+          f"backed up as {summary['backup']}.{note}", 'success')
+    return redirect(url_for('admin.datasets_page'))
+
+
+@admin.route('/datasets/<key>/rejected/<filename>')
+def dataset_rejected(key, filename):
+    """Download the rejected-rows report from the last import of a dataset."""
+    _dataset_or_404(key)
+    full = ds.rejected_path(key, filename)
+    if full is None:
+        abort(404)
+    log_action('Rejected Rows Download', target=key)
+    return send_file(full, as_attachment=True,
+                     download_name=os.path.basename(full), mimetype='text/csv')
+
+
+@admin.route('/datasets/<key>/status')
+def dataset_status(key):
+    """JSON status for no-reload refresh of the Dataset Management cards."""
+    _dataset_or_404(key)
+    meta = ds.get_meta(key)
+    return jsonify({'key': key, 'status': meta['status'],
+                    'records': meta['records'], 'modified': meta['modified'],
+                    'rejected_file': meta['rejected_file'],
+                    'summary': meta['last_summary']})
+
+
+@admin.route('/datasets/<key>/profile')
+def dataset_profile(key):
+    """Read-only Dataset Intelligence payload (profile, quality, coverage,
+    statistics, column dictionary) for the collapsible panel on the Dataset
+    Management page. Computed dynamically from the file on disk and cached by
+    its fingerprint; no audit write — consistent with dataset_status."""
+    _dataset_or_404(key)
+    from app import dataset_profile as dp
+    return jsonify(dp.get_profile(key))
+
+
+@admin.route('/datasets/<key>/export')
+def dataset_export(key):
+    meta = _dataset_or_404(key)
+    if not os.path.exists(meta['path']):
+        abort(404)
+    log_action('CSV Export', target=key)
+    return send_file(meta['path'], as_attachment=True,
+                     download_name=os.path.basename(meta['path']),
+                     mimetype='text/csv')
+
+
+# =================================================== Data Understanding (EDA)
+# CRISP-DM Phase 2. A read-only, dynamically-computed exploration of all four
+# managed datasets. It never mutates a file, calls prepare(), touches a model or
+# writes to the database — it only READS the CSVs (see app/eda_analysis.py).
+
+@admin.route('/eda')
+def eda_page():
+    """The interactive Data Understanding module (admin-only via the blueprint
+    guard). The shell only; charts are drawn client-side from the JSON route."""
+    return render_template('admin_eda.html', datasets=ds.all_meta())
+
+
+@admin.route('/eda/<key>/data')
+def eda_data(key):
+    """JSON payload of the fourteen EDA sections for one dataset. Computed
+    dynamically and cached by dataset fingerprint (no audit write — read-only,
+    consistent with dataset_profile / dataset_status)."""
+    _dataset_or_404(key)
+    from app import eda_analysis
+    return jsonify(eda_analysis.get_eda(key))
+
+
+# ============================================= Data Preparation (CRISP-DM P3)
+# Read-only, admin-only. Exposes and explains the EXISTING preparation pipeline
+# (validation, cleaning, feature engineering, selection, target, readiness,
+# lineage). It never mutates: the "Prepare"/"Retrain" buttons on the page
+# deep-link to the existing Dataset Management / ML Management routes, which keep
+# all their confirmation, authorization, fingerprint and audit behaviour.
+
+@admin.route('/data-preparation')
+def data_preparation_page():
+    """The interactive Data Preparation & Feature Engineering module."""
+    return render_template('admin_data_preparation.html', datasets=ds.all_meta())
+
+
+@admin.route('/data-preparation/<key>/data')
+def data_preparation_data(key):
+    """JSON payload of the sixteen Data-Preparation sections for one dataset.
+    Computed dynamically and cached by the combined dataset fingerprints + active
+    model versions (no audit write — read-only)."""
+    _dataset_or_404(key)
+    from app import data_preparation_analysis
+    return jsonify(data_preparation_analysis.get_preparation(key))
+
+
+# ============================================ Model Understanding (CRISP-DM P4)
+# Read-only, admin-only. Explains the EXISTING trained models (how built, why the
+# algorithm, how trained/evaluated, reliability, limitations) by reading the
+# metric reports the pipeline already produced. It NEVER trains, retrains, loads
+# or scores a model, recomputes an existing metric, or writes to models/data/DB.
+# The ML Management execution console (training runner) is untouched.
+
+_MU_TRACKS = ('rice', 'mango', 'eggplant')
+
+
+def _algo_badge(a):
+    """Compact algorithm label for a badge, from a track_algorithms() result.
+
+    `combined` is prose ("Decision Tree (pest) + Random Forest (severity)") and
+    reads badly inside a small badge, so a hybrid collapses to "A + B" here.
+    Shared by Model Understanding and ML Management so both stay identical.
+    """
+    if a['uniform']:
+        return a['pest'] or a['combined']
+    if a['pest'] and a['severity']:
+        return f"{a['pest']} + {a['severity']}"
+    return a['combined']
+
+
+@admin.route('/model-understanding')
+def model_understanding_page():
+    """The interactive Model Understanding module (admin-only via the guard)."""
+    # Compact algorithm badge per track, read LIVE from the deployed estimators
+    # (single source of truth) so the switcher never shows a stale label. Rice is
+    # a hybrid ("Decision Tree + Random Forest"); the crops are "Random Forest".
+    from app import model_metadata
+    mu_badges = {tk: _algo_badge(model_metadata.track_algorithms(tk))
+                 for tk in _MU_TRACKS}
+    return render_template('admin_model_understanding.html', mu_badges=mu_badges)
+
+
+@admin.route('/model-understanding/<track>/data')
+def model_understanding_data(track):
+    """JSON payload of the sixteen Model-Understanding sections for one model
+    track (rice|mango|eggplant). Cached by active versions + model-file mtimes;
+    no audit write (read-only)."""
+    if track not in _MU_TRACKS:
+        abort(404)
+    from app import model_analysis
+    return jsonify(model_analysis.get_model_understanding(track))
+
+
+@admin.route('/model-understanding/figure/<name>')
+def model_understanding_figure(name):
+    """Serve one pre-rendered comparison figure from comparison_output/ (read-only;
+    suffix + path-containment checked, mirroring ml_eda_artifact)."""
+    from app import mlops
+    comp_dir = os.path.join(mlops.BASE_DIR, 'comparison_output')
+    safe = secure_filename(name)
+    full = os.path.join(comp_dir, safe)
+    if (not safe.lower().endswith('.png')
+            or os.path.dirname(os.path.abspath(full)) != os.path.abspath(comp_dir)
+            or not os.path.exists(full)):
+        abort(404)
+    return send_file(full, mimetype='image/png', max_age=0)
+
+
+@admin.route('/model-understanding/<track>/export/<kind>')
+def model_understanding_export(track, kind):
+    """Download a Markdown / CSV report generated from the already-computed
+    metrics (no model is regenerated)."""
+    if track not in _MU_TRACKS or kind not in ('summary', 'evaluation', 'training', 'metrics_csv'):
+        abort(404)
+    from app import model_analysis
+    result = model_analysis.export_report(track, kind)
+    if result is None:
+        abort(404)
+    filename, mimetype, text = result
+    log_action('Model Report Export', target=f'{track}/{kind}')
+    tmp = os.path.join(tempfile.gettempdir(), filename)
+    with open(tmp, 'w', encoding='utf-8') as f:
+        f.write(text)
+    return send_file(tmp, mimetype=mimetype, as_attachment=True,
+                     download_name=filename, max_age=0)
+
+
+# ========================================= Prediction Intelligence (CRISP-DM P5)
+# Read-only, admin-only. Explains the EXISTING stored predictions ("why did the
+# model predict this?") by reusing the project's own pure explanation/advice
+# generators + the stored model metrics + the prepared training data. It NEVER
+# trains, re-runs a model, or modifies a prediction/dataset/model/DB (the export
+# route logs one audit row by design).
+
+@admin.route('/prediction-intelligence')
+def prediction_intelligence_page():
+    """The interactive Prediction Intelligence module (admin-only via the guard)."""
+    return render_template('admin_prediction_intelligence.html')
+
+
+@admin.route('/prediction-intelligence/list')
+def prediction_intelligence_list():
+    """JSON list of recent predictions for the selector (optional ?q= search)."""
+    from app import prediction_analysis
+    q = request.args.get('q')
+    return jsonify(prediction_analysis.list_predictions(q=q, limit=200))
+
+
+@admin.route('/prediction-intelligence/<int:pid>/data')
+def prediction_intelligence_data(pid):
+    """JSON payload of the ten Prediction-Intelligence sections for one stored
+    prediction. Cached by (id + dataset fingerprints + active versions); no audit
+    write (read-only)."""
+    from app import prediction_analysis
+    payload = prediction_analysis.get_prediction_intelligence(pid)
+    if not payload.get('exists'):
+        abort(404)
+    return jsonify(payload)
+
+
+@admin.route('/prediction-intelligence/<int:pid>/export/<kind>')
+def prediction_intelligence_export(pid, kind):
+    """Download a Markdown / CSV prediction report generated from the payload
+    (no model is re-run)."""
+    if kind not in ('report', 'csv'):
+        abort(404)
+    from app import prediction_analysis
+    result = prediction_analysis.export_report(pid, kind)
+    if result is None:
+        abort(404)
+    filename, mimetype, text = result
+    log_action('Prediction Report Export', target=f'{pid}/{kind}')
+    tmp = os.path.join(tempfile.gettempdir(), filename)
+    with open(tmp, 'w', encoding='utf-8') as f:
+        f.write(text)
+    return send_file(tmp, mimetype=mimetype, as_attachment=True,
+                     download_name=filename, max_age=0)
+
+
+# ======================================= Research Validation & Reporting (P6)
+# Read-only, admin-only. The final research layer: it AGGREGATES the read-only
+# outputs of the Phase 2–5 modules into a single research-validation view
+# (provenance, experiment history, comparison, reproducibility, validation,
+# limitations, contributions, exportable reports, thesis-defence summary). It
+# introduces no new model/statistical computation and never trains, re-runs a
+# model/prediction, or writes to models/data/DB.
+
+_RESEARCH_KINDS = ('research_summary', 'dataset_summary', 'model_summary',
+                   'validation_summary', 'prediction_summary', 'experiment_history',
+                   'thesis_defense')
+
+
+@admin.route('/research-validation')
+def research_validation_page():
+    """The interactive Research Validation & Reporting module (admin-only)."""
+    return render_template('admin_research_validation.html')
+
+
+@admin.route('/research-validation/data')
+def research_validation_data():
+    """JSON payload of the ten research sections (composed from the Phase 2–5
+    engines). Cached by dataset fingerprints + active versions + prediction
+    count; no audit write (read-only)."""
+    from app import research_analysis
+    return jsonify(research_analysis.get_research_report())
+
+
+@admin.route('/research-validation/export/<kind>')
+def research_validation_export(kind):
+    """Download a Markdown / CSV research report generated from the payload
+    (no model is re-run)."""
+    if kind not in _RESEARCH_KINDS:
+        abort(404)
+    from app import research_analysis
+    result = research_analysis.export_report(kind)
+    if result is None:
+        abort(404)
+    filename, mimetype, text = result
+    log_action('Research Report Export', target=kind)
+    tmp = os.path.join(tempfile.gettempdir(), filename)
+    with open(tmp, 'w', encoding='utf-8') as f:
+        f.write(text)
+    return send_file(tmp, mimetype=mimetype, as_attachment=True,
+                     download_name=filename, max_age=0)
+
+
+# ================================= System Excellence & Deployment Readiness (P7)
+# Read-only, admin-only. The Release-Candidate engineering dashboard: it verifies
+# the whole DSS is healthy, complete and deployment-ready via file/DB/health
+# diagnostics + reuse of the Phase 2–6 engines. It performs NO training, NO model
+# execution, NO prediction re-run, and NO write to any dataset/model/DB.
+
+@admin.route('/system-excellence')
+def system_excellence_page():
+    """The System Excellence & Deployment Readiness dashboard (admin-only)."""
+    return render_template('admin_system_excellence.html')
+
+
+@admin.route('/system-excellence/data')
+def system_excellence_data():
+    """JSON payload of the ten system-health sections (computed live, read-only;
+    no audit write)."""
+    from app import system_health
+    return jsonify(system_health.get_system_report())
+
+
+@admin.route('/system-excellence/doc/<name>')
+def system_excellence_doc(name):
+    """View or download one WHITELISTED root documentation file (read-only;
+    whitelist + secure_filename + path-containment; 404 otherwise)."""
+    from app import system_health
+    full = system_health.doc_path(name)
+    if full is None:
+        abort(404)
+    as_download = request.args.get('download') == '1'
+    return send_file(full, mimetype='text/markdown' if as_download else 'text/plain',
+                     as_attachment=as_download, download_name=os.path.basename(full),
+                     max_age=0)
+
+
+@admin.route('/system-excellence/export/<kind>')
+def system_excellence_export(kind):
+    """Download the release report (Markdown) or a health CSV generated from the
+    payload (no model is executed)."""
+    if kind not in ('release_report', 'health_csv'):
+        abort(404)
+    from app import system_health
+    result = system_health.export_report(kind)
+    if result is None:
+        abort(404)
+    filename, mimetype, text = result
+    log_action('System Report Export', target=kind)
+    tmp = os.path.join(tempfile.gettempdir(), filename)
+    with open(tmp, 'w', encoding='utf-8') as f:
+        f.write(text)
+    return send_file(tmp, mimetype=mimetype, as_attachment=True,
+                     download_name=filename, max_age=0)
+
+
+# ========================================================== Backup & Restore
+
+BACKUP_DB_DIR = os.path.join(os.path.dirname(DB_PATH), 'backups', 'database')
+
+
+def _list_db_backups():
+    if not os.path.isdir(BACKUP_DB_DIR):
+        return []
+    items = []
+    for name in os.listdir(BACKUP_DB_DIR):
+        if not name.endswith('.db'):
+            continue
+        full = os.path.join(BACKUP_DB_DIR, name)
+        items.append({
+            'filename': name,
+            'created': datetime.fromtimestamp(os.path.getmtime(full))
+                       .strftime('%b %d, %Y %I:%M %p'),
+            'size_kb': round(os.path.getsize(full) / 1024, 1),
+            'mtime': os.path.getmtime(full),
+        })
+    items.sort(key=lambda x: x['mtime'], reverse=True)
+    return items
+
+
+def _snapshot_db(prefix='backup'):
+    """Consistent snapshot of the live database via the SQLite backup API."""
+    os.makedirs(BACKUP_DB_DIR, exist_ok=True)
+    stamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+    dest = os.path.join(BACKUP_DB_DIR, f'predictions_{prefix}_{stamp}.db')
+    src = sqlite3.connect(DB_PATH)
+    dst = sqlite3.connect(dest)
+    with dst:
+        src.backup(dst)
+    dst.close()
+    src.close()
+    return os.path.basename(dest)
+
+
+def _rollback_restore(safety_name):
+    """Put the pre-restore snapshot back over the live database.
+
+    The second safety layer behind _restore_would_lock_out: if anything fails
+    between the swap and a successful _init_db(), the live file is left holding
+    a database the application could not initialise. Returns True when a
+    rollback was actually performed.
+    """
+    if not safety_name:
+        return False
+    source = os.path.join(BACKUP_DB_DIR, safety_name)
+    if not os.path.isfile(source):
+        return False
+    # copyfile, not replace: the snapshot stays on disk as evidence.
+    shutil.copyfile(source, DB_PATH)
+    # Confirm the database we just put back is usable. This must not mask the
+    # original failure, so anything going wrong here is swallowed.
+    try:
+        from app import _init_db
+        _init_db()
+    except Exception:
+        pass
+    return True
+
+
+@admin.route('/backups')
+def backups_page():
+    return render_template('admin_backups.html', backups=_list_db_backups())
+
+
+@admin.route('/backups/create', methods=['POST'])
+def backups_create():
+    try:
+        name = _snapshot_db()
+    except sqlite3.Error as exc:
+        log_action('Database Backup', status='Failed', details=str(exc))
+        flash(f'Backup failed: {exc}', 'danger')
+        return redirect(url_for('admin.backups_page'))
+    log_action('Database Backup', target=name)
+    flash(f'Database backup created: {name}', 'success')
+    return redirect(url_for('admin.backups_page'))
+
+
+@admin.route('/backups/download/<filename>')
+def backups_download(filename):
+    safe = secure_filename(filename)
+    full = os.path.join(BACKUP_DB_DIR, safe)
+    # Containment check on top of secure_filename (path-traversal defence).
+    if (os.path.dirname(os.path.abspath(full)) != os.path.abspath(BACKUP_DB_DIR)
+            or not os.path.exists(full)):
+        abort(404)
+    log_action('Database Backup Download', target=safe)
+    return send_file(full, as_attachment=True, download_name=safe)
+
+
+def _validate_sqlite_upload(file_storage):
+    """Persist the upload to a temp file and verify it is a healthy SQLite
+    database containing the predictions table. Returns the temp path."""
+    # Stage the upload on the same volume as the live database so the final
+    # os.replace is an atomic same-drive rename (cross-drive moves fail).
+    fd, tmp_path = tempfile.mkstemp(suffix='.db', dir=os.path.dirname(DB_PATH))
+    with os.fdopen(fd, 'wb') as f:
+        file_storage.save(f)
+    try:
+        with open(tmp_path, 'rb') as f:
+            if f.read(16) != b'SQLite format 3\x00':
+                raise ValueError('The uploaded file is not a SQLite database.')
+        conn = sqlite3.connect(tmp_path)
+        try:
+            ok = conn.execute('PRAGMA integrity_check').fetchone()[0]
+            if ok != 'ok':
+                raise ValueError(f'Database failed integrity check: {ok}')
+            tables = {r[0] for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'")}
+            if 'predictions' not in tables:
+                raise ValueError('The database does not contain the required '
+                                 '"predictions" table.')
+        finally:
+            conn.close()
+    except Exception:
+        os.remove(tmp_path)
+        raise
+    return tmp_path
+
+
+def _active_admin_count(db_path):
+    """Active administrators in the SQLite file at `db_path`.
+
+    A backup taken before authentication existed has no `users` table at all;
+    that counts as zero, which is exactly the case the seed self-heals.
+    """
+    conn = sqlite3.connect(db_path)
+    try:
+        has_users = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='users'"
+        ).fetchone()
+        if not has_users:
+            return 0
+        return conn.execute(
+            "SELECT COUNT(*) FROM users WHERE role = 'admin' AND status = 'active'"
+        ).fetchone()[0]
+    finally:
+        conn.close()
+
+
+def _restore_would_lock_out(db_path):
+    """Reason string if restoring `db_path` would leave nobody able to log in,
+    or None when the restore is safe.
+
+    Checked BEFORE the live database is replaced. Restoring a database with no
+    active administrator is normally fine — _init_db() reseeds one — but that
+    reseed now requires PESTDSS_ADMIN_PASSWORD. Without it the swap would strand
+    the system with zero administrators, so it is refused while the live
+    database is still untouched.
+    """
+    if _active_admin_count(db_path) > 0:
+        return None
+    if os.environ.get('PESTDSS_ADMIN_PASSWORD'):
+        return None
+    return ('the uploaded database contains no active administrator account '
+            'and the PESTDSS_ADMIN_PASSWORD environment variable is not set, '
+            'so no administrator could be recreated afterwards')
+
+
+@admin.route('/backups/restore', methods=['POST'])
+def backups_restore():
+    file = request.files.get('file')
+    if file is None or file.filename == '':
+        flash('Please choose a database file to restore.', 'warning')
+        return redirect(url_for('admin.backups_page'))
+
+    try:
+        tmp_path = _validate_sqlite_upload(file)
+    except ValueError as exc:
+        log_action('Database Restore', target=file.filename,
+                   status='Failed', details=str(exc))
+        flash(f'Restore rejected: {exc}', 'danger')
+        return redirect(url_for('admin.backups_page'))
+
+    # First safety layer: refuse before the live database is touched at all.
+    lockout = _restore_would_lock_out(tmp_path)
+    if lockout:
+        os.remove(tmp_path)
+        log_action('Database Restore', target=file.filename,
+                   status='Failed', details=f'Refused: {lockout}')
+        flash(f'Restore rejected: {lockout}. The current database was not '
+              'replaced. Set PESTDSS_ADMIN_PASSWORD and try again, or restore '
+              'a backup that still contains an administrator account.',
+              'danger')
+        return redirect(url_for('admin.backups_page'))
+
+    restorer = session.get('username')
+    safety = None
+    try:
+        safety = _snapshot_db(prefix='pre_restore')
+        os.replace(tmp_path, DB_PATH)
+        # Recreate any tables the restored database lacks (e.g. a backup
+        # taken before authentication existed) and reseed the default admin
+        # if none survives — this can never lock the administrator out.
+        from app import _init_db
+        _init_db()
+    except (OSError, RuntimeError, sqlite3.Error) as exc:
+        # Second safety layer. If the swap already happened, the live database
+        # is now an unusable restore — put the pre-restore snapshot back so the
+        # application never keeps running on a database with no administrator.
+        rolled_back = _rollback_restore(safety)
+        if os.path.exists(tmp_path):   # the swap itself never happened
+            os.remove(tmp_path)
+        log_action('Database Restore', target=file.filename, status='Failed',
+                   details=f'{exc} · rollback={"ok" if rolled_back else "not needed"}')
+        flash(f'Restore failed: {exc}. The previous database has been put back '
+              'and the system is unchanged.', 'danger')
+        return redirect(url_for('admin.backups_page'))
+
+    log_action('Database Restore', target=file.filename,
+               details=f'safety backup={safety}', username=restorer)
+    flash(f'Database restored from "{file.filename}". The previous database '
+          f'was saved as {safety}. If the restored database does not contain '
+          'your account, you may be signed out and the default administrator '
+          'account will be recreated.', 'success')
+    return redirect(url_for('admin.backups_page'))
+
+
+# ============================================================= ML Management
+
+# DISPLAY GROUPING ONLY — the execution catalog (mlops.TASKS) is unchanged.
+# Everyday model management is the two training tracks, which the Model Training
+# card already owns; these four are the individual CRISP-DM pipeline steps, shown
+# in a collapsed "Advanced / Developer Tools" section so nobody mistakes them for
+# steps that a normal retrain requires. The order here IS the render order.
+_ML_ADVANCED_TASKS = ('eda', 'preprocess', 'features', 'evaluate')
+
+# Tracks whose algorithm names the page resolves live. NOTE: 'crops' is a
+# TRAINING track, not a model track — track_algorithms() only knows
+# rice/mango/eggplant, so the crops tile is composed from mango + eggplant.
+_ML_ALGO_TRACKS = ('rice', 'mango', 'eggplant')
+
+
+@admin.route('/ml')
+def ml_page():
+    from app import mlops, model_metadata
+    # Live algorithm names straight from the deployed estimators — the same
+    # resolver every other metadata display uses, so a retrain that swaps an
+    # algorithm relabels this page with no code change.
+    algos = {}
+    for tk in _ML_ALGO_TRACKS:
+        a = model_metadata.track_algorithms(tk)
+        a['badge'] = _algo_badge(a)        # compact form for the version badges
+        algos[tk] = a
+    return render_template(
+        'admin_ml.html',
+        tasks=mlops.TASKS,
+        advanced_tasks=[(k, mlops.TASKS[k]) for k in _ML_ADVANCED_TASKS
+                        if k in mlops.TASKS],
+        algos=algos,
+        metrics=mlops.current_metrics(),
+        last_trained=mlops.last_trained(),
+        versions=mlops.list_versions(),
+        active_versions=mlops.active_versions(),
+        job=mlops.get_status(),
+        readiness=mlops.training_readiness(),
+    )
+
+
+@admin.route('/ml/run/<task>', methods=['POST'])
+def ml_run(task):
+    from app import mlops
+    ok, msg = mlops.start_task(task, g.user['username'])
+    flash(msg, 'success' if ok else 'warning')
+    return redirect(url_for('admin.ml_page'))
+
+
+@admin.route('/ml/status')
+def ml_status():
+    from app import mlops
+    status = mlops.get_status()
+    status['readiness'] = mlops.training_readiness()
+    return jsonify(status)
+
+
+@admin.route('/ml/results/<task>')
+def ml_results(task):
+    """Real artifacts + metrics produced by a task, for the results panel."""
+    from app import mlops
+    data = mlops.task_results(task)
+    if data is None:
+        abort(404)
+    return jsonify(data)
+
+
+@admin.route('/ml/eda/<filename>')
+def ml_eda_artifact(filename):
+    """Serve one generated EDA chart (eda_output/ lives outside static/)."""
+    from app import mlops
+    safe = secure_filename(filename)
+    full = os.path.join(mlops.EDA_DIR, safe)
+    if (not safe.lower().endswith('.png')
+            or os.path.dirname(os.path.abspath(full))
+            != os.path.abspath(mlops.EDA_DIR)
+            or not os.path.exists(full)):
+        abort(404)
+    return send_file(full, mimetype='image/png', max_age=0)
+
+
+@admin.route('/ml/eda-report')
+def ml_eda_report():
+    """View (text) or download the Markdown EDA report."""
+    from app import mlops
+    if not os.path.exists(mlops.EDA_REPORT):
+        abort(404)
+    as_download = request.args.get('download') == '1'
+    return send_file(mlops.EDA_REPORT,
+                     mimetype='text/markdown' if as_download else 'text/plain',
+                     as_attachment=as_download,
+                     download_name='EDA_REPORT.md', max_age=0)
+
+
+# ================================================= Forecast Model Management
+#
+# Statistical observation-frequency forecasting: a lifecycle that is separate
+# from the pest/severity classification models above. None of these routes
+# loads, trains or writes a classifier.
+#
+# The four-stage workflow is deliberately four separate actions:
+#   1. /forecast/<track>/validate   — readiness only, creates no version
+#   2. /forecast/<track>/run        — fit + backtest, creates a DRAFT version
+#   3. (review the results in the page sections)
+#   4. /forecast/version/<id>/approve  then  /activate
+# Fitting never activates; activation refuses anything unapproved.
+
+def _forecast_track_or_404(track):
+    from app import forecast_ops as fops
+    if not fops.valid_track(track):
+        abort(404)
+    return track
+
+
+@admin.route('/forecast')
+def forecast_page():
+    """Forecast Model Management shell. Sections load via JSON."""
+    from app import forecast_ops as fops
+    from app import forecast_sections as fsec
+    from src import forecasting as F
+    return render_template(
+        'admin_forecast.html',
+        tracks=F.FORECAST_TRACKS,
+        summaries=fops.all_track_summaries(),
+        sections=fsec.ORDER,
+        open_sections=list(fsec.DEFAULT_OPEN),
+        candidates=F.list_candidates(),
+        bt_defaults=F.DEFAULT_BACKTEST,
+        bt_bounds=F.BACKTEST_BOUNDS,
+        horizons=F.HORIZONS,
+        compositions=[(c, F.COMPOSITION_LABEL[c]) for c in F.COMPOSITIONS],
+        job=fops.get_status(),
+    )
+
+
+@admin.route('/forecast/<track>/data')
+def forecast_data(track):
+    """All 14 sections for one track (read-only — no audit write)."""
+    _forecast_track_or_404(track)
+    from app import forecast_sections as fsec
+    data = fsec.build(track)
+    if data is None:
+        abort(404)
+    return jsonify(data)
+
+
+@admin.route('/forecast/status')
+def forecast_status():
+    """1 Hz poll for the live run console.
+
+    Listed in _JSON_POLL_PREFIXES so it answers JSON for anonymous (401) and
+    non-admin (403) callers instead of an HTML redirect/error page.
+    """
+    from app import forecast_ops as fops
+    status = fops.get_status()
+    status['tracks'] = {t: fops.forecast_status(t) for t in sorted(fops.TRACKS)}
+    return jsonify(status)
+
+
+@admin.route('/forecast/<track>/validate', methods=['POST'])
+def forecast_validate(track):
+    """Stage 1 — Validate Forecast Dataset. Read-only; creates no version."""
+    _forecast_track_or_404(track)
+    from app import forecast_ops as fops
+    composition = request.form.get('composition', 'all')
+    result = fops.validate_dataset(track, username=g.user['username'],
+                                   composition=composition)
+    flash(f'Forecast readiness for {fops.track_crop(track)}: '
+          f'{result.get("status")} — {result.get("reason")}',
+          'success' if result.get('can_backtest') else 'warning')
+    return redirect(url_for('admin.forecast_page', track=track))
+
+
+@admin.route('/forecast/<track>/run', methods=['POST'])
+def forecast_run(track):
+    """Stage 2 — Fit & Backtest Candidates (background). Never activates."""
+    _forecast_track_or_404(track)
+    from app import forecast_ops as fops
+    cfg = {k: request.form.get(k) for k in
+           ('min_train', 'horizon', 'step', 'max_folds', 'min_folds')
+           if request.form.get(k) not in (None, '')}
+    ok, msg = fops.start_backtest(
+        track, g.user['username'], cfg=cfg or None,
+        composition=request.form.get('composition', 'all'),
+        forecast_horizon=request.form.get('forecast_horizon') or None)
+    flash(msg, 'success' if ok else 'warning')
+    return redirect(url_for('admin.forecast_page', track=track))
+
+
+@admin.route('/forecast/version/<int:vid>/approve', methods=['POST'])
+def forecast_approve(vid):
+    """Stage 4a — Approve Recommended Model. Does NOT activate."""
+    from app import forecast_ops as fops
+    ok, msg = fops.approve(vid, g.user['username'],
+                           note=request.form.get('note', ''))
+    flash(msg, 'success' if ok else 'warning')
+    return redirect(url_for('admin.forecast_page',
+                            track=request.form.get('track') or ''))
+
+
+@admin.route('/forecast/version/<int:vid>/reject', methods=['POST'])
+def forecast_reject(vid):
+    from app import forecast_ops as fops
+    ok, msg = fops.reject(vid, g.user['username'],
+                          note=request.form.get('note', ''))
+    flash(msg, 'success' if ok else 'warning')
+    return redirect(url_for('admin.forecast_page',
+                            track=request.form.get('track') or ''))
+
+
+@admin.route('/forecast/version/<int:vid>/activate', methods=['POST'])
+def forecast_activate(vid):
+    """Stage 4b — Activate Selected Model. Refuses anything unapproved."""
+    from app import forecast_ops as fops
+    ok, msg = fops.activate(vid, g.user['username'])
+    flash(msg, 'success' if ok else 'danger')
+    return redirect(url_for('admin.forecast_page',
+                            track=request.form.get('track') or ''))
+
+
+@admin.route('/forecast/version/<int:vid>/restore', methods=['POST'])
+def forecast_restore(vid):
+    """Restore Previous Version — same verification path as activation."""
+    from app import forecast_ops as fops
+    ok, msg = fops.restore(vid, g.user['username'])
+    flash(msg, 'success' if ok else 'danger')
+    return redirect(url_for('admin.forecast_page',
+                            track=request.form.get('track') or ''))
+
+
+@admin.route('/forecast/version/<int:vid>/artifact/<filename>')
+def forecast_artifact(vid, filename):
+    """Download one whitelisted artifact from a version package.
+
+    Both the version (a database row, not a path) and the filename (checked
+    against forecast_ops.DOWNLOADABLE) are validated before any filesystem
+    access, and the resolved path is confined to the versions directory — so
+    no user-supplied string can escape the tree.
+    """
+    from app import forecast_ops as fops
+    version = fops.get_version(vid)
+    if not version:
+        abort(404)
+    path = fops.artifact_path(version, filename)
+    if not path:
+        abort(404)
+    log_action('Forecast Artifact Download', target=version['version_label'],
+               details=filename)
+    mimetype = ('application/json' if filename.endswith('.json')
+                else 'text/csv' if filename.endswith('.csv')
+                else 'text/plain' if filename.endswith('.log')
+                else 'application/octet-stream')
+    return send_file(path, mimetype=mimetype, as_attachment=True,
+                     download_name=f'{version["version_label"]}_{filename}',
+                     max_age=0)
+
+
+@admin.route('/forecast/<track>/export/<kind>')
+def forecast_export(track, kind):
+    """Administrator exports. Same pattern as the other analysis modules."""
+    _forecast_track_or_404(track)
+    from app import forecast_sections as fsec
+    if kind not in fsec.EXPORT_KINDS:
+        abort(404)
+    result = fsec.export_report(track, kind)
+    if result is None:
+        abort(404)
+    filename, mimetype, text = result
+    log_action('Forecast Report Export', target=f'{track}/{kind}')
+    tmp = os.path.join(tempfile.gettempdir(), filename)
+    with open(tmp, 'w', encoding='utf-8') as f:
+        f.write(text)
+    return send_file(tmp, mimetype=mimetype, as_attachment=True,
+                     download_name=filename, max_age=0)
+
+
+# ================================================================= Audit Log
+
+@admin.route('/audit')
+def audit_page():
+    per_page = 30
+    page = max(request.args.get('page', 1, type=int), 1)
+    f_action = (request.args.get('action') or 'All')
+    f_user   = (request.args.get('user') or 'All')
+    f_status = (request.args.get('status') or 'All')
+
+    where, params = [], []
+    if f_action != 'All':
+        where.append('action = ?')
+        params.append(f_action)
+    if f_user != 'All':
+        where.append('username = ?')
+        params.append(f_user)
+    if f_status != 'All':
+        where.append('status = ?')
+        params.append(f_status)
+    where_sql = ('WHERE ' + ' AND '.join(where)) if where else ''
+
+    conn = get_db()
+    total = conn.execute(
+        f'SELECT COUNT(*) FROM audit_log {where_sql}', params).fetchone()[0]
+    total_pages = max(math.ceil(total / per_page), 1)
+    page = min(page, total_pages)
+    logs = conn.execute(
+        f'SELECT * FROM audit_log {where_sql} ORDER BY id DESC LIMIT ? OFFSET ?',
+        params + [per_page, (page - 1) * per_page]).fetchall()
+    actions = [r[0] for r in conn.execute(
+        'SELECT DISTINCT action FROM audit_log ORDER BY action')]
+    users = [r[0] for r in conn.execute(
+        'SELECT DISTINCT username FROM audit_log ORDER BY username')]
+    conn.close()
+
+    return render_template('admin_audit.html', logs=logs, total=total,
+                           page=page, total_pages=total_pages,
+                           actions=actions, users=users,
+                           f_action=f_action, f_user=f_user, f_status=f_status)

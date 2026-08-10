@@ -1,0 +1,764 @@
+{% extends "base.html" %}
+{% from "partials/ui.html" import page_header, next_action with context %}
+{% block title %}Dashboard — Pest DSS Bataan{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-4 px-4">
+
+  <!-- Page Header -->
+  {% call page_header('Operational Dashboard',
+        'Pest prediction operational summary — Balanga City, Bataan',
+        icon='bi-bar-chart-line-fill', title_i18n='dash-title', lede_i18n='dash-subtitle') %}
+    <a href="{{ url_for('main.predict_view') }}" class="btn btn-success">
+      <i class="bi bi-plus-circle me-1"></i><span data-i18n="dash-new-prediction">New Prediction</span>
+    </a>
+  {% endcall %}
+
+  <!-- ── Barangay / Crop Filter ── -->
+  <div class="card border-0 shadow-sm mb-4">
+    <div class="card-body py-3">
+      <form method="GET" action="{{ url_for('main.dashboard') }}" class="row g-2 align-items-end">
+        <div class="col-12 col-sm-auto filter-form-col">
+          <label class="form-label fw-semibold small mb-1" data-i18n="dash-label-barangay">
+            <i class="bi bi-geo-alt-fill text-danger me-1"></i>Barangay
+          </label>
+          <select name="barangay" class="form-select form-select-sm" style="min-width:180px;">
+            <option value="All" {% if barangay_filter == 'All' %}selected{% endif %} data-i18n="dash-all-barangays">All Barangays</option>
+            {% for b in barangays %}
+            <option value="{{ b }}" {% if barangay_filter == b %}selected{% endif %}>{{ b }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-12 col-sm-auto filter-form-col">
+          <label class="form-label fw-semibold small mb-1" data-i18n="dash-label-crop">
+            <i class="bi bi-flower1 text-success me-1"></i>Crop Type
+          </label>
+          <select name="crop" class="form-select form-select-sm" style="min-width:140px;">
+            <option value="All" {% if crop_filter == 'All' %}selected{% endif %} data-i18n="dash-all-crops">All Crops</option>
+            {% for ct in crop_types %}
+            <option value="{{ ct }}" {% if crop_filter == ct %}selected{% endif %}>{{ ct }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-12 col-sm-auto filter-form-col">
+          <button type="submit" class="btn btn-success btn-sm px-4" data-i18n="dash-filter-label">
+            <i class="bi bi-funnel me-1"></i>Apply Filter
+          </button>
+          {% if barangay_filter != 'All' or crop_filter != 'All' %}
+          <a href="{{ url_for('main.dashboard') }}" class="btn btn-outline-secondary btn-sm ms-1" data-i18n="dash-filter-clear">
+            <i class="bi bi-x-circle me-1"></i>Clear
+          </a>
+          {% endif %}
+        </div>
+
+        <!-- Active filter context display -->
+        <div class="col-12 col-sm-auto ms-sm-auto filter-form-col">
+          {% if barangay_filter != 'All' or crop_filter != 'All' %}
+          <div class="d-flex align-items-center gap-2">
+            <span class="text-muted small" data-i18n="dash-label-viewing">Viewing:</span>
+            {% if barangay_filter != 'All' %}
+            <span class="badge bg-danger-subtle text-danger border border-danger">
+              <i class="bi bi-geo-alt-fill me-1"></i>{{ barangay_filter }}
+            </span>
+            {% endif %}
+            {% if crop_filter != 'All' %}
+            <span class="badge bg-success-subtle text-success border border-success">
+              <i class="bi bi-flower1 me-1"></i>{{ crop_filter }}
+            </span>
+            {% endif %}
+            <span class="badge bg-secondary">{{ total_count }} record{{ 's' if total_count != 1 }}</span>
+          </div>
+          {% else %}
+          <span class="text-muted small">
+            <i class="bi bi-database me-1"></i>
+            {% if using_training_data %}Showing training data — make predictions to populate live records{% else %}{{ total_count }} total prediction{{ 's' if total_count != 1 }}{% endif %}
+          </span>
+          {% endif %}
+        </div>
+      </form>
+    </div>
+  </div>
+
+  {% if using_training_data %}
+  <div class="alert alert-info d-flex gap-2 mb-4 py-2">
+    <i class="bi bi-info-circle-fill flex-shrink-0 mt-1"></i>
+    <div class="small">
+      <strong>Training Data View:</strong> No prediction records yet.
+      Charts below reflect historical training data (Rice, 2019–2023).
+      Use the <a href="{{ url_for('main.predict_view') }}" class="alert-link">Predict page</a> to generate and store live predictions.
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- ════════════════════════════════════════════════════════════════════════
+       1. AT A GLANCE — what needs attention (operational, above the fold)
+       ════════════════════════════════════════════════════════════════════════ -->
+  {% if insights %}
+  <h6 class="fw-semibold text-muted mb-2 mt-2 section-title" data-i18n="dash-insights-actionable">
+    <i class="bi bi-compass me-1 text-success"></i>At a Glance — What Needs Attention
+  </h6>
+  <div class="row g-3 mb-3">
+    <div class="col-6 col-lg-3">
+      <div class="insight-card p-3 fade-rise">
+        <div class="insight-icon bg-danger-subtle text-danger mb-2"><i class="bi bi-geo-alt-fill"></i></div>
+        <div class="insight-value">{{ insights.highest_risk_bgy }}</div>
+        <div class="insight-label" data-i18n="dash-insight-bgy">Highest-Risk Barangay</div>
+        <div class="small text-muted mt-1">
+          {% if insights.highest_risk_bgy_sev %}{{ insights.highest_risk_bgy_sev }} · {{ insights.highest_risk_bgy_pest }}{% else %}No live predictions yet{% endif %}
+        </div>
+      </div>
+    </div>
+    <div class="col-6 col-lg-3">
+      <div class="insight-card p-3 fade-rise-2">
+        <div class="insight-icon bg-warning-subtle text-warning mb-2"><i class="bi bi-bug-fill"></i></div>
+        <div class="insight-value">{{ insights.most_active_pest }}</div>
+        <div class="insight-label" data-i18n="dash-insight-pest">Most Active Pest</div>
+        <div class="small text-muted mt-1" data-i18n="dash-insight-pest-sub">Most frequent in current records</div>
+      </div>
+    </div>
+    <div class="col-6 col-lg-3">
+      <div class="insight-card p-3 fade-rise-2">
+        <div class="insight-icon bg-success-subtle text-success mb-2"><i class="bi bi-flower1"></i></div>
+        <div class="insight-value">{{ insights.highest_risk_crop }}</div>
+        <div class="insight-label" data-i18n="dash-insight-crop">Highest-Risk Crop</div>
+        <div class="small text-muted mt-1" data-i18n="dash-insight-crop-sub">By recent risk levels</div>
+      </div>
+    </div>
+    <div class="col-6 col-lg-3">
+      <div class="insight-card p-3 fade-rise-3">
+        <div class="insight-icon {% if insights.active_high_alerts %}bg-danger-subtle text-danger{% else %}bg-success-subtle text-success{% endif %} mb-2">
+          <i class="bi bi-exclamation-octagon-fill"></i>
+        </div>
+        <div class="insight-value {% if insights.active_high_alerts %}text-danger{% endif %}">{{ insights.active_high_alerts }}</div>
+        <div class="insight-label" data-i18n="dash-insight-alerts">Active High-Risk Alerts</div>
+        <div class="small text-muted mt-1" data-i18n="dash-insight-alerts-sub">High-severity predictions on record</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="alert alert-{{ insights.recommendation_level }} d-flex gap-2 align-items-start mb-2 py-2">
+    <i class="bi bi-clipboard-check-fill flex-shrink-0 mt-1"></i>
+    <div class="small">
+      <strong data-i18n="dash-immediate-rec">Immediate recommendation:</strong>
+      <span>{{ insights.recommendation }}</span>
+    </div>
+  </div>
+  <div class="dss-advisory p-2 px-3 mb-4 small d-flex gap-2 align-items-start">
+    <i class="bi bi-info-circle-fill text-success mt-1"></i>
+    <span data-i18n="dash-wet-advisory">{{ insights.wet_season_advisory }}</span>
+  </div>
+  {% endif %}
+
+  <!-- ════════════════════════════════════════════════════════════════════════
+       2. BARANGAY RISK OVERVIEW — where to act (risk-sorted; empties hidden)
+       ════════════════════════════════════════════════════════════════════════ -->
+  <h6 class="fw-semibold text-muted mb-2 mt-3 section-title">
+    <i class="bi bi-geo-alt-fill me-1 text-danger"></i>Barangay Risk Overview
+    {% if barangay_risk_sorted %}
+    <span class="badge bg-secondary ms-1 fw-normal small">
+      {{ barangay_risk_sorted | length }} of {{ total_barangays }} barangays monitored
+    </span>
+    {% else %}
+    <span class="badge bg-secondary ms-1 fw-normal small">Latest Prediction per Barangay</span>
+    {% endif %}
+  </h6>
+  {% if barangay_risk_sorted %}
+  <div class="row g-2 mb-2">
+    {% for risk in barangay_risk_sorted %}
+    {% set rc = 'success' if risk.severity == 'Low' else ('warning' if risk.severity == 'Moderate' else 'danger') %}
+    <div class="col-6 col-md-4 col-xl-3">
+      <div class="card border-0 shadow-sm border-start border-{{ rc }} border-3 h-100">
+        <div class="card-body p-2 px-3">
+          <div class="d-flex align-items-start justify-content-between gap-1">
+            <div class="overflow-hidden">
+              <div class="fw-semibold small text-truncate">
+                <i class="bi bi-geo-alt-fill text-danger me-1" style="font-size:.7rem;"></i>{{ risk.barangay }}
+              </div>
+              <div class="text-muted" style="font-size:.7rem;">
+                <i class="bi bi-bug me-1"></i>{{ risk.predicted_pest }}
+              </div>
+              <div class="mt-1" style="font-size:.68rem;">
+                {% if risk.crop_type == 'Rice' %}<span class="text-success">Rice</span>
+                {% elif risk.crop_type == 'Mango' %}<span class="text-warning">Mango</span>
+                {% else %}<span style="color:#7c3aed">Eggplant</span>{% endif %}
+              </div>
+            </div>
+            <span class="badge bg-{{ rc }} {% if rc == 'warning' %}text-dark{% endif %} flex-shrink-0" style="font-size:.62rem;">
+              {% if rc == 'danger' %}<i class="bi bi-exclamation-octagon"></i>
+              {% elif rc == 'warning' %}<i class="bi bi-exclamation-triangle"></i>
+              {% else %}<i class="bi bi-check-circle"></i>{% endif %}
+              {{ risk.severity }}
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+
+  {% set empty_count = total_barangays - (barangay_risk_sorted | length) %}
+  {% if empty_count > 0 %}
+  <div class="mb-4">
+    <button class="btn btn-sm btn-outline-secondary" type="button"
+            data-bs-toggle="collapse" data-bs-target="#emptyBarangays"
+            aria-expanded="false" aria-controls="emptyBarangays">
+      <i class="bi bi-grid me-1"></i>Show all barangays
+      <span class="badge bg-secondary ms-1 fw-normal">{{ empty_count }} not yet monitored</span>
+      <i class="bi bi-chevron-down ms-1 collapse-caret"></i>
+    </button>
+    <div class="collapse mt-2" id="emptyBarangays">
+      <div class="row g-2">
+        {% for b in barangays %}
+        {% if b not in barangay_risk %}
+        <div class="col-6 col-md-4 col-xl-3">
+          <div class="card border-0 shadow-sm border-start border-secondary border-3 h-100" style="opacity:.5;">
+            <div class="card-body p-2 px-3">
+              <div class="fw-semibold small text-truncate text-muted">
+                <i class="bi bi-geo-alt me-1" style="font-size:.7rem;"></i>{{ b }}
+              </div>
+              <div class="text-muted" style="font-size:.68rem;">No data yet</div>
+            </div>
+          </div>
+        </div>
+        {% endif %}
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+  {% else %}
+  <div class="mb-4"></div>
+  {% endif %}
+  {% else %}
+  <div class="alert alert-secondary d-flex gap-2 py-2 mb-4 small">
+    <i class="bi bi-geo-alt flex-shrink-0 mt-1"></i>
+    <span>No barangay predictions yet.
+      <a href="{{ url_for('main.predict_view') }}" class="alert-link">Make predictions</a>
+      to see the risk status per barangay.
+    </span>
+  </div>
+  {% endif %}
+
+  <!-- ════════════════════════════════════════════════════════════════════════
+       3. RECENT PREDICTIONS — what happened recently (with executive metrics)
+       ════════════════════════════════════════════════════════════════════════ -->
+  {% if recent %}
+  <div class="card border-0 shadow-sm mb-4">
+    <div class="card-header bg-white border-bottom py-3 d-flex align-items-center justify-content-between flex-wrap gap-2">
+      <div class="d-flex align-items-center gap-3 flex-wrap">
+        <h6 class="mb-0 fw-semibold" data-i18n="dash-recent-title">
+          <i class="bi bi-clock-history me-2 text-secondary"></i>Recent Predictions
+        </h6>
+        <span class="badge bg-light text-dark border fw-normal">
+          <i class="bi bi-stack me-1 text-secondary"></i><span data-i18n="dash-recent-total">Total</span>: <strong>{{ total_count }}</strong>
+        </span>
+        <span class="text-muted small d-none d-md-inline">
+          <i class="bi bi-geo-alt-fill text-danger me-1"></i><span data-i18n="dash-recent-latest">Latest</span>: {{ recent[0].barangay }}
+        </span>
+        <span class="text-muted small d-none d-lg-inline">
+          <i class="bi bi-clock me-1"></i><span data-i18n="dash-recent-updated">Updated</span> {{ recent[0].created_at_fmt }}
+        </span>
+      </div>
+      <a href="{{ url_for('main.predict_view') }}" class="btn btn-sm btn-outline-success" data-i18n="dash-btn-new">
+        <i class="bi bi-plus-circle me-1"></i>New Prediction
+      </a>
+    </div>
+    <div class="card-body p-0">
+      <div class="table-responsive">
+        <table class="table table-hover table-sm mb-0 small">
+          <thead class="table-light">
+            <tr>
+              <th data-i18n="dash-th-date">Date</th>
+              <th data-i18n="dash-th-barangay">Barangay</th>
+              <th data-i18n="dash-th-crop">Crop</th>
+              <th data-i18n="dash-th-month">Month</th>
+              <th data-i18n="dash-th-temp">Temp (°C)</th>
+              <th data-i18n="dash-th-humidity">Humidity (%)</th>
+              <th data-i18n="dash-th-pest">Pest</th>
+              <th data-i18n="dash-th-severity">Severity</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in recent %}
+            <tr>
+              <td class="text-muted">{{ row.created_at_fmt }}</td>
+              <td><i class="bi bi-geo-alt-fill text-danger me-1"></i>{{ row.barangay }}</td>
+              <td>
+                <span class="badge bg-{% if row.crop_type == 'Rice' %}success{% else %}info text-dark{% endif %}-subtle
+                                    border border-{% if row.crop_type == 'Rice' %}success{% else %}info{% endif %}
+                                    text-{% if row.crop_type == 'Rice' %}success{% else %}info{% endif %}">
+                  {{ row.crop_type }}
+                </span>
+              </td>
+              <td>{{ row.month }}</td>
+              <td>{{ row.temp }}</td>
+              <td>{{ row.humidity }}</td>
+              <td class="fw-semibold">{{ row.predicted_pest }}</td>
+              <td>
+                <span class="badge bg-{% if row.severity == 'High' %}danger{% elif row.severity == 'Moderate' %}warning text-dark{% else %}success{% endif %}">
+                  {{ row.severity }}
+                </span>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+  {% elif not using_training_data %}
+  <div class="card border-0 shadow-sm mb-4">
+    <div class="card-body text-center py-4 text-muted">
+      <i class="bi bi-inbox fs-1 opacity-25 d-block mb-2"></i>
+      No prediction records match the selected filter.
+      <a href="{{ url_for('main.predict_view') }}" class="d-block mt-2 text-success">Make a prediction →</a>
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- ════════════════════════════════════════════════════════════════════════
+       4. OPERATIONAL OVERVIEW — supporting trends (monthly + pest mix + severity)
+       ════════════════════════════════════════════════════════════════════════ -->
+  <h6 class="fw-semibold text-muted mb-2 mt-2 section-title">
+    <i class="bi bi-graph-up me-1 text-success"></i>Operational Overview
+  </h6>
+  <div class="row g-3 mb-3">
+    <div class="col-lg-8">
+      <div class="card border-0 shadow-sm h-100">
+        <div class="card-header bg-white border-bottom py-3 d-flex align-items-center justify-content-between">
+          <h6 class="mb-0 fw-semibold">
+            <i class="bi bi-graph-up me-2 text-success"></i>
+            {% if using_training_data %}Monthly Avg Area Affected (ha) — Rice Training Data
+            {% else %}Monthly Prediction Count
+            {% endif %}
+          </h6>
+          {% if barangay_filter != 'All' %}
+          <span class="badge bg-danger-subtle text-danger border border-danger small">
+            <i class="bi bi-geo-alt-fill me-1"></i>{{ barangay_filter }}
+          </span>
+          {% endif %}
+        </div>
+        <div class="card-body">
+          <div class="chart-box" style="height:300px"><canvas id="monthlyChart"></canvas></div>
+        </div>
+      </div>
+    </div>
+    <div class="col-lg-4">
+      <div class="card border-0 shadow-sm h-100">
+        <div class="card-header bg-white border-bottom py-3">
+          <h6 class="mb-0 fw-semibold" data-i18n="dash-pest-dist-title">
+            <i class="bi bi-pie-chart me-2 text-warning"></i>Pest Distribution
+          </h6>
+        </div>
+        <div class="card-body">
+          <div class="chart-box" style="height:300px"><canvas id="pestChart"></canvas></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Severity Distribution — three KPI cards (replaces the standalone chart) -->
+  <div class="card border-0 shadow-sm mb-4">
+    <div class="card-body py-3">
+      <h6 class="mb-2 fw-semibold small text-muted" data-i18n="dash-sev-dist-title">
+        <i class="bi bi-bar-chart me-2 text-danger"></i>Severity Distribution
+      </h6>
+      <div class="row g-2 text-center">
+        <div class="col-4">
+          <div class="sev-kpi sev-kpi-low p-2 h-100">
+            <div class="sev-kpi-value">{{ insights.severity_counts.Low if insights else 0 }}</div>
+            <div class="sev-kpi-label" data-i18n-sev="Low">Low</div>
+          </div>
+        </div>
+        <div class="col-4">
+          <div class="sev-kpi sev-kpi-mod p-2 h-100">
+            <div class="sev-kpi-value">{{ insights.severity_counts.Moderate if insights else 0 }}</div>
+            <div class="sev-kpi-label" data-i18n-sev="Moderate">Moderate</div>
+          </div>
+        </div>
+        <div class="col-4">
+          <div class="sev-kpi sev-kpi-high p-2 h-100">
+            <div class="sev-kpi-value">{{ insights.severity_counts.High if insights else 0 }}</div>
+            <div class="sev-kpi-label" data-i18n-sev="High">High</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ════════════════════════════════════════════════════════════════════════
+       5. OFFICIAL OUTBREAK INTELLIGENCE — real government records (collapsed)
+          Crop Intelligence is the dedicated historical reference; the Dashboard
+          keeps only a concise, collapsed summary to avoid cross-page duplication.
+       ════════════════════════════════════════════════════════════════════════ -->
+  {% if outbreak_summary %}
+  <div class="card border-0 shadow-sm mb-4">
+    <div class="card-header bg-white border-bottom py-0">
+      <button class="btn btn-link text-decoration-none w-100 text-start py-3 px-0 d-flex align-items-center justify-content-between collapsed"
+              type="button" data-bs-toggle="collapse" data-bs-target="#outbreakIntel"
+              aria-expanded="false" aria-controls="outbreakIntel">
+        <span class="fw-semibold text-dark" data-i18n="dash-outbreak-title">
+          <i class="bi bi-building me-2 text-success"></i>Official Outbreak Intelligence — Balanga City Agriculture Office
+          <span class="badge bg-success ms-1 fw-normal small">Real Government Data</span>
+        </span>
+        <span class="text-muted small">
+          <span data-i18n="dash-model-toggle">Show / hide details</span>
+          <i class="bi bi-chevron-down ms-1 collapse-caret"></i>
+        </span>
+      </button>
+    </div>
+    <div class="collapse" id="outbreakIntel">
+      <div class="card-body">
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+          <p class="small text-muted mb-0" data-i18n="dash-outbreak-subtitle">
+            Official historical outbreak records from the Balanga City Agriculture Office.
+          </p>
+          <a href="{{ url_for('main.crop_intelligence') }}" class="btn btn-sm btn-success" data-i18n="dash-outbreak-cta">
+            <i class="bi bi-layers-fill me-1"></i>View Complete Historical Intelligence
+          </a>
+        </div>
+        <div class="row g-2">
+          {% for key, summary in outbreak_summary.items() %}
+          <div class="col-md-6 col-xl-3">
+            <div class="card border-0 shadow-sm h-100 border-top border-3
+              {% if summary.color == 'purple' %}border-purple
+              {% elif summary.color == 'warning' %}border-warning
+              {% else %}border-{{ summary.color }}{% endif %}">
+              <div class="card-body p-2 px-3">
+                <div class="d-flex align-items-start justify-content-between mb-2">
+                  <div>
+                    <div class="fw-semibold small">{{ summary.crop }}</div>
+                    <div class="text-muted" style="font-size:0.72rem;">{{ summary.pest }}</div>
+                  </div>
+                  <span class="badge
+                    {% if summary.season == 'Wet Season' %}bg-info-subtle text-info border border-info
+                    {% else %}bg-warning-subtle text-warning border border-warning{% endif %}
+                    fw-normal small">{{ summary.season }}</span>
+                </div>
+                <div class="row g-1 text-center mt-1">
+                  <div class="col-4">
+                    <div class="fw-bold" style="font-size:1.1rem;">{{ summary.total_area }}</div>
+                    <div class="text-muted" style="font-size:0.65rem;" data-i18n="dash-outbreak-total">Total HAS</div>
+                  </div>
+                  <div class="col-4">
+                    <div class="fw-bold" style="font-size:1.1rem;">{{ summary.peak_area }}</div>
+                    <div class="text-muted" style="font-size:0.65rem;" data-i18n="dash-outbreak-peak">Peak HAS</div>
+                  </div>
+                  <div class="col-4">
+                    <div class="fw-bold" style="font-size:1.1rem;">{{ summary.avg_area }}</div>
+                    <div class="text-muted" style="font-size:0.65rem;" data-i18n="dash-outbreak-avg">Avg HAS</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- ════════════════════════════════════════════════════════════════════════
+       6. MODEL PERFORMANCE — technical evaluation (collapsed by default)
+          Progressive disclosure: all ML metrics + feature importance in one place,
+          available to researchers/panelists but hidden from the decision view.
+       ════════════════════════════════════════════════════════════════════════ -->
+  {% if eval_data or crop_models %}
+  <div class="card border-0 shadow-sm mb-4">
+    <div class="card-header bg-white border-bottom py-0">
+      <button class="btn btn-link text-decoration-none w-100 text-start py-3 px-0 d-flex align-items-center justify-content-between collapsed"
+              type="button" data-bs-toggle="collapse" data-bs-target="#modelPerformance"
+              aria-expanded="false" aria-controls="modelPerformance">
+        <span class="fw-semibold text-dark">
+          <i class="bi bi-cpu me-2 text-success"></i>Model Performance &amp; Technical Evaluation
+          <span class="badge bg-light text-muted border ms-1 fw-normal small">Advanced</span>
+        </span>
+        <span class="text-muted small">
+          <span data-i18n="dash-model-toggle">Show / hide details</span>
+          <i class="bi bi-chevron-down ms-1 collapse-caret"></i>
+        </span>
+      </button>
+    </div>
+    <div class="collapse" id="modelPerformance">
+      <div class="card-body">
+        <p class="small text-muted mb-3" data-i18n="dash-crop-model-note">
+          Held-out and 5-fold cross-validation scores. Rice uses a Decision Tree for pest type and a Random Forest for severity; Mango and Eggplant use Random Forests
+          (class_weight=balanced) trained on the transparent hybrid datasets (real NASA POWER weather + real outbreak anchors).
+          Accuracy, precision, recall and F1 are all computed the same way for every model
+          (weighted average, stratified 80/20 hold-out); cross-validation accuracy is the headline figure for all models.
+        </p>
+
+        <!-- Honest framing of the Rice vs Mango/Eggplant gap. Rice's lower score is a
+             real property of a harder problem, NOT an inferior model — disclosing this
+             is more defensible than hiding it. -->
+        <div class="alert alert-light border small mb-4 py-2 px-3" role="note">
+          <i class="bi bi-info-circle me-1 text-secondary"></i>
+          <strong>Why Rice scores lower:</strong> the Rice pest model is the hardest of the three —
+          it separates <strong>6 overlapping pest/disease classes</strong> (vs 5 for Mango/Eggplant) from the
+          <strong>smallest test set</strong> (60 rows) using a single, fully transparent Decision Tree. Its 5-fold
+          cross-validation (≈55%, the more reliable estimate) is well above chance for a 6-class problem (~17%).
+          The Mango/Eggplant Random Forests learn a smoother, rule-anchored signal, so their high accuracy reflects
+          fidelity to the documented expert rules rather than an easier real-world task — higher does not necessarily
+          mean better-validated.
+        </div>
+
+        <!-- Unified model metrics table (replaces the separate metric cards + duplicate tables) -->
+        <div class="table-responsive mb-4">
+          <table class="table table-sm table-hover align-middle mb-0">
+            <thead class="table-light">
+              <tr>
+                <th>Model</th>
+                <th>Algorithm</th>
+                <th class="text-end">Accuracy<span class="help-dot" data-help="accuracy" aria-label="What is accuracy?">&#9432;</span></th>
+                <th class="text-end">Precision<span class="help-dot" data-help="precision" aria-label="What is precision?">&#9432;</span></th>
+                <th class="text-end">Recall<span class="help-dot" data-help="recall" aria-label="What is recall?">&#9432;</span></th>
+                <th class="text-end">F1<span class="help-dot" data-help="f1_score" aria-label="What is the F1 score?">&#9432;</span></th>
+                <th class="text-end">Cross-Validation<span class="help-dot" data-help="cross_validation" aria-label="What is cross-validation?">&#9432;</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {% if eval_data %}
+              {% set pm = eval_data.get('pest_model', {}) %}
+              {% set sm = eval_data.get('severity_model', {}) %}
+              {% set pmcv = pm.get('cross_validation', {}) %}
+              {% set smcv = sm.get('cross_validation', {}) %}
+              <tr>
+                <td class="fw-semibold"><span class="badge bg-success-subtle text-success border border-success me-1">Rice</span>Pest</td>
+                <td class="small text-muted">{{ (algo_labels.rice.pest if algo_labels else None) or 'Decision Tree' }}</td>
+                <td class="text-end fw-bold text-success">{{ ((pm.get('accuracy') or 0) * 100) | round(1) }}%</td>
+                <td class="text-end">{{ ((pm.get('precision') or 0) * 100) | round(1) }}%</td>
+                <td class="text-end">{{ ((pm.get('recall') or 0) * 100) | round(1) }}%</td>
+                <td class="text-end">{{ ((pm.get('f1_score') or 0) * 100) | round(1) }}%</td>
+                <td class="text-end">{% if pmcv.get('mean_accuracy') is not none %}{{ (pmcv.get('mean_accuracy') * 100) | round(1) }}% <span class="text-muted">± {{ (pmcv.get('std', 0) * 100) | round(1) }}</span>{% else %}—{% endif %}</td>
+              </tr>
+              <tr>
+                <td class="fw-semibold"><span class="badge bg-success-subtle text-success border border-success me-1">Rice</span>Severity</td>
+                <td class="small text-muted">{{ (algo_labels.rice.severity if algo_labels else None) or 'Random Forest' }}</td>
+                <td class="text-end fw-bold text-success">{{ ((sm.get('accuracy') or 0) * 100) | round(1) }}%</td>
+                <td class="text-end">{{ ((sm.get('precision') or 0) * 100) | round(1) }}%</td>
+                <td class="text-end">{{ ((sm.get('recall') or 0) * 100) | round(1) }}%</td>
+                <td class="text-end">{{ ((sm.get('f1_score') or 0) * 100) | round(1) }}%</td>
+                <td class="text-end">{% if smcv.get('mean_accuracy') is not none %}{{ (smcv.get('mean_accuracy') * 100) | round(1) }}% <span class="text-muted">± {{ (smcv.get('std', 0) * 100) | round(1) }}</span>{% else %}—{% endif %}</td>
+              </tr>
+              {% endif %}
+              {% if crop_models %}
+              {% set mp = crop_models.get('mango_pest', {}) %}
+              {% set msv = crop_models.get('mango_severity', {}) %}
+              {% set ep = crop_models.get('eggplant_pest', {}) %}
+              {% set esv = crop_models.get('eggplant_severity', {}) %}
+              {% if mp %}
+              <tr>
+                <td class="fw-semibold"><span class="badge bg-info-subtle text-info border border-info me-1">Mango</span>Pest</td>
+                <td class="small text-muted">{{ (algo_labels.mango.pest if algo_labels else None) or 'Random Forest' }}</td>
+                <td class="text-end fw-bold text-info">{{ ((mp.get('accuracy') or 0) * 100) | round(1) }}%</td>
+                <td class="text-end">{{ ((mp.get('precision') or 0) * 100) | round(1) }}%</td>
+                <td class="text-end">{{ ((mp.get('recall') or 0) * 100) | round(1) }}%</td>
+                <td class="text-end">{{ ((mp.get('f1') or 0) * 100) | round(1) }}%</td>
+                <td class="text-end">{% if mp.get('cv_mean') is not none %}{{ (mp.get('cv_mean') * 100) | round(1) }}% <span class="text-muted">± {{ (mp.get('cv_std', 0) * 100) | round(1) }}</span>{% else %}—{% endif %}</td>
+              </tr>
+              {% endif %}
+              {% if msv %}
+              <tr>
+                <td class="fw-semibold"><span class="badge bg-info-subtle text-info border border-info me-1">Mango</span>Severity</td>
+                <td class="small text-muted">{{ (algo_labels.mango.severity if algo_labels else None) or 'Random Forest' }}</td>
+                <td class="text-end fw-bold text-info">{{ ((msv.get('accuracy') or 0) * 100) | round(1) }}%</td>
+                <td class="text-end">{{ ((msv.get('precision') or 0) * 100) | round(1) }}%</td>
+                <td class="text-end">{{ ((msv.get('recall') or 0) * 100) | round(1) }}%</td>
+                <td class="text-end">{{ ((msv.get('f1') or 0) * 100) | round(1) }}%</td>
+                <td class="text-end">{% if msv.get('cv_mean') is not none %}{{ (msv.get('cv_mean') * 100) | round(1) }}% <span class="text-muted">± {{ (msv.get('cv_std', 0) * 100) | round(1) }}</span>{% else %}—{% endif %}</td>
+              </tr>
+              {% endif %}
+              {% if ep %}
+              <tr>
+                <td class="fw-semibold"><span class="badge border me-1" style="background-color:#f3e8ff;color:#7c3aed;border-color:#c4b5fd!important;">Eggplant</span>Pest</td>
+                <td class="small text-muted">{{ (algo_labels.eggplant.pest if algo_labels else None) or 'Random Forest' }}</td>
+                <td class="text-end fw-bold" style="color:#7c3aed;">{{ ((ep.get('accuracy') or 0) * 100) | round(1) }}%</td>
+                <td class="text-end">{{ ((ep.get('precision') or 0) * 100) | round(1) }}%</td>
+                <td class="text-end">{{ ((ep.get('recall') or 0) * 100) | round(1) }}%</td>
+                <td class="text-end">{{ ((ep.get('f1') or 0) * 100) | round(1) }}%</td>
+                <td class="text-end">{% if ep.get('cv_mean') is not none %}{{ (ep.get('cv_mean') * 100) | round(1) }}% <span class="text-muted">± {{ (ep.get('cv_std', 0) * 100) | round(1) }}</span>{% else %}—{% endif %}</td>
+              </tr>
+              {% endif %}
+              {% if esv %}
+              <tr>
+                <td class="fw-semibold"><span class="badge border me-1" style="background-color:#f3e8ff;color:#7c3aed;border-color:#c4b5fd!important;">Eggplant</span>Severity</td>
+                <td class="small text-muted">{{ (algo_labels.eggplant.severity if algo_labels else None) or 'Random Forest' }}</td>
+                <td class="text-end fw-bold" style="color:#7c3aed;">{{ ((esv.get('accuracy') or 0) * 100) | round(1) }}%</td>
+                <td class="text-end">{{ ((esv.get('precision') or 0) * 100) | round(1) }}%</td>
+                <td class="text-end">{{ ((esv.get('recall') or 0) * 100) | round(1) }}%</td>
+                <td class="text-end">{{ ((esv.get('f1') or 0) * 100) | round(1) }}%</td>
+                <td class="text-end">{% if esv.get('cv_mean') is not none %}{{ (esv.get('cv_mean') * 100) | round(1) }}% <span class="text-muted">± {{ (esv.get('cv_std', 0) * 100) | round(1) }}</span>{% else %}—{% endif %}</td>
+              </tr>
+              {% endif %}
+              {% endif %}
+            </tbody>
+          </table>
+        </div>
+
+        <!-- Feature Importance — pest model of each crop. All three are genuinely
+             computed by their training pipelines; the selector switches between them. -->
+        {% if fi_by_crop %}
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+          <h6 class="fw-semibold mb-0">
+            <i class="bi bi-stars me-2 text-info"></i>Feature Importance — <span id="fiCropLabel">Rice</span> Pest Model
+            <span class="badge bg-success ms-1 fw-normal small">ML Only</span>
+          </h6>
+          <div class="btn-group btn-group-sm" role="group" aria-label="Feature importance crop selector" id="fiCropTabs">
+            {% for crop in fi_by_crop.keys() %}
+            <button type="button"
+                    class="btn {{ 'btn-info text-white active' if loop.first else 'btn-outline-info' }}"
+                    data-fi-crop="{{ crop }}">{{ crop }}</button>
+            {% endfor %}
+          </div>
+        </div>
+        <p class="small text-muted mb-2">
+          Gini importance from the deployed pest classifier — how much each input feature contributes to the model's
+          splits. Identical method for every crop's pest model (Decision Tree for Rice, Random Forest for Mango/Eggplant).
+        </p>
+        <div class="chart-box" style="height:260px"><canvas id="fiChart"></canvas></div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+  {% endif %}
+
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const monthlyData = {{ monthly_data | safe }};
+const pestData    = {{ pest_data | safe }};
+const fiData      = {{ fi_data | safe }};
+const fiByCrop    = {{ fi_by_crop | tojson }};
+
+const PALETTE = ['#198754','#ffc107','#dc3545','#0dcaf0','#6c757d','#6610f2','#fd7e14'];
+
+// Monthly trend
+if (monthlyData.labels && monthlyData.labels.length > 0) {
+  new Chart(document.getElementById('monthlyChart'), {
+    type: 'line',
+    data: {
+      labels: monthlyData.labels,
+      datasets: [{
+        label: monthlyData.ylabel || 'Value',
+        data: monthlyData.values,
+        borderColor: '#198754',
+        backgroundColor: 'rgba(25,135,84,0.1)',
+        tension: 0.4, fill: true, pointRadius: 5
+      }]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: { y: { beginAtZero: true, title: { display: true, text: monthlyData.ylabel || '' } } }
+    }
+  });
+} else {
+  document.getElementById('monthlyChart').closest('.card-body').innerHTML =
+    '<p class="text-muted text-center py-4 small">No data for selected filter.</p>';
+}
+
+// Pest distribution doughnut — compact legend so it complements (not competes
+// with) the "Most Active Pest" KPI above.
+if (pestData.labels && pestData.labels.length > 0) {
+  new Chart(document.getElementById('pestChart'), {
+    type: 'doughnut',
+    data: {
+      labels: pestData.labels,
+      datasets: [{
+        data: pestData.values,
+        backgroundColor: PALETTE.slice(0, pestData.labels.length),
+        borderWidth: 2
+      }]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      cutout: '62%',
+      plugins: {
+        legend: {
+          position: 'bottom',
+          labels: { font: { size: 10 }, boxWidth: 10, padding: 8, usePointStyle: true }
+        }
+      }
+    }
+  });
+} else {
+  document.getElementById('pestChart').closest('.card-body').innerHTML =
+    '<p class="text-muted text-center py-4 small">No data for selected filter.</p>';
+}
+
+// Feature importance — one pest model per crop (Rice / Mango / Eggplant), switched
+// via the selector. Lives inside the collapsed Model Performance panel; render
+// lazily when the panel is first expanded so the canvas has a real size (Chart.js
+// measures 0 inside a hidden collapse).
+(function () {
+  var crops = Object.keys(fiByCrop || {});
+  if (!crops.length) return;
+  var current = crops[0];
+  var chart = null;
+
+  function dataFor(crop) { return fiByCrop[crop] || []; }
+
+  function render(crop) {
+    var el = document.getElementById('fiChart');
+    if (!el) return;
+    var rows = dataFor(crop);
+    if (chart) { chart.destroy(); chart = null; }
+    chart = new Chart(el, {
+      type: 'bar',
+      data: {
+        labels: rows.map(function(d) { return d.feature; }),
+        datasets: [{
+          label: 'Importance',
+          data: rows.map(function(d) { return d.importance; }),
+          backgroundColor: 'rgba(13,202,240,0.7)',
+          borderColor: '#0dcaf0',
+          borderWidth: 1
+        }]
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        indexAxis: 'y',
+        plugins: { legend: { display: false } },
+        scales: { x: { beginAtZero: true, max: 1 } }
+      }
+    });
+    var label = document.getElementById('fiCropLabel');
+    if (label) label.textContent = crop;
+  }
+
+  // Selector buttons
+  var tabs = document.querySelectorAll('#fiCropTabs [data-fi-crop]');
+  tabs.forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      current = btn.getAttribute('data-fi-crop');
+      tabs.forEach(function (b) {
+        var on = b === btn;
+        b.classList.toggle('active', on);
+        b.classList.toggle('btn-info', on);
+        b.classList.toggle('text-white', on);
+        b.classList.toggle('btn-outline-info', !on);
+      });
+      render(current);
+    });
+  });
+
+  var built = false;
+  function buildFi() {
+    if (built) return;
+    if (!document.getElementById('fiChart')) return;
+    built = true;
+    render(current);
+  }
+  var panel = document.getElementById('modelPerformance');
+  if (panel) {
+    panel.addEventListener('shown.bs.collapse', buildFi);
+    // If the panel is ever rendered already-open, build immediately.
+    if (panel.classList.contains('show')) buildFi();
+  } else {
+    buildFi();
+  }
+})();
+</script>
+{% endblock %}

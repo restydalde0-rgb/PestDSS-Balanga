@@ -1,0 +1,617 @@
+{% extends "base.html" %}
+{% block title %}Crop Intelligence — Pest DSS Bataan{% endblock %}
+
+{% block content %}
+<style>
+  /* ── Shared visual language with Trends & Forecast (same tokens) ──────────── */
+  .ci-page          { background:#f4f6f9; }
+  .section-head     { letter-spacing:.01em; }
+  .module-rule      { height:3px; width:54px; border-radius:3px; background:currentColor; }
+  .section-sub      { font-size:.86rem; color:#6c757d; }
+  .chart-card       { border:0; border-radius:.85rem; }
+  .chart-box        { position:relative; width:100%; }
+  .chart-title      { font-weight:600; font-size:1rem; letter-spacing:.01em; }
+  .chart-sub        { font-size:.8rem; color:#6c757d; margin-top:-.1rem; margin-bottom:.5rem; }
+
+  /* ── Per-visualization source badges (transparency on every chart) ───────── */
+  .ci-src           { display:inline-flex; align-items:center; gap:.3rem; font-size:.66rem;
+                      font-weight:600; letter-spacing:.02em; padding:.18rem .5rem; border-radius:2rem;
+                      white-space:nowrap; }
+  .ci-src i         { font-size:.8rem; }
+  .ci-src-gov       { background:#e6f6ec; color:#0f7a3d; border:1px solid #bfe6cd; }
+  .ci-src-obs       { background:#eef5ff; color:#0a58ca; border:1px solid #d2e3ff; }
+
+  /* ── DSS answer strip (the six questions, answered at a glance) ───────────── */
+  .ci-answer-strip  { }
+  .ci-ans-tile      { background:#fff; border:1px solid #e6e9ec; border-radius:.7rem;
+                      padding:.6rem .75rem; height:100%; border-top:3px solid #adb5bd; }
+  .ci-ans-tile.t-pest    { border-top-color:#dc3545; }
+  .ci-ans-tile.t-disease { border-top-color:#6610f2; }
+  .ci-ans-tile.t-month   { border-top-color:#0dcaf0; }
+  .ci-ans-tile.t-season  { border-top-color:#fd7e14; }
+  .ci-ans-l         { font-size:.66rem; text-transform:uppercase; letter-spacing:.05em; color:#8a929b; }
+  .ci-ans-v         { font-size:1.02rem; font-weight:700; color:#1f2933; line-height:1.18; }
+  .ci-ans-s         { font-size:.7rem; color:#9aa1a9; }
+
+  /* ── Primary (government) vs enrichment (observation) blocks ──────────────── */
+  .ci-primary       { background:#fff; border:1px solid #cfe9d8; border-left:5px solid #198754;
+                      border-radius:.75rem; height:100%; }
+  .ci-enrich        { background:#fbfcfe; border:1px solid #e6e9ec; border-radius:.75rem; height:100%; }
+  .ci-block-h       { font-weight:700; font-size:.95rem; color:#212529; }
+  .ci-mini-h        { font-size:.74rem; font-weight:700; text-transform:uppercase; letter-spacing:.04em;
+                      color:#56616c; }
+
+  /* ── Ranking / share bars (identical to Trends pest-damage bars) ──────────── */
+  .pbar-row         { display:flex; align-items:center; gap:.55rem; margin-bottom:.42rem; }
+  .pbar-name        { flex:0 0 7.6rem; font-size:.78rem; font-weight:600; color:#33414c; text-align:right;
+                      overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .pbar-track       { flex:1; height:1.25rem; background:#f1f3f5; border-radius:.35rem; overflow:hidden; }
+  .pbar-fill        { height:100%; border-radius:.35rem; background:#1b8a55; min-width:3px; }
+  .pbar-fill.pest   { background:#dc3545; }
+  .pbar-fill.pest.top    { background:#b02a37; }
+  .pbar-fill.disease     { background:#6610f2; }
+  .pbar-fill.disease.top { background:#520dc2; }
+  .pbar-val         { flex:0 0 auto; min-width:4.6rem; font-size:.74rem; color:#56616c;
+                      font-variant-numeric:tabular-nums; white-space:nowrap; text-align:right; }
+  .pbar-val strong  { color:#212529; }
+
+  /* ── Heatmap (identical tokens to Trends) ────────────────────────────────── */
+  .hm-wrap          { overflow-x:auto; }
+  .hm-table         { font-size:.72rem; border-collapse:separate; border-spacing:3px; margin:0; }
+  .hm-table th      { font-weight:600; color:#495057; padding:.1rem .3rem; }
+  .hm-cell          { min-width:2.1rem; text-align:center; border-radius:5px; padding:.32rem .2rem;
+                      font-variant-numeric:tabular-nums; }
+  .hm-zero          { background:#f1f3f5; color:#ced4da; }
+  .hm-total         { background:#eef1f4; font-weight:700; color:#343a40; }
+  .hm-strong        { color:#fff; font-weight:600; }
+
+  /* ── Crop section header badges ──────────────────────────────────────────── */
+  .ci-section-badge { font-size:.78rem; }
+  .text-purple      { color:#6f42c1 !important; }
+  .border-purple    { border-color:#6f42c1 !important; }
+  .ci-btn-eggplant  { color:#6f42c1; border:1px solid #6f42c1; background:transparent; }
+  .ci-btn-eggplant:hover { color:#fff; background:#6f42c1; }
+  .ci-chevron       { transition:transform .2s ease; }
+  .collapsed .ci-chevron { transform:rotate(-90deg); }
+  .ci-records-btn   { text-decoration:none; font-size:.82rem; }
+</style>
+
+<div class="container-fluid py-3 px-4 ci-page">
+
+  <!-- Page Header -->
+  <div class="d-flex align-items-start gap-3 mb-2">
+    <i class="bi bi-layers-fill text-success fs-2 mt-1"></i>
+    <div>
+      <h3 class="fw-bold mb-0" data-i18n="ci-title">Crop Intelligence — Balanga City</h3>
+      <p class="text-muted mb-1 small">
+        <span data-i18n="ci-subtitle">Historical pest &amp; disease intelligence — reference dashboard</span> &nbsp;|&nbsp;
+        <span class="ci-src ci-src-gov"><i class="bi bi-building"></i>Official Government Records</span>
+        <span class="ci-src ci-src-obs ms-1"><i class="bi bi-database"></i>Project Observation Dataset</span>
+      </p>
+      <p class="section-sub mb-0">
+        <i class="bi bi-info-circle me-1"></i>
+        <strong>Historical &amp; reference intelligence</strong> — for forward-looking projections see
+        <a href="{{ url_for('main.analytics_view') }}" class="fw-semibold text-decoration-none">Trends &amp; Forecast</a>.
+        This page describes what has already been documented; it does not predict.
+      </p>
+    </div>
+  </div>
+
+  <!-- Summary Stats Row (compact) -->
+  <div class="row g-2 mb-3">
+    <div class="col-6 col-md-3 col-xl">
+      <div class="ci-ans-tile text-center"><div class="ci-ans-l">Crops Monitored</div>
+        <div class="ci-ans-v text-success">3</div><div class="ci-ans-s">Rice · Mango · Eggplant</div></div>
+    </div>
+    <div class="col-6 col-md-3 col-xl">
+      <div class="ci-ans-tile text-center"><div class="ci-ans-l">Government Coverage</div>
+        <div class="ci-ans-v text-success" style="font-size:1.05rem">2021–2025</div><div class="ci-ans-s">Official outbreak records</div></div>
+    </div>
+    <div class="col-6 col-md-3 col-xl">
+      <div class="ci-ans-tile text-center"><div class="ci-ans-l">Documented Pest/Disease Classes</div>
+        <div class="ci-ans-v text-primary" id="ci-stat-classes">—</div><div class="ci-ans-s">Across all 3 crops</div></div>
+    </div>
+    <div class="col-6 col-md-3 col-xl">
+      <div class="ci-ans-tile text-center"><div class="ci-ans-l">Peak Outbreak Window</div>
+        <div class="ci-ans-v text-info" style="font-size:1.05rem">Aug–Sep</div><div class="ci-ans-s">Wet-season pest pressure</div></div>
+    </div>
+    <div class="col-6 col-md-3 col-xl">
+      <div class="ci-ans-tile text-center"><div class="ci-ans-l">Peak Single Outbreak</div>
+        <div class="ci-ans-v text-warning" style="font-size:1.05rem">51 HAS</div><div class="ci-ans-s">Rice Bug, WS-2023 (gov record)</div></div>
+    </div>
+    <div class="col-6 col-md-3 col-xl">
+      <div class="ci-ans-tile text-center"><div class="ci-ans-l">Peak Monthly Rainfall</div>
+        <div class="ci-ans-v text-info" style="font-size:1.05rem">780 mm</div><div class="ci-ans-s">August (PAGASA normals)</div></div>
+    </div>
+  </div>
+
+  <!-- Section Navigation Pills -->
+  <div class="d-flex gap-2 flex-wrap mb-3 p-2 bg-white rounded shadow-sm">
+    <span class="text-muted small fw-semibold me-1 align-self-center">Jump to:</span>
+    <a href="#climate-intelligence" class="btn btn-sm btn-outline-info"><i class="bi bi-cloud-rain me-1"></i>Climate</a>
+    <a href="#rice-intelligence" class="btn btn-sm btn-outline-success"><i class="bi bi-bug me-1"></i>Rice</a>
+    <a href="#mango-intelligence" class="btn btn-sm btn-outline-warning"><i class="bi bi-tree me-1"></i>Mango</a>
+    <a href="#eggplant-intelligence" class="btn btn-sm ci-btn-eggplant"><i class="bi bi-clipboard2-data me-1"></i>Eggplant</a>
+    <a href="#data-transparency" class="btn btn-sm btn-outline-secondary"><i class="bi bi-shield-check me-1"></i>Transparency</a>
+  </div>
+
+  <!-- ══════════════════════════════════════════════════════════════ -->
+  <!-- SECTION 01 — SHARED CLIMATE INTELLIGENCE (compact)            -->
+  <!-- ══════════════════════════════════════════════════════════════ -->
+  <div id="climate-intelligence" class="d-flex align-items-center gap-2 mb-1 mt-1 text-info section-head">
+    <span class="badge bg-info text-white ci-section-badge">01</span>
+    <h5 class="fw-bold mb-0 text-dark">Shared Climate Intelligence</h5>
+    <span class="ci-src ci-src-obs ms-1"><i class="bi bi-cloud-sun"></i>PAGASA CLIMAP normals</span>
+  </div>
+  <div class="section-sub mb-2">Environmental driver shared by all three crops — City of Balanga monthly climatological normals.</div>
+
+  <div class="card chart-card shadow-sm mb-4 border-start border-info border-4">
+    <div class="card-body">
+      <div class="row g-3">
+        <!-- Rainfall + temp charts side by side (no empty space) -->
+        <div class="col-lg-7">
+          <div class="chart-title"><i class="bi bi-bar-chart-fill text-info me-1"></i>Monthly Rainfall Distribution</div>
+          <div class="chart-sub">Peak in August (~780 mm) drives the highest wet-season pest pressure.</div>
+          <div class="chart-box" style="height:230px"><canvas id="pagasaRainfallChart"></canvas></div>
+        </div>
+        <div class="col-lg-5">
+          <div class="chart-title"><i class="bi bi-thermometer-half text-danger me-1"></i>Monthly Temperature Range</div>
+          <div class="chart-sub">Warmer months amplify pest reproduction rates.</div>
+          <div class="chart-box" style="height:230px"><canvas id="pagasaTempChart"></canvas></div>
+        </div>
+      </div>
+      <!-- Compact wet/dry context -->
+      <div class="row g-2 mt-1">
+        <div class="col-md-6">
+          <div class="p-2 bg-warning-subtle rounded border border-warning small h-100">
+            <strong class="text-warning"><i class="bi bi-sun me-1"></i>Dry Season (Dec–May), 9–207 mm/mo:</strong>
+            favors sucking/boring pests — Eggplant Fruit Borer, Mango Hoppers, rice green-leafhoppers (tungro vector).
+          </div>
+        </div>
+        <div class="col-md-6">
+          <div class="p-2 bg-info-subtle rounded border border-info small h-100">
+            <strong class="text-info"><i class="bi bi-cloud-rain me-1"></i>Wet Season (Jun–Nov), 67–780 mm/mo:</strong>
+            favors rice pests and fungal/bacterial disease — humidity &gt;85% accelerates disease onset.
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════════════════════════════════════════════════════════ -->
+  <!-- SECTION 02 — RICE (emphasis: breadth of pests AND diseases)   -->
+  <!-- ══════════════════════════════════════════════════════════════ -->
+  <div id="rice-intelligence" class="d-flex align-items-center gap-2 mb-1 mt-1 text-success section-head">
+    <span class="badge bg-success text-white ci-section-badge">02</span>
+    <h5 class="fw-bold mb-0 text-dark">Rice — Historical Intelligence</h5>
+    <span class="ci-src ci-src-gov"><i class="bi bi-building"></i>Gov Records</span>
+    <span class="ci-src ci-src-obs"><i class="bi bi-database"></i>Observation Dataset</span>
+  </div>
+  <div class="section-sub mb-2">The richest documented crop — full insect-pest <em>and</em> disease catalog, with official wet-season outbreak records.</div>
+
+  <div class="card chart-card shadow-sm mb-4 border-start border-success border-4">
+    <div class="card-body">
+
+      <!-- DSS answer strip -->
+      <div class="row g-2 mb-3 ci-answer-strip" data-ci-strip="Rice">
+        <div class="col-6 col-lg-3"><div class="ci-ans-tile t-pest"><div class="ci-ans-l">Most Active Pest</div>
+          <div class="ci-ans-v" id="ci-ans-pest-rice">—</div><div class="ci-ans-s">Observation dataset</div></div></div>
+        <div class="col-6 col-lg-3"><div class="ci-ans-tile t-disease"><div class="ci-ans-l">Most Active Disease</div>
+          <div class="ci-ans-v" id="ci-ans-disease-rice">—</div><div class="ci-ans-s">Observation dataset</div></div></div>
+        <div class="col-6 col-lg-3"><div class="ci-ans-tile t-month"><div class="ci-ans-l">Peak Months</div>
+          <div class="ci-ans-v" id="ci-ans-months-rice">—</div><div class="ci-ans-s">Most occurrences</div></div></div>
+        <div class="col-6 col-lg-3"><div class="ci-ans-tile t-season"><div class="ci-ans-l">Dominant Season</div>
+          <div class="ci-ans-v" id="ci-ans-season-rice">—</div><div class="ci-ans-s">Observation dataset</div></div></div>
+      </div>
+
+      <div class="row g-3">
+        <!-- PRIMARY — Government records -->
+        <div class="col-lg-7">
+          <div class="ci-primary p-3">
+            <div class="d-flex justify-content-between align-items-center mb-1">
+              <span class="ci-block-h"><i class="bi bi-building text-success me-1"></i>Official Outbreak Records</span>
+              <span class="ci-src ci-src-gov"><i class="bi bi-patch-check"></i>Official Government Records</span>
+            </div>
+            <div class="chart-sub">Area affected (HAS) per wet season — Stem Borer &amp; Rice Bug, Balanga City Agriculture Office.</div>
+            <div class="chart-box" style="height:200px"><canvas id="ci-govchart-rice"></canvas></div>
+            <button class="btn btn-sm btn-link ci-records-btn text-success mt-1 collapsed p-0" type="button"
+                    data-bs-toggle="collapse" data-bs-target="#riceRecords" aria-expanded="false">
+              <i class="bi bi-table me-1"></i>View official records &amp; thresholds <i class="bi bi-chevron-down ci-chevron"></i>
+            </button>
+            <div class="collapse" id="riceRecords">
+              <div class="row g-2 mt-1">
+                <div class="col-sm-6">
+                  <div class="ci-mini-h mb-1"><i class="bi bi-slash-circle me-1"></i>Stem Borer
+                    <span class="fw-normal text-muted">· {{ outbreak_records.rice_stem_borer.population_threshold }}</span></div>
+                  <table class="table table-sm small mb-0">
+                    <thead class="table-light"><tr><th>Season</th><th class="text-end">HAS</th></tr></thead>
+                    <tbody>
+                      {% for rec in outbreak_records.rice_stem_borer.records %}
+                      <tr><td>{{ rec.period }}</td><td class="text-end fw-semibold">{{ rec.area_has }}</td></tr>
+                      {% endfor %}
+                    </tbody>
+                  </table>
+                </div>
+                <div class="col-sm-6">
+                  <div class="ci-mini-h mb-1"><i class="bi bi-bug-fill me-1"></i>Rice Bug
+                    <span class="fw-normal text-muted">· {{ outbreak_records.rice_bug.population_threshold }}</span></div>
+                  <table class="table table-sm small mb-0">
+                    <thead class="table-light"><tr><th>Season</th><th class="text-end">HAS</th></tr></thead>
+                    <tbody>
+                      {% for rec in outbreak_records.rice_bug.records %}
+                      <tr><td>{{ rec.period }}</td><td class="text-end fw-semibold">{{ rec.area_has }}</td></tr>
+                      {% endfor %}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+            <div class="alert alert-warning d-flex gap-2 py-2 px-2 small mt-2 mb-0">
+              <i class="bi bi-lightbulb-fill flex-shrink-0 mt-1 text-warning"></i>
+              <div><strong>Key finding:</strong> Rice Bug peaked at 51 HAS in WS-2023 (vs 26 HAS Stem Borer that year).
+                Rice Bug is not in the ML training set — a documented gap between local field records and the model.</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ENRICHMENT — Observation intelligence -->
+        <div class="col-lg-5">
+          <div class="ci-enrich p-3">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+              <span class="ci-block-h"><i class="bi bi-database text-primary me-1"></i>Documented Occurrence Intelligence</span>
+              <span class="ci-src ci-src-obs"><i class="bi bi-database"></i><span id="ci-prov-rice">Project Observation Dataset</span></span>
+            </div>
+            <div class="ci-mini-h mb-1"><i class="bi bi-bug text-danger me-1"></i>Most Active Pests</div>
+            <div id="ci-pests-rice" class="mb-2"></div>
+            <div class="ci-mini-h mb-1"><i class="bi bi-virus text-purple me-1"></i>Most Active Diseases</div>
+            <div id="ci-diseases-rice" class="mb-2"></div>
+            <button class="btn btn-sm btn-link ci-records-btn text-primary p-0" type="button"
+                    data-bs-toggle="collapse" data-bs-target="#riceHeatmap" aria-expanded="true">
+              <i class="bi bi-calendar3 me-1"></i>Monthly occurrence calendar <i class="bi bi-chevron-down ci-chevron"></i>
+            </button>
+            <div class="collapse show" id="riceHeatmap">
+              <div class="hm-wrap mt-2" id="ci-heatmap-rice"></div>
+              <div class="ci-ans-s mt-1">Darker = more documented occurrences. Legend max: <span id="ci-heatmap-max-rice">—</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- What to monitor (preserved recommendations) -->
+      <button class="btn btn-outline-success w-100 d-flex justify-content-between align-items-center mt-3 collapsed" type="button"
+              data-bs-toggle="collapse" data-bs-target="#riceMgmt" aria-expanded="false">
+        <span class="fw-semibold"><i class="bi bi-shield-check me-1"></i>What to monitor — Rice intervention guide</span>
+        <i class="bi bi-chevron-down ci-chevron"></i>
+      </button>
+      <div class="collapse" id="riceMgmt">
+        <div class="row g-3 mt-1">
+          <div class="col-md-4"><div class="card border-0 bg-success-subtle h-100"><div class="card-body p-3">
+            <h6 class="text-success fw-semibold"><i class="bi bi-eye me-1"></i>Monitoring Protocol</h6>
+            <ul class="small text-muted mb-0 ps-3">
+              <li>Inspect for stem borer egg masses at tillering and booting stages</li>
+              <li>Check for rice bug aggregation at heading and milking stages</li>
+              <li>Use pheromone traps to track adult stem borer populations</li>
+              <li>Walk field diagonals; sample at least 20 hills per hectare</li>
+            </ul></div></div></div>
+          <div class="col-md-4"><div class="card border-0 bg-warning-subtle h-100"><div class="card-body p-3">
+            <h6 class="text-warning fw-semibold"><i class="bi bi-tools me-1"></i>Cultural Control</h6>
+            <ul class="small text-muted mb-0 ps-3">
+              <li>Practice synchronous planting to break pest carryover cycles</li>
+              <li>Use resistant rice varieties (NSIC Rc 216, NSIC Rc 222)</li>
+              <li>Remove rice stubble and ratoon crops after harvest</li>
+              <li>Minimize weeds around paddy borders to reduce rice bug refuge</li>
+            </ul></div></div></div>
+          <div class="col-md-4"><div class="card border-0 bg-danger-subtle h-100"><div class="card-body p-3">
+            <h6 class="text-danger fw-semibold"><i class="bi bi-droplet me-1"></i>Chemical Control</h6>
+            <ul class="small text-muted mb-0 ps-3">
+              <li>Apply chlorantraniliprole or lambda-cyhalothrin at egg mass stage</li>
+              <li>Use malathion or synthetic pyrethroids for rice bug control</li>
+              <li>Apply only when threshold is reached — avoid prophylactic spraying</li>
+              <li>Alternate insecticide classes to prevent resistance buildup</li>
+            </ul></div></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════════════════════════════════════════════════════════ -->
+  <!-- SECTION 03 — MANGO (emphasis: flowering season, hoppers, anthracnose) -->
+  <!-- ══════════════════════════════════════════════════════════════ -->
+  <div id="mango-intelligence" class="d-flex align-items-center gap-2 mb-1 mt-1 text-warning section-head">
+    <span class="badge bg-warning text-dark ci-section-badge">03</span>
+    <h5 class="fw-bold mb-0 text-dark">Mango — Historical Intelligence</h5>
+    <span class="ci-src ci-src-gov"><i class="bi bi-building"></i>Gov Records</span>
+    <span class="ci-src ci-src-obs"><i class="bi bi-database"></i>Observation Dataset</span>
+  </div>
+  <div class="section-sub mb-2">Dry-season flowering crop — Mango Hopper pressure peaks Nov–Feb, with Anthracnose as the key wet-season disease.</div>
+
+  <div class="card chart-card shadow-sm mb-4 border-start border-warning border-4">
+    <div class="card-body">
+
+      <div class="row g-2 mb-3 ci-answer-strip" data-ci-strip="Mango">
+        <div class="col-6 col-lg-3"><div class="ci-ans-tile t-pest"><div class="ci-ans-l">Most Active Pest</div>
+          <div class="ci-ans-v" id="ci-ans-pest-mango">—</div><div class="ci-ans-s">Observation dataset</div></div></div>
+        <div class="col-6 col-lg-3"><div class="ci-ans-tile t-disease"><div class="ci-ans-l">Most Active Disease</div>
+          <div class="ci-ans-v" id="ci-ans-disease-mango">—</div><div class="ci-ans-s">Observation dataset</div></div></div>
+        <div class="col-6 col-lg-3"><div class="ci-ans-tile t-month"><div class="ci-ans-l">Peak Months</div>
+          <div class="ci-ans-v" id="ci-ans-months-mango">—</div><div class="ci-ans-s">Flowering window</div></div></div>
+        <div class="col-6 col-lg-3"><div class="ci-ans-tile t-season"><div class="ci-ans-l">Dominant Season</div>
+          <div class="ci-ans-v" id="ci-ans-season-mango">—</div><div class="ci-ans-s">Observation dataset</div></div></div>
+      </div>
+
+      <div class="row g-3">
+        <!-- PRIMARY — Government records -->
+        <div class="col-lg-7">
+          <div class="ci-primary p-3" style="border-left-color:#fd7e14;border-color:#ffe0bd;">
+            <div class="d-flex justify-content-between align-items-center mb-1">
+              <span class="ci-block-h"><i class="bi bi-building text-warning me-1"></i>Official Outbreak Records — Mango Hoppers</span>
+              <span class="ci-src ci-src-gov"><i class="bi bi-patch-check"></i>Official Government Records</span>
+            </div>
+            <div class="chart-sub">Area affected (HAS) during the flowering/early-fruiting window · threshold {{ outbreak_records.mango_hoppers.population_threshold }}.</div>
+            <div class="chart-box" style="height:200px"><canvas id="ci-govchart-mango"></canvas></div>
+            <button class="btn btn-sm btn-link ci-records-btn text-warning mt-1 collapsed p-0" type="button"
+                    data-bs-toggle="collapse" data-bs-target="#mangoRecords" aria-expanded="false">
+              <i class="bi bi-table me-1"></i>View official records <i class="bi bi-chevron-down ci-chevron"></i>
+            </button>
+            <div class="collapse" id="mangoRecords">
+              <table class="table table-sm small mb-0 mt-1">
+                <thead class="table-light"><tr><th>Occurrence Period</th><th class="text-end">Area (HAS)</th></tr></thead>
+                <tbody>
+                  {% for rec in outbreak_records.mango_hoppers.records %}
+                  <tr><td>{{ rec.period }}</td><td class="text-end fw-semibold">{{ rec.area_has }}</td></tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+            <div class="p-2 bg-warning-subtle rounded border border-warning small mt-2">
+              <strong class="text-warning"><i class="bi bi-exclamation-triangle me-1"></i>Anthracnose context:</strong>
+              In the wet season (Jun–Nov), <em>Colletotrichum gloeosporioides</em> becomes a significant secondary
+              threat — fungal pressure rises above ~400 mm/month rainfall. Watch for blackish-brown lesions on
+              leaves, flowers and young fruit.
+            </div>
+          </div>
+        </div>
+
+        <!-- ENRICHMENT -->
+        <div class="col-lg-5">
+          <div class="ci-enrich p-3">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+              <span class="ci-block-h"><i class="bi bi-database text-primary me-1"></i>Documented Occurrence Intelligence</span>
+              <span class="ci-src ci-src-obs"><i class="bi bi-database"></i><span id="ci-prov-mango">Project Observation Dataset</span></span>
+            </div>
+            <div class="ci-mini-h mb-1"><i class="bi bi-bug text-danger me-1"></i>Most Active Pests</div>
+            <div id="ci-pests-mango" class="mb-2"></div>
+            <div class="ci-mini-h mb-1"><i class="bi bi-virus text-purple me-1"></i>Most Active Diseases</div>
+            <div id="ci-diseases-mango" class="mb-2"></div>
+            <button class="btn btn-sm btn-link ci-records-btn text-primary p-0 collapsed" type="button"
+                    data-bs-toggle="collapse" data-bs-target="#mangoHeatmap" aria-expanded="false">
+              <i class="bi bi-calendar3 me-1"></i>Monthly occurrence calendar <i class="bi bi-chevron-down ci-chevron"></i>
+            </button>
+            <div class="collapse" id="mangoHeatmap">
+              <div class="hm-wrap mt-2" id="ci-heatmap-mango"></div>
+              <div class="ci-ans-s mt-1">Darker = more documented occurrences. Legend max: <span id="ci-heatmap-max-mango">—</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <button class="btn btn-outline-warning w-100 d-flex justify-content-between align-items-center mt-3 collapsed" type="button"
+              data-bs-toggle="collapse" data-bs-target="#mangoMgmt" aria-expanded="false">
+        <span class="fw-semibold"><i class="bi bi-shield-check me-1"></i>What to monitor — Mango intervention guide</span>
+        <i class="bi bi-chevron-down ci-chevron"></i>
+      </button>
+      <div class="collapse" id="mangoMgmt">
+        <div class="row g-3 mt-1">
+          <div class="col-md-4"><div class="card border-0 bg-success-subtle h-100"><div class="card-body p-3">
+            <h6 class="text-success fw-semibold"><i class="bi bi-eye me-1"></i>Monitoring Protocol</h6>
+            <ul class="small text-muted mb-0 ps-3">
+              <li>Inspect flower panicles weekly during inflorescence emergence</li>
+              <li>Count hoppers per panicle — intervene at 51 insects/flower panicle</li>
+              <li>Monitor for Anthracnose lesions during wet season periods</li>
+              <li>Check for fruit infection at early fruitset stage</li>
+            </ul></div></div></div>
+          <div class="col-md-4"><div class="card border-0 bg-warning-subtle h-100"><div class="card-body p-3">
+            <h6 class="text-warning fw-semibold"><i class="bi bi-tools me-1"></i>Cultural Control</h6>
+            <ul class="small text-muted mb-0 ps-3">
+              <li>Prune canopy to improve air circulation and reduce humidity</li>
+              <li>Avoid excessive nitrogen fertilization before the flowering period</li>
+              <li>Remove and destroy infected twigs, leaves, and fruit promptly</li>
+              <li>Avoid overhead irrigation during bloom to limit fungal spread</li>
+            </ul></div></div></div>
+          <div class="col-md-4"><div class="card border-0 bg-danger-subtle h-100"><div class="card-body p-3">
+            <h6 class="text-danger fw-semibold"><i class="bi bi-droplet me-1"></i>Chemical Control</h6>
+            <ul class="small text-muted mb-0 ps-3">
+              <li>Apply imidacloprid or malathion at early bloom stage for hoppers</li>
+              <li>Spray in early morning to avoid impact on pollinators</li>
+              <li>Use mancozeb or copper fungicide as protectant against Anthracnose</li>
+              <li>Repeat applications at 14-day intervals during peak hopper season</li>
+            </ul></div></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════════════════════════════════════════════════════════ -->
+  <!-- SECTION 04 — EGGPLANT (emphasis: fruit-borer two windows + disease) -->
+  <!-- ══════════════════════════════════════════════════════════════ -->
+  <div id="eggplant-intelligence" class="d-flex align-items-center gap-2 mb-1 mt-1 section-head">
+    <span class="badge text-white ci-section-badge" style="background:#6f42c1;">04</span>
+    <h5 class="fw-bold mb-0 text-dark">Eggplant — Historical Intelligence</h5>
+    <span class="ci-src ci-src-gov"><i class="bi bi-building"></i>Gov Records</span>
+    <span class="ci-src ci-src-obs"><i class="bi bi-database"></i>Observation Dataset</span>
+  </div>
+  <div class="section-sub mb-2">Fruit Borer recurs in two windows a year (Jan–May, Oct–Jan); the observation dataset adds the documented disease catalog.</div>
+
+  <div class="card chart-card shadow-sm mb-4 border-start border-purple border-4">
+    <div class="card-body">
+
+      <div class="row g-2 mb-3 ci-answer-strip" data-ci-strip="Eggplant">
+        <div class="col-6 col-lg-3"><div class="ci-ans-tile t-pest"><div class="ci-ans-l">Most Active Pest</div>
+          <div class="ci-ans-v" id="ci-ans-pest-eggplant">—</div><div class="ci-ans-s">Observation dataset</div></div></div>
+        <div class="col-6 col-lg-3"><div class="ci-ans-tile t-disease"><div class="ci-ans-l">Most Active Disease</div>
+          <div class="ci-ans-v" id="ci-ans-disease-eggplant">—</div><div class="ci-ans-s">Observation dataset</div></div></div>
+        <div class="col-6 col-lg-3"><div class="ci-ans-tile t-month"><div class="ci-ans-l">Peak Months</div>
+          <div class="ci-ans-v" id="ci-ans-months-eggplant">—</div><div class="ci-ans-s">Two dry-season windows</div></div></div>
+        <div class="col-6 col-lg-3"><div class="ci-ans-tile t-season"><div class="ci-ans-l">Dominant Season</div>
+          <div class="ci-ans-v" id="ci-ans-season-eggplant">—</div><div class="ci-ans-s">Observation dataset</div></div></div>
+      </div>
+
+      <div class="row g-3">
+        <!-- PRIMARY — Government records -->
+        <div class="col-lg-7">
+          <div class="ci-primary p-3" style="border-left-color:#6f42c1;border-color:#e0d4f5;">
+            <div class="d-flex justify-content-between align-items-center mb-1">
+              <span class="ci-block-h"><i class="bi bi-building text-purple me-1"></i>Official Outbreak Records — Fruit Borer</span>
+              <span class="ci-src ci-src-gov"><i class="bi bi-patch-check"></i>Official Government Records</span>
+            </div>
+            <div class="chart-sub">Area affected (HAS) per dry-season window · threshold {{ outbreak_records.eggplant_fruit_borer.population_threshold }}.</div>
+            <div class="chart-box" style="height:200px"><canvas id="ci-govchart-eggplant"></canvas></div>
+            <button class="btn btn-sm btn-link ci-records-btn text-purple mt-1 collapsed p-0" type="button"
+                    data-bs-toggle="collapse" data-bs-target="#eggplantRecords" aria-expanded="false">
+              <i class="bi bi-table me-1"></i>View official records <i class="bi bi-chevron-down ci-chevron"></i>
+            </button>
+            <div class="collapse" id="eggplantRecords">
+              <table class="table table-sm small mb-0 mt-1">
+                <thead class="table-light"><tr><th>Occurrence Period</th><th class="text-end">Area (HAS)</th><th>Season</th></tr></thead>
+                <tbody>
+                  {% for rec in outbreak_records.eggplant_fruit_borer.records %}
+                  <tr><td><i class="bi bi-calendar3 text-muted me-1"></i>{{ rec.period }}</td>
+                    <td class="text-end fw-semibold text-danger">{{ rec.area_has }}</td>
+                    <td><span class="badge bg-warning-subtle text-warning border border-warning small">Dry</span></td></tr>
+                  {% endfor %}
+                </tbody>
+                <tfoot class="table-light"><tr><td class="fw-semibold">Total</td>
+                  <td class="text-end fw-bold text-danger">{{ outbreak_records.eggplant_fruit_borer.records | map(attribute='area_has') | sum }} HAS</td><td></td></tr></tfoot>
+              </table>
+            </div>
+            <div class="p-2 bg-light rounded small text-muted mt-2">
+              <i class="bi bi-calendar-event me-1 text-purple"></i>
+              Fruit Borer follows the dry-season crop cycle with two recurring windows: <strong>January–May</strong> and
+              <strong>October–January</strong>.
+            </div>
+          </div>
+        </div>
+
+        <!-- ENRICHMENT -->
+        <div class="col-lg-5">
+          <div class="ci-enrich p-3">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+              <span class="ci-block-h"><i class="bi bi-database text-primary me-1"></i>Documented Occurrence Intelligence</span>
+              <span class="ci-src ci-src-obs"><i class="bi bi-database"></i><span id="ci-prov-eggplant">Project Observation Dataset</span></span>
+            </div>
+            <div class="ci-mini-h mb-1"><i class="bi bi-bug text-danger me-1"></i>Most Active Pests</div>
+            <div id="ci-pests-eggplant" class="mb-2"></div>
+            <div class="ci-mini-h mb-1"><i class="bi bi-virus text-purple me-1"></i>Most Active Diseases</div>
+            <div id="ci-diseases-eggplant" class="mb-2"></div>
+            <button class="btn btn-sm btn-link ci-records-btn text-primary p-0 collapsed" type="button"
+                    data-bs-toggle="collapse" data-bs-target="#eggplantHeatmap" aria-expanded="false">
+              <i class="bi bi-calendar3 me-1"></i>Monthly occurrence calendar <i class="bi bi-chevron-down ci-chevron"></i>
+            </button>
+            <div class="collapse" id="eggplantHeatmap">
+              <div class="hm-wrap mt-2" id="ci-heatmap-eggplant"></div>
+              <div class="ci-ans-s mt-1">Darker = more documented occurrences. Legend max: <span id="ci-heatmap-max-eggplant">—</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <button class="btn btn-outline-success w-100 d-flex justify-content-between align-items-center mt-3 collapsed" type="button"
+              data-bs-toggle="collapse" data-bs-target="#eggplantMgmt" aria-expanded="false">
+        <span class="fw-semibold"><i class="bi bi-shield-check me-1"></i>What to monitor — Eggplant intervention guide</span>
+        <i class="bi bi-chevron-down ci-chevron"></i>
+      </button>
+      <div class="collapse" id="eggplantMgmt">
+        <div class="row g-3 mt-1">
+          <div class="col-md-4"><div class="card border-0 bg-success-subtle h-100"><div class="card-body p-3">
+            <h6 class="text-success fw-semibold"><i class="bi bi-check2-circle me-1"></i>Monitoring</h6>
+            <ul class="small text-muted mb-0 ps-3">
+              <li>Scout for larvae bore holes in fruit and shoots</li>
+              <li>Count infested fruits (threshold: 6 larvae/plant)</li>
+              <li>Begin monitoring at fruiting stage</li>
+              <li>Check every 7 days during dry season</li>
+            </ul></div></div></div>
+          <div class="col-md-4"><div class="card border-0 bg-warning-subtle h-100"><div class="card-body p-3">
+            <h6 class="text-warning fw-semibold"><i class="bi bi-tools me-1"></i>Cultural Control</h6>
+            <ul class="small text-muted mb-0 ps-3">
+              <li>Remove and destroy infested fruits immediately</li>
+              <li>Use pheromone traps for adult monitoring</li>
+              <li>Wrap young fruits with paper bags</li>
+              <li>Practice crop rotation with non-host plants</li>
+            </ul></div></div></div>
+          <div class="col-md-4"><div class="card border-0 bg-danger-subtle h-100"><div class="card-body p-3">
+            <h6 class="text-danger fw-semibold"><i class="bi bi-droplet me-1"></i>Chemical Control</h6>
+            <ul class="small text-muted mb-0 ps-3">
+              <li>Apply chlorantraniliprole or spinosad at early infestation</li>
+              <li>Spray at 7–10 day intervals during peak season</li>
+              <li>Alternate insecticide classes to prevent resistance</li>
+              <li>Observe pre-harvest interval strictly</li>
+            </ul></div></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════════════════════════════════════════════════════════ -->
+  <!-- SECTION 05 — DATA TRANSPARENCY & SCOPE                        -->
+  <!-- ══════════════════════════════════════════════════════════════ -->
+  <div id="data-transparency" class="d-flex align-items-center gap-2 mb-1 mt-1 text-secondary section-head">
+    <span class="badge bg-secondary text-white ci-section-badge">05</span>
+    <h5 class="fw-bold mb-0 text-dark">Data Transparency &amp; Scope</h5>
+  </div>
+  <div class="section-sub mb-2">Two clearly-labelled layers — official government evidence, and the project's documented observation dataset.</div>
+
+  <div class="card chart-card shadow-sm border-start border-secondary border-3 mb-3">
+    <div class="card-body">
+      <div class="row g-3">
+        <div class="col-md-6">
+          <h6 class="fw-semibold mb-2"><span class="ci-src ci-src-gov"><i class="bi bi-building"></i>Official Government Records</span></h6>
+          <ul class="small text-muted mb-0 ps-3">
+            <li>Source: Balanga City Agriculture Office documentation (real field outbreak records)</li>
+            <li>Drives every <strong>Official Outbreak Records</strong> chart, table and threshold on this page</li>
+            <li>Coverage: WS-2021–WS-2025 (Rice); 2022–2025 (Eggplant); 2021–2024 (Mango)</li>
+            <li>Rice Bug is documented here but is not in the ML training dataset</li>
+          </ul>
+        </div>
+        <div class="col-md-6">
+          <h6 class="fw-semibold mb-2"><span class="ci-src ci-src-obs"><i class="bi bi-database"></i>Project Observation Dataset</span></h6>
+          <ul class="small text-muted mb-0 ps-3">
+            <li>The same documented hybrid dataset used by <a href="{{ url_for('main.analytics_view') }}" class="text-decoration-none">Trends &amp; Forecast</a> (real Balanga records anchored, with rule-labelled augmentation where field history is missing)</li>
+            <li>Drives <strong>Most Active Pests/Diseases</strong>, the <strong>monthly occurrence calendar</strong>, and the answer strips</li>
+            <li>Surfaces the complete documented pest <em>and</em> disease catalog per crop — not just the official-record pests</li>
+            <li>Weather is real NASA POWER (2014–2024), validated vs PAGASA CLIMAP</li>
+          </ul>
+        </div>
+        <div class="col-md-6">
+          <h6 class="fw-semibold mb-2 text-muted"><i class="bi bi-cloud-sun me-1"></i>PAGASA Climate Data</h6>
+          <ul class="small text-muted mb-0 ps-3">
+            <li>Source: PAGASA CLIMAP — City of Balanga monthly climatological normals</li>
+            <li>Historical averages, not real-time or forecast data</li>
+            <li>Used for seasonal context only; actual conditions may deviate</li>
+          </ul>
+        </div>
+        <div class="col-md-6">
+          <h6 class="fw-semibold mb-2 text-muted"><i class="bi bi-shield-exclamation me-1"></i>DSS Scope &amp; Limitations</h6>
+          <ul class="small text-muted mb-0 ps-3">
+            <li>This DSS is a thesis prototype — not a certified agricultural advisory tool</li>
+            <li>This page is historical/reference intelligence — it does not predict (see Trends &amp; Forecast)</li>
+            <li>Corn was excluded due to insufficient records (&lt;20 rows)</li>
+            <li>Predictions should be validated by licensed agricultural technicians</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>
+{% endblock %}
+
+{% block scripts %}
+<!-- Data islands: pure JSON (autoescape-safe via | tojson); the browser never
+     executes these. Keeps crop_intelligence.js free of any template syntax. -->
+<script type="application/json" id="ci-gov-data">{{ outbreak_records | tojson }}</script>
+<script type="application/json" id="ci-records-data">{{ crop_records | tojson }}</script>
+<script type="application/json" id="ci-taxonomy-data">{{ crop_outbreaks | tojson }}</script>
+<script type="application/json" id="ci-provenance-data">{{ crop_provenance | tojson }}</script>
+<script type="application/json" id="ci-pagasa-data">{{ pagasa_chart_data | tojson }}</script>
+<script src="{{ url_for('static', filename='js/crop_intelligence.js') }}"></script>
+{% endblock %}

@@ -1,0 +1,13 @@
+id,Month,Rainfall,MaxTemp,MinTemp,MeanTemp,Region,Province
+10,January,8.26,29.52,23.15,26.33,"Region III",Bataan,
+97,February,9.96,30.32,23.31,26.81,"Region III",Bataan,
+184,March,15.57,31.74,24.24,27.99,"Region III",Bataan,
+271,April,22.63,32.96,25.61,29.29,"Region III",Bataan,
+358,May,212.3,32.3,26.08,29.19,"Region III",Bataan,
+445,June,463.53,30.96,25.65,28.31,"Region III",Bataan,
+532,July,722,30,25.15,27.58,"Region III",Bataan,
+619,August,773.03,29.46,25.16,27.31,"Region III",Bataan,
+706,September,588.02,29.83,25.05,27.44,"Region III",Bataan,
+793,October,192.29,30.54,24.98,27.76,"Region III",Bataan,
+880,November,68.76,30.48,24.64,27.56,"Region III",Bataan,
+967,December,42.28,29.76,23.96,26.86,"Region III",Bataan,

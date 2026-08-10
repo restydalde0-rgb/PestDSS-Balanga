@@ -1,0 +1,178 @@
+{% extends "base.html" %}
+{% block title %}{{ meta.label }} — Dataset Management — Pest DSS{% endblock %}
+
+{% block content %}
+<div class="container-fluid px-4 py-4">
+
+  <!-- Header -->
+  <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2 fade-rise">
+    <div>
+      <a href="{{ url_for('admin.datasets_page') }}" class="text-decoration-none small text-success fw-semibold">
+        <i class="bi bi-arrow-left me-1"></i><span data-i18n="dsv-back">Back to Dataset Management</span>
+      </a>
+      <h2 class="fw-bold mb-0 mt-1">
+        <i class="bi {{ meta.icon }} text-success me-2"></i>{{ meta.label }}
+      </h2>
+      <p class="text-muted small mb-0">
+        {{ total_all }} <span data-i18n="ds-records">records</span>
+        &nbsp;·&nbsp; {{ meta.columns }} <span data-i18n="ds-columns">columns</span>
+        &nbsp;·&nbsp; <span data-i18n="ds-updated">Updated</span> {{ meta.modified }}
+      </p>
+    </div>
+    <div class="d-flex gap-2">
+      <a href="{{ url_for('admin.dataset_export', key=meta.key) }}" class="btn btn-outline-success btn-sm">
+        <i class="bi bi-download me-1"></i><span data-i18n="ds-btn-export">Export CSV</span>
+      </a>
+      <button class="btn btn-success btn-sm fw-semibold" id="addRowBtn">
+        <i class="bi bi-plus-circle me-1"></i><span data-i18n="dsv-add">Add Record</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Search -->
+  <form method="GET" action="{{ url_for('admin.dataset_view', key=meta.key) }}" class="mb-3 fade-rise-2">
+    <div class="input-group input-group-sm" style="max-width: 420px;">
+      <span class="input-group-text bg-white"><i class="bi bi-search text-muted"></i></span>
+      <input type="text" class="form-control" name="q" value="{{ search }}"
+             placeholder="Search all columns…" data-i18n-ph="dsv-search-ph" />
+      <button class="btn btn-outline-success" type="submit" data-i18n="dsv-search-btn">Search</button>
+      {% if search %}
+      <a class="btn btn-outline-secondary" href="{{ url_for('admin.dataset_view', key=meta.key) }}" data-i18n="dsv-clear">Clear</a>
+      {% endif %}
+    </div>
+    {% if search %}
+    <div class="form-text">{{ total }} <span data-i18n="dsv-matches">matching records</span></div>
+    {% endif %}
+  </form>
+
+  <!-- Records table -->
+  <div class="card border-0 shadow-sm fade-rise-3">
+    <div class="card-body p-0">
+      <div class="table-responsive" style="max-height: 65vh;">
+        <table class="table table-hover align-middle mb-0 small">
+          <thead class="table-light">
+            <tr>
+              <th class="ps-3">#</th>
+              {% for col in columns %}
+              <th>{{ col }}</th>
+              {% endfor %}
+              <th class="text-end pe-3" data-i18n="users-th-actions">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in rows %}
+            <tr>
+              <td class="ps-3 text-muted">{{ row.idx + 1 }}</td>
+              {% for v in row['values'] %}
+              <td class="text-truncate" style="max-width: 180px;" title="{{ v }}">{{ v if v != '' else '—' }}</td>
+              {% endfor %}
+              <td class="text-end pe-3">
+                <div class="btn-group btn-group-sm" role="group">
+                  <button class="btn btn-outline-success row-edit-btn" data-row-idx="{{ row.idx }}" title="Edit record">
+                    <i class="bi bi-pencil"></i>
+                  </button>
+                  <button class="btn btn-outline-danger row-delete-btn" data-row-idx="{{ row.idx }}" title="Delete record">
+                    <i class="bi bi-trash"></i>
+                  </button>
+                </div>
+              </td>
+            </tr>
+            {% else %}
+            <tr>
+              <td colspan="{{ columns|length + 2 }}" class="text-center text-muted py-4" data-i18n="dsv-empty">No records found.</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Pagination -->
+  {% if total_pages > 1 %}
+  <div class="d-flex justify-content-center mt-4">
+    <nav aria-label="Dataset pagination">
+      <ul class="pagination pagination-sm mb-0">
+        <li class="page-item {% if page == 1 %}disabled{% endif %}">
+          <a class="page-link" href="?page={{ page-1 }}&q={{ search }}">&laquo;</a>
+        </li>
+        {% for p in range(1, total_pages + 1) %}
+          {% if p == page %}
+          <li class="page-item active"><span class="page-link">{{ p }}</span></li>
+          {% elif (p - page)|abs <= 2 or p == 1 or p == total_pages %}
+          <li class="page-item"><a class="page-link" href="?page={{ p }}&q={{ search }}">{{ p }}</a></li>
+          {% elif (p - page)|abs == 3 %}
+          <li class="page-item disabled"><span class="page-link">&hellip;</span></li>
+          {% endif %}
+        {% endfor %}
+        <li class="page-item {% if page == total_pages %}disabled{% endif %}">
+          <a class="page-link" href="?page={{ page+1 }}&q={{ search }}">&raquo;</a>
+        </li>
+      </ul>
+    </nav>
+  </div>
+  {% endif %}
+</div>
+
+<!-- ── Add / Edit Record Modal (fields built by JS from the column list) ── -->
+<div class="modal fade" id="rowModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-xl">
+    <div class="modal-content border-0 shadow ds-record-modal">
+      <form method="POST" id="rowForm" action="" novalidate>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+        <div class="modal-header bg-success text-white border-0">
+          <div>
+            <h5 class="modal-title fw-bold"><i class="bi bi-pencil-square me-2"></i><span id="rowModalTitle">Record</span></h5>
+            <p class="mb-0 small text-white-50" id="rowModalSubtitle"></p>
+          </div>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body p-4 ds-record-body">
+          <!-- Grouped sections are built by admin_datasets.js so one template
+               serves every dataset; each input keeps its col_<i> name. -->
+          <div id="rowSections"></div>
+        </div>
+        <div class="modal-footer border-top bg-light">
+          <span class="me-auto text-muted small">
+            <i class="bi bi-shield-check me-1 text-success"></i><span data-i18n="dsv-backup-note">A backup is created automatically before saving.</span>
+          </span>
+          <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal" data-i18n="btn-cancel">Cancel</button>
+          <button type="submit" class="btn btn-success btn-sm px-4 fw-semibold" id="rowSaveBtn" data-i18n="btn-save">Save Changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- ── Delete Record Modal ── -->
+<div class="modal fade" id="deleteRowModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-0 shadow">
+      <form method="POST" id="deleteRowForm" action="">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+        <div class="modal-header bg-danger text-white border-0">
+          <h5 class="modal-title fw-bold"><i class="bi bi-trash me-2"></i><span data-i18n="dsv-delete-title">Delete Record</span></h5>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body px-4">
+          <p class="mb-1"><span data-i18n="dsv-delete-msg">Delete record</span> <strong id="deleteRowNum"></strong>?</p>
+          <p class="text-muted small mb-0" data-i18n="dsv-delete-note">A backup of the dataset is created automatically before deletion.</p>
+        </div>
+        <div class="modal-footer border-top bg-light">
+          <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal" data-i18n="btn-cancel">Cancel</button>
+          <button type="submit" class="btn btn-danger btn-sm px-4 fw-semibold" data-i18n="dsv-delete-submit">Delete Record</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- Data islands: page rows + config for admin_datasets.js (no Jinja in JS) -->
+<script type="application/json" id="dataset-columns">{{ columns | tojson }}</script>
+<script type="application/json" id="dataset-rows">{{ rows | tojson }}</script>
+<script type="application/json" id="dataset-config">{{ {'key': meta.key, 'page': page, 'label': meta.label} | tojson }}</script>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/admin_datasets.js') }}"></script>
+{% endblock %}

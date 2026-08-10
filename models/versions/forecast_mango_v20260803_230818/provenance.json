@@ -1,0 +1,59 @@
+{
+  "config": {
+    "track": "forecast_mango",
+    "crop": "Mango",
+    "composition": "all",
+    "engine_version": "1.0.0",
+    "created_by": "admin",
+    "generated_at": "2026-08-03T23:08:19",
+    "dataset_file": "mango_training.csv",
+    "dataset_fingerprint": "36282ca4032cc540",
+    "series_fingerprint": "99b393b1b68a4136",
+    "target": "Monthly observation frequency (dataset records per month)",
+    "target_label": "Projected Monthly Observation Frequency",
+    "disclaimer": "This statistical projection estimates records per month in the project dataset. It is not a forecast of confirmed outbreaks, affected hectares, or actual field cases.",
+    "backtest_disclaimer": "The forecasting module projects monthly observation frequency in the project dataset. Candidate methods are evaluated through rolling historical backtesting, and an administrator approves the active forecast version. This validates the method against held-out historical dataset periods, but it does not constitute field validation of future outbreaks.",
+    "scope": "All recorded Mango pests and diseases",
+    "validate_only": false,
+    "requested_backtest": {
+      "min_train": 24,
+      "horizon": 12,
+      "step": 12,
+      "max_folds": 10,
+      "min_folds": 3
+    },
+    "forecast_horizon": 60
+  },
+  "dataset_file": "mango_training.csv",
+  "dataset_fingerprint": "36282ca4032cc540",
+  "series_fingerprint": "99b393b1b68a4136",
+  "composition": "all",
+  "records_used": 836,
+  "real_anchors": 5,
+  "generated_observations": 831,
+  "monthly_periods": 132,
+  "active_months": 132,
+  "zero_filled_months": 0,
+  "coverage": "January 2014–December 2024",
+  "engine_version": "1.0.0",
+  "candidates_evaluated": [
+    "seasonal_naive",
+    "linear_trend",
+    "sarima"
+  ],
+  "selected_method": "linear_trend",
+  "generated_at": "2026-08-03T23:08:20",
+  "limitations": [
+    "The forecast target is monthly OBSERVATION FREQUENCY (records per month in the project dataset). It is not a count of confirmed outbreaks, affected hectares, or actual field cases.",
+    "The forecasting module projects monthly observation frequency in the project dataset. Candidate methods are evaluated through rolling historical backtesting, and an administrator approves the active forecast version. This validates the method against held-out historical dataset periods, but it does not constitute field validation of future outbreaks.",
+    "A zero-filled month means no record was present in the dataset. It does not prove that no pest activity occurred.",
+    "5 of 836 records are real field anchors; 831 are generated observations.",
+    "0 of 132 months (0.0%) carry no record and are zero-filled.",
+    "Forecast uncertainty increases with the horizon; the 24, 36 and 60-month views are progressively more speculative than the 12-month default.",
+    "Field-outcome validation has not been performed. No projection here has been compared against verified future field results.",
+    "The projection is crop-level. Pest-specific projections remain exploratory and are not part of an approved forecast version.",
+    "Historical records are not geo-tagged at barangay level, so no barangay-level forecast is produced.",
+    "Only 5 real field-confirmed record(s) exist for Mango. The projection is dominated by generated observations.",
+    "99.4% of the records are generated observations, not field-confirmed reports."
+  ]
+}

@@ -1,0 +1,13 @@
+id,Month,Rainfall,MaxTemp,MinTemp,MeanTemp,Region,Province,Municipality
+367,January,9.23,29.24,23.28,26.26,"Region III",Bataan,"City of Balanga"
+2014,February,10.85,30.02,23.45,26.74,"Region III",Bataan,"City of Balanga"
+3661,March,16.01,31.46,24.38,27.92,"Region III",Bataan,"City of Balanga"
+5308,April,21.85,32.72,25.76,29.24,"Region III",Bataan,"City of Balanga"
+6955,May,207.2,32.09,26.24,29.17,"Region III",Bataan,"City of Balanga"
+8602,June,464.71,30.76,25.82,28.29,"Region III",Bataan,"City of Balanga"
+10249,July,713.05,29.82,25.32,27.57,"Region III",Bataan,"City of Balanga"
+11896,August,779.87,29.29,25.31,27.3,"Region III",Bataan,"City of Balanga"
+13543,September,586.53,29.66,25.21,27.43,"Region III",Bataan,"City of Balanga"
+15190,October,191.61,30.33,25.14,27.73,"Region III",Bataan,"City of Balanga"
+16837,November,66.66,30.24,24.77,27.5,"Region III",Bataan,"City of Balanga"
+18484,December,42.68,29.49,24.07,26.78,"Region III",Bataan,"City of Balanga"

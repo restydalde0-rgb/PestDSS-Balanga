@@ -1,0 +1,101 @@
+/*
+ * PestDSS Bataan — Database Schema (Graphviz rendering companion)
+ *
+ * SOURCE OF TRUTH: database_schema.mmd  (Mermaid).
+ * This .dot file exists only to produce print-ready PNG/SVG for the thesis
+ * document. If you change the schema, edit the .mmd first, then mirror it here.
+ *
+ * Render:
+ *   dot -Tpng database_schema.dot -o database_schema.png
+ *   dot -Tsvg database_schema.dot -o database_schema.svg
+ *
+ * Dashed edges = LOGICAL references maintained in application code.
+ * The database declares NO foreign keys.
+ */
+digraph PestDSS_Schema {
+    graph [rankdir=LR, splines=spline, nodesep=0.6, ranksep=1.4,
+           fontname="Segoe UI", bgcolor="white", pad=0.4];
+    node  [shape=plaintext, fontname="Segoe UI"];
+    edge  [fontname="Segoe UI", fontsize=9, color="#5a6b60"];
+
+    users [label=<
+      <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="5">
+        <TR><TD BGCOLOR="#1a4731" COLSPAN="2"><FONT COLOR="white"><B>users</B></FONT></TD></TR>
+        <TR><TD ALIGN="LEFT"><B>id</B></TD><TD ALIGN="LEFT">INTEGER PK</TD></TR>
+        <TR><TD ALIGN="LEFT">fullname</TD><TD ALIGN="LEFT">TEXT NOT NULL</TD></TR>
+        <TR><TD ALIGN="LEFT" PORT="uname">username</TD><TD ALIGN="LEFT">TEXT UNIQUE NOCASE</TD></TR>
+        <TR><TD ALIGN="LEFT">password_hash</TD><TD ALIGN="LEFT">TEXT NOT NULL</TD></TR>
+        <TR><TD ALIGN="LEFT">role</TD><TD ALIGN="LEFT">TEXT CHECK admin|user</TD></TR>
+        <TR><TD ALIGN="LEFT">status</TD><TD ALIGN="LEFT">TEXT CHECK active|inactive</TD></TR>
+        <TR><TD ALIGN="LEFT">created_at</TD><TD ALIGN="LEFT">TIMESTAMP</TD></TR>
+      </TABLE>>];
+
+    predictions [label=<
+      <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="5">
+        <TR><TD BGCOLOR="#1a4731" COLSPAN="2"><FONT COLOR="white"><B>predictions</B></FONT></TD></TR>
+        <TR><TD ALIGN="LEFT"><B>id</B></TD><TD ALIGN="LEFT">INTEGER PK</TD></TR>
+        <TR><TD ALIGN="LEFT">created_at</TD><TD ALIGN="LEFT">TIMESTAMP</TD></TR>
+        <TR><TD ALIGN="LEFT">crop_type</TD><TD ALIGN="LEFT">TEXT</TD></TR>
+        <TR><TD ALIGN="LEFT">barangay</TD><TD ALIGN="LEFT">TEXT</TD></TR>
+        <TR><TD ALIGN="LEFT">month</TD><TD ALIGN="LEFT">INTEGER</TD></TR>
+        <TR><TD ALIGN="LEFT">temp, tempmax, tempmin</TD><TD ALIGN="LEFT">REAL — ML inputs</TD></TR>
+        <TR><TD ALIGN="LEFT">humidity, rainfall</TD><TD ALIGN="LEFT">REAL — ML inputs</TD></TR>
+        <TR><TD ALIGN="LEFT">growth_stage</TD><TD ALIGN="LEFT">TEXT — ML input</TD></TR>
+        <TR><TD ALIGN="LEFT">predicted_pest</TD><TD ALIGN="LEFT">TEXT — output</TD></TR>
+        <TR><TD ALIGN="LEFT">severity</TD><TD ALIGN="LEFT">TEXT — output</TD></TR>
+        <TR><TD ALIGN="LEFT">confidence</TD><TD ALIGN="LEFT">REAL — NULL on fallback</TD></TR>
+        <TR><TD ALIGN="LEFT" PORT="pby">predicted_by</TD><TD ALIGN="LEFT">TEXT — logical ref</TD></TR>
+        <TR><TD ALIGN="LEFT">weather_source</TD><TD ALIGN="LEFT">TEXT — provenance</TD></TR>
+        <TR><TD ALIGN="LEFT"><I>+ 10 provenance cols</I></TD><TD ALIGN="LEFT"><I>see appendix</I></TD></TR>
+      </TABLE>>];
+
+    audit_log [label=<
+      <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="5">
+        <TR><TD BGCOLOR="#1a4731" COLSPAN="2"><FONT COLOR="white"><B>audit_log</B></FONT></TD></TR>
+        <TR><TD ALIGN="LEFT"><B>id</B></TD><TD ALIGN="LEFT">INTEGER PK</TD></TR>
+        <TR><TD ALIGN="LEFT">created_at</TD><TD ALIGN="LEFT">TIMESTAMP</TD></TR>
+        <TR><TD ALIGN="LEFT" PORT="uname">username</TD><TD ALIGN="LEFT">TEXT — logical ref</TD></TR>
+        <TR><TD ALIGN="LEFT">action</TD><TD ALIGN="LEFT">TEXT NOT NULL</TD></TR>
+        <TR><TD ALIGN="LEFT">target</TD><TD ALIGN="LEFT">TEXT</TD></TR>
+        <TR><TD ALIGN="LEFT">status</TD><TD ALIGN="LEFT">TEXT default Success</TD></TR>
+        <TR><TD ALIGN="LEFT">details</TD><TD ALIGN="LEFT">TEXT</TD></TR>
+      </TABLE>>];
+
+    model_versions [label=<
+      <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="5">
+        <TR><TD BGCOLOR="#1a4731" COLSPAN="2"><FONT COLOR="white"><B>model_versions</B></FONT></TD></TR>
+        <TR><TD ALIGN="LEFT"><B>id</B></TD><TD ALIGN="LEFT">INTEGER PK</TD></TR>
+        <TR><TD ALIGN="LEFT">created_at</TD><TD ALIGN="LEFT">TIMESTAMP</TD></TR>
+        <TR><TD ALIGN="LEFT" PORT="trk">track</TD><TD ALIGN="LEFT">TEXT CHECK rice|crops</TD></TR>
+        <TR><TD ALIGN="LEFT">version_label</TD><TD ALIGN="LEFT">TEXT NOT NULL</TD></TR>
+        <TR><TD ALIGN="LEFT">archive_dir</TD><TD ALIGN="LEFT">TEXT NOT NULL</TD></TR>
+        <TR><TD ALIGN="LEFT">metrics_json</TD><TD ALIGN="LEFT">TEXT — JSON</TD></TR>
+        <TR><TD ALIGN="LEFT" PORT="tby">trained_by</TD><TD ALIGN="LEFT">TEXT — logical ref</TD></TR>
+        <TR><TD ALIGN="LEFT">active</TD><TD ALIGN="LEFT">INTEGER default 0</TD></TR>
+        <TR><TD ALIGN="LEFT">dataset_fingerprint</TD><TD ALIGN="LEFT">TEXT — SHA-256 prefix</TD></TR>
+      </TABLE>>];
+
+    users:uname -> predictions:pby
+        [style=dashed, arrowhead=crow, label="logical\n(no FK)"];
+    users:uname -> audit_log:uname
+        [style=dashed, arrowhead=crow, label="logical\n(no FK)"];
+    users:uname -> model_versions:tby
+        [style=dashed, arrowhead=crow, label="logical\n(no FK)"];
+    model_versions:trk -> predictions
+        [style=dashed, arrowhead=crow, constraint=false,
+         label="crop_type maps to track\nvia TRACK_OF (no FK)"];
+
+    legend [shape=note, fillcolor="#fffbe6", style=filled, color="#b58105",
+            fontsize=10, label=<
+      <TABLE BORDER="0" CELLBORDER="0" CELLSPACING="2">
+        <TR><TD ALIGN="LEFT"><B>Engine:</B> SQLite 3 — single file predictions.db</TD></TR>
+        <TR><TD ALIGN="LEFT"><B>Schema source:</B> app/__init__.py::_init_db()</TD></TR>
+        <TR><TD ALIGN="LEFT"><B>Foreign keys:</B> none declared — every dashed edge</TD></TR>
+        <TR><TD ALIGN="LEFT">is a logical reference enforced in application code.</TD></TR>
+        <TR><TD ALIGN="LEFT"><B>Indexes:</B> one — the implicit unique index on</TD></TR>
+        <TR><TD ALIGN="LEFT">users.username.</TD></TR>
+        <TR><TD ALIGN="LEFT"><B>Not tables:</B> datasets (CSV), models (.pkl/.json),</TD></TR>
+        <TR><TD ALIGN="LEFT">training jobs (in-memory + logs), exports (temp files).</TD></TR>
+      </TABLE>>];
+    { rank=sink; legend; }
+}

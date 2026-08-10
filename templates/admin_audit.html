@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% block title %}Audit Log — Pest DSS{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+
+  <!-- Header -->
+  <div class="mb-4 fade-rise">
+    <h2 class="fw-bold mb-1">
+      <i class="bi bi-journal-text text-success me-2"></i><span data-i18n="audit-title">Audit Log</span>
+    </h2>
+    <p class="text-muted mb-0" data-i18n="audit-subtitle">
+      Complete trail of sign-ins and administrative actions ({{ total }} entries).
+    </p>
+  </div>
+
+  <!-- Filters -->
+  <form method="GET" action="{{ url_for('admin.audit_page') }}" class="card border-0 shadow-sm mb-4 fade-rise-2">
+    <div class="card-body py-3">
+      <div class="row g-2 align-items-end">
+        <div class="col-md-4 filter-form-col">
+          <label class="form-label fw-semibold small mb-1" data-i18n="audit-f-action">Action</label>
+          <select class="form-select form-select-sm" name="action">
+            <option value="All" {% if f_action == 'All' %}selected{% endif %}>All</option>
+            {% for a in actions %}
+            <option value="{{ a }}" {% if f_action == a %}selected{% endif %}>{{ a }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-3 filter-form-col">
+          <label class="form-label fw-semibold small mb-1" data-i18n="audit-f-user">User</label>
+          <select class="form-select form-select-sm" name="user">
+            <option value="All" {% if f_user == 'All' %}selected{% endif %}>All</option>
+            {% for u in users %}
+            <option value="{{ u }}" {% if f_user == u %}selected{% endif %}>{{ u }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-3 filter-form-col">
+          <label class="form-label fw-semibold small mb-1" data-i18n="audit-f-status">Status</label>
+          <select class="form-select form-select-sm" name="status">
+            {% for s in ['All', 'Success', 'Failed'] %}
+            <option value="{{ s }}" {% if f_status == s %}selected{% endif %}>{{ s }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-2 filter-form-col">
+          <button type="submit" class="btn btn-success btn-sm w-100 fw-semibold">
+            <i class="bi bi-funnel me-1"></i><span data-i18n="audit-f-apply">Apply</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </form>
+
+  <!-- Log table -->
+  <div class="card border-0 shadow-sm fade-rise-3">
+    <div class="card-body p-0">
+      {% if logs %}
+      <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0 small">
+          <thead class="table-light">
+            <tr>
+              <th class="ps-3" data-i18n="audit-th-time">Timestamp</th>
+              <th data-i18n="audit-th-user">Username</th>
+              <th data-i18n="audit-th-action">Action</th>
+              <th data-i18n="audit-th-target">Target</th>
+              <th data-i18n="audit-th-status">Status</th>
+              <th data-i18n="audit-th-details">Details</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for l in logs %}
+            <tr>
+              <td class="ps-3 text-muted">{{ l.created_at }}</td>
+              <td><i class="bi bi-person-fill text-muted me-1"></i>{{ l.username or '—' }}</td>
+              <td class="fw-semibold">{{ l.action }}</td>
+              <td class="text-muted">{{ l.target or '—' }}</td>
+              <td>
+                {% if l.status == 'Success' %}
+                <span class="badge bg-success-subtle text-success border border-success">Success</span>
+                {% else %}
+                <span class="badge bg-danger-subtle text-danger border border-danger">Failed</span>
+                {% endif %}
+              </td>
+              <td class="text-muted text-truncate" style="max-width: 280px;" title="{{ l.details or '' }}">{{ l.details or '—' }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <div class="text-center text-muted py-5">
+        <i class="bi bi-journal display-4 opacity-25 d-block mb-2"></i>
+        <span data-i18n="audit-empty">No audit entries match the selected filters.</span>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- Pagination -->
+  {% if total_pages > 1 %}
+  <div class="d-flex justify-content-center mt-4">
+    <nav aria-label="Audit pagination">
+      <ul class="pagination pagination-sm mb-0">
+        <li class="page-item {% if page == 1 %}disabled{% endif %}">
+          <a class="page-link" href="?page={{ page-1 }}&action={{ f_action }}&user={{ f_user }}&status={{ f_status }}">&laquo;</a>
+        </li>
+        {% for p in range(1, total_pages + 1) %}
+          {% if p == page %}
+          <li class="page-item active"><span class="page-link">{{ p }}</span></li>
+          {% elif (p - page)|abs <= 2 or p == 1 or p == total_pages %}
+          <li class="page-item"><a class="page-link" href="?page={{ p }}&action={{ f_action }}&user={{ f_user }}&status={{ f_status }}">{{ p }}</a></li>
+          {% elif (p - page)|abs == 3 %}
+          <li class="page-item disabled"><span class="page-link">&hellip;</span></li>
+          {% endif %}
+        {% endfor %}
+        <li class="page-item {% if page == total_pages %}disabled{% endif %}">
+          <a class="page-link" href="?page={{ page+1 }}&action={{ f_action }}&user={{ f_user }}&status={{ f_status }}">&raquo;</a>
+        </li>
+      </ul>
+    </nav>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

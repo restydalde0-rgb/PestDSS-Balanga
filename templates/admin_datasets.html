@@ -1,0 +1,246 @@
+{% extends "base.html" %}
+{% from "partials/workflow.html" import workflow_map %}
+{% block title %}Dataset Management — Pest DSS{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+
+  <!-- Header -->
+  <div class="mb-4 fade-rise">
+    <h2 class="fw-bold mb-1">
+      <i class="bi bi-database-gear text-success me-2"></i><span data-i18n="ds-title">Dataset Management</span>
+    </h2>
+    <p class="text-muted mb-0" data-i18n="ds-subtitle">
+      Import, inspect and edit the datasets the system learns from. Every import is
+      validated, cleaned and prepared automatically, and the previous version is
+      backed up before anything is replaced.
+    </p>
+  </div>
+
+  {{ workflow_map('data') }}
+
+  <div class="dss-advisory mb-4 fade-rise-2">
+    <i class="bi bi-shield-check me-2"></i>
+    <span data-i18n="ds-advisory">
+      Changes to training datasets do not affect the deployed models until the
+      corresponding model is retrained from ML Management. Analytics pages
+      refresh immediately.
+    </span>
+  </div>
+
+  <!-- Pipeline-stage styling. The stage STATES come from
+       datasets.pipeline_stages(); the final stage carries the live dataset
+       status string, which stays the backend contract (dataset_status() and the
+       ML Management readiness card match on those exact words). -->
+  {% set stage_style = {
+       'done':    ('success',   'bi-check-circle-fill'),
+       'current': ('warning',   'bi-arrow-right-circle-fill'),
+       'failed':  ('danger',    'bi-x-circle-fill'),
+       'skipped': ('secondary', 'bi-dash-circle'),
+       'running': ('info',      'bi-hourglass-split'),
+       'pending': ('secondary', 'bi-circle')
+     } %}
+
+  <!-- Dataset cards — operational workspace. Detailed analysis lives on the
+       read-only Dataset Intelligence page (linked per card). -->
+  <div class="row g-3 fade-rise-3">
+    {% for d in datasets %}
+    <div class="col-md-6">
+      <div class="card border-0 shadow-sm h-100 lift" data-ds-card="{{ d.key }}">
+        <div class="card-body p-4">
+          <div class="d-flex align-items-start justify-content-between mb-2">
+            <div class="d-flex align-items-center gap-2">
+              {% if d.accent == 'purple' %}
+              <i class="bi {{ d.icon }} fs-3 text-purple"></i>
+              {% else %}
+              <i class="bi {{ d.icon }} fs-3 text-{{ d.accent }}"></i>
+              {% endif %}
+              <h5 class="fw-bold mb-0">{{ d.label }}</h5>
+            </div>
+            {% if d.exists %}
+            <span class="badge bg-success-subtle text-success border border-success">{{ d.records }} <span data-i18n="ds-records">records</span></span>
+            {% else %}
+            <span class="badge bg-danger-subtle text-danger border border-danger" data-i18n="ds-missing">file missing</span>
+            {% endif %}
+          </div>
+
+          {% if d.key == 'weather' %}
+          <div class="mb-2">
+            <span class="badge bg-info-subtle text-info border border-info"
+                  title="The Weather dataset feeds Analytics &amp; visualisations only — it is not a direct training input to the ML models.">
+              <i class="bi bi-info-circle me-1"></i><span data-i18n="ds-analytics-only">Analytics-only</span>
+            </span>
+          </div>
+          {% endif %}
+
+          <p class="text-muted small mb-2">{{ d.description }}</p>
+          <p class="text-muted small mb-3">
+            <i class="bi bi-clock me-1"></i><span data-i18n="ds-updated">Updated</span> {{ d.modified }}
+            &nbsp;·&nbsp; {{ d.columns }} <span data-i18n="ds-columns">columns</span>
+            &nbsp;·&nbsp; {{ d.size_kb }} KB
+          </p>
+
+          <!-- ── Processing pipeline (display only) ──────────────────────────
+               Every stage below is derived from the summary the import pipeline
+               itself stored (datasets.pipeline_stages); the last stage is the
+               live dataset status, so this strip IS the status — it is not
+               shown twice on the card. -->
+          <div class="ds-pipe-wrap mb-3">
+            <div class="ds-pipe-head">
+              <span data-i18n="ds-pipe-title">Processing pipeline</span>
+              {% if d.last_summary and d.summary_updated %}
+              <span class="ds-pipe-when">· <span data-i18n="ds-pipe-last">last import</span> {{ d.summary_updated }}</span>
+              {% endif %}
+            </div>
+            <ol class="ds-pipe">
+              {% for st in d.stages %}
+              {% set pstyle = stage_style.get(st.state, ('secondary', 'bi-circle')) %}
+              <li class="ds-stage is-{{ st.state }}">
+                <i class="bi {{ pstyle[1] }} ds-stage-icon text-{{ pstyle[0] }}"></i>
+                <div class="ds-stage-body">
+                  {# The four fixed stage names translate; the final stage is the
+                     live status vocabulary and stays as the backend reports it. #}
+                  <div class="ds-stage-label"{% if st.key != 'ready' %} data-i18n="ds-stage-{{ st.key }}"{% endif %}>{{ st.label }}</div>
+                  {% if st.detail %}<div class="ds-stage-detail">{{ st.detail }}</div>{% endif %}
+                </div>
+              </li>
+              {% endfor %}
+            </ol>
+            {% if d.last_summary and d.summary_current is false %}
+            <p class="ds-pipe-foot ds-pipe-stale mb-0" data-i18n="ds-pipe-stale">
+              <i class="bi bi-info-circle me-1"></i>The file changed after this import
+              (records edited here, or the file rebuilt by the project's data scripts),
+              so the counts above describe that import — not the file in use now.
+            </p>
+            {% endif %}
+            {% if not d.last_summary %}
+            <p class="ds-pipe-foot mb-0" data-i18n="ds-pipe-preview">
+              These stages run automatically the moment you import a CSV — there is
+              nothing to start by hand.
+            </p>
+            {% elif d.last_summary.backup %}
+            <p class="ds-pipe-foot mb-0">
+              <i class="bi bi-shield-check me-1"></i><span data-i18n="ds-pipe-backup">Previous version backed up as</span>
+              <code>{{ d.last_summary.backup }}</code>
+              {% if d.last_summary.processing_seconds %}
+              · <span data-i18n="ds-pipe-took">processed in</span> {{ d.last_summary.processing_seconds }}s
+              {% endif %}
+            </p>
+            {% endif %}
+            {% if d.rejected_file and d.last_summary and d.last_summary.rows_rejected %}
+            <a href="{{ url_for('admin.dataset_rejected', key=d.key, filename=d.rejected_file) }}"
+               class="btn btn-outline-danger btn-sm mt-2">
+              <i class="bi bi-download me-1"></i><span data-i18n="ds-rejected-dl">Download rejected rows</span>
+              ({{ d.last_summary.rows_rejected }})
+            </a>
+            {% endif %}
+          </div>
+
+          <!-- Single next-step call to action, shown only when one is due. -->
+          {% if d.status == 'Ready to Retrain' %}
+          <a href="{{ url_for('admin.ml_page') }}" class="next-action tone-warning ds-next mb-3 text-decoration-none">
+            <i class="bi bi-arrow-right-circle na-icon"></i>
+            <div>
+              <span data-i18n="ds-next-train"><strong>Next:</strong> train this model in ML Management</span>
+              <span class="ds-next-sub d-block" data-i18n="ds-next-train-sub">One button trains, evaluates and archives a version.</span>
+            </div>
+          </a>
+          {% elif d.status == 'Validation Failed' %}
+          <div class="next-action tone-danger ds-next mb-3">
+            <i class="bi bi-exclamation-triangle na-icon"></i>
+            <div data-i18n="ds-next-failed">
+              <strong>Next:</strong> download the rejected rows, fix them in your CSV,
+              and import the file again. Nothing was changed.
+            </div>
+          </div>
+          {% endif %}
+
+          <!-- Actions: the workflow action first, then record work and export. -->
+          <div class="d-flex flex-wrap gap-2">
+            <button class="btn btn-warning btn-sm fw-semibold ds-import-btn"
+                    data-key="{{ d.key }}" data-label="{{ d.label }}"
+                    data-records="{{ d.records }}" data-exists="{{ 1 if d.exists and d.records else 0 }}"
+                    data-columns="{{ d.columns }}">
+              <i class="bi bi-upload me-1"></i><span data-i18n="ds-btn-import">Import Dataset</span>
+            </button>
+            <a href="{{ url_for('admin.dataset_view', key=d.key) }}" class="btn btn-outline-success btn-sm">
+              <i class="bi bi-table me-1"></i><span data-i18n="ds-btn-view">View / Edit Records</span>
+            </a>
+            <a href="{{ url_for('admin.dataset_export', key=d.key) }}" class="btn btn-outline-success btn-sm">
+              <i class="bi bi-download me-1"></i><span data-i18n="ds-btn-export">Export CSV</span>
+            </a>
+          </div>
+
+          <!-- ── Cross-navigation: read-only analysis of this dataset. Kept as
+               one quiet line so it never competes with the workflow action. ── -->
+          <hr class="my-3">
+          <div class="ds-analyse small">
+            <span class="text-muted" data-i18n="ds-analyse">Analyse:</span>
+            <a href="{{ url_for('admin.dataset_intelligence_page') }}?dataset={{ d.key }}">
+              <i class="bi bi-clipboard2-data me-1"></i><span data-i18n="ds-view-intel">Dataset Intelligence</span>
+            </a>
+            <span class="text-muted">·</span>
+            <a href="{{ url_for('admin.data_preparation_page') }}">
+              <i class="bi bi-diagram-3 me-1"></i><span data-i18n="ds-next-prep">Data Preparation</span>
+            </a>
+          </div>
+        </div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+
+<!-- ── Import Dataset modal (shared; context filled in by JS) ──────────────
+     Same single POST as before (…/import → datasets.prepare_import). The modal
+     only explains what that one action does, and whether this dataset is being
+     created for the first time or replaced. -->
+<div class="modal fade" id="importModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-0 shadow">
+      <form method="POST" id="importForm" action="" enctype="multipart/form-data">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+        <div class="modal-header bg-warning border-0">
+          <h5 class="modal-title fw-bold">
+            <i class="bi bi-upload me-2"></i><span data-i18n="ds-import-title">Import Dataset</span> — <span id="importLabel"></span>
+          </h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body p-4">
+          <!-- First-import vs replacement — detected from the dataset itself. -->
+          <p class="mb-3 small" id="importContext"></p>
+
+          <div class="ds-modal-steps mb-3">
+            <div class="ds-modal-steps-head" data-i18n="ds-import-auto">Done automatically when you click Import:</div>
+            <ol class="mb-0">
+              <li data-i18n="ds-import-s1"><strong>Validation</strong> — the column structure must match exactly, then every row is checked. If the structure is wrong the file is rejected and nothing changes.</li>
+              <li data-i18n="ds-import-s2"><strong>Cleaning</strong> — spacing, label spelling and number formats are corrected, and exact duplicate rows are removed.</li>
+              <li data-i18n="ds-import-s3"><strong>Feature engineering</strong> — engineered columns are re-derived so the file matches how the model is trained.</li>
+              <li data-i18n="ds-import-s4"><strong>Backup &amp; verify</strong> — the current version is backed up first, and the result is verified before it goes live.</li>
+            </ol>
+          </div>
+          <p class="text-muted small mb-3" data-i18n="ds-import-rejected">
+            Rows that fail validation are set aside, never guessed at, and offered
+            as a rejected-rows report you can download, fix and re-import. At least
+            one valid row is required.
+          </p>
+
+          <div class="mb-1">
+            <label class="form-label fw-semibold" for="importFile" data-i18n="ds-import-file">CSV file</label>
+            <input type="file" class="form-control" id="importFile" name="file" accept=".csv" required />
+            <div class="form-text" id="importHint"></div>
+          </div>
+        </div>
+        <div class="modal-footer border-top bg-light">
+          <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal" data-i18n="btn-cancel">Cancel</button>
+          <button type="submit" class="btn btn-warning btn-sm px-4 fw-semibold" id="importSubmit" data-i18n="ds-import-submit">Import Dataset</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/admin_datasets.js') }}"></script>
+{% endblock %}

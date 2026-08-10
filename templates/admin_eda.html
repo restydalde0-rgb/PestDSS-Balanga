@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+{% block title %}Data Understanding (EDA) — Pest DSS{% endblock %}
+
+{# Section registry: (anchor, number, icon, title). Drives both the jump-nav and
+   the section shells so the two never drift. Bodies are filled by
+   static/js/eda_dashboard.js from the /admin/eda/<key>/data JSON.
+
+   SCOPE: this page answers "what patterns and relationships exist in this
+   dataset?". Dataset HEALTH — quality scores, validation outcome, missing
+   values, duplicates, the column dictionary and training readiness — is
+   answered once, on Dataset Intelligence, and is never restated here. #}
+{% set eda_sections = [
+     ('overview',      1,  'bi-clipboard-data',   'Dataset Snapshot'),
+     ('descriptive',   2,  'bi-table',            'Descriptive Statistics'),
+     ('distribution',  3,  'bi-bar-chart',        'Feature Distributions'),
+     ('correlation',   4,  'bi-grid-3x3',         'Correlation Analysis'),
+     ('outliers',      5,  'bi-exclamation-diamond', 'Outlier Analysis'),
+     ('class_balance', 6,  'bi-pie-chart',        'Class Distribution'),
+     ('seasonal',      7,  'bi-cloud-sun',        'Seasonal Analysis'),
+     ('crop_specific', 8,  'bi-flower1',          'Crop-Specific Analysis'),
+     ('relationships', 9,  'bi-diagram-3',        'Feature Relationships'),
+     ('leakage',       10, 'bi-shield-exclamation', 'Data Leakage Screening'),
+     ('insights',      11, 'bi-lightbulb',        'Research Insights')
+   ] %}
+
+{# Section anchor -> Information Popover help key (see app/help_registry.py). #}
+{% set eda_help = {'descriptive': 'descriptive_statistics', 'distribution': 'distribution', 'correlation': 'correlation', 'outliers': 'outliers', 'class_balance': 'class_balance', 'leakage': 'data_leakage'} %}
+{% set eda_open = ['overview', 'descriptive', 'insights'] %}
+{% block content %}
+<div class="container py-4" id="edaRoot" data-eda-base="{{ url_for('admin.eda_page') }}"
+     data-eda-health="{{ url_for('admin.dataset_intelligence_page') }}">
+
+  <!-- Header -->
+  <div class="mb-3 fade-rise d-flex flex-wrap justify-content-between align-items-start gap-2">
+    <div>
+      <h2 class="fw-bold mb-1">
+        <i class="bi bi-search text-success me-2"></i>Data Understanding <span class="text-muted fw-normal fs-5">(EDA)</span>
+      </h2>
+      <p class="text-muted mb-0">
+        CRISP-DM <strong>Data Understanding</strong> phase — the analytical read of each dataset:
+        <strong>what patterns and relationships exist in it?</strong> Read-only and computed live;
+        nothing here changes a dataset, a model, or a prediction.
+      </p>
+    </div>
+    <a href="{{ url_for('admin.dataset_intelligence_page') }}" class="btn btn-outline-info btn-sm text-nowrap">
+      <i class="bi bi-clipboard2-data me-1"></i>Dataset health &amp; readiness
+    </a>
+  </div>
+
+  <div class="dss-advisory mb-4 fade-rise-2">
+    <i class="bi bi-shield-check me-2"></i>
+    Every figure below is recomputed live from the current CSV on disk (cached by file
+    fingerprint). Correlations and relationships describe <em>observed</em> statistics only —
+    they are not evidence of causation. For data quality, validation, missing values and
+    duplicates, see <a href="{{ url_for('admin.dataset_intelligence_page') }}">Dataset Intelligence</a>.
+  </div>
+
+  <!-- Dataset switcher -->
+  <div class="d-flex flex-wrap align-items-center gap-2 mb-3 eda-switch fade-rise-2" id="edaSwitch">
+    <span class="text-muted small me-1"><i class="bi bi-database me-1"></i>Dataset:</span>
+    {% for d in datasets %}
+    <button type="button"
+            class="btn btn-sm btn-outline-success{% if loop.first %} active{% endif %}"
+            data-eda-key="{{ d.key }}"
+            data-eda-url="{{ url_for('admin.eda_data', key=d.key) }}">
+      <i class="bi {{ d.icon }} me-1"></i>{{ d.label }}
+      <span class="badge bg-light text-muted ms-1">{{ d.records }}</span>
+    </button>
+    {% endfor %}
+  </div>
+
+  <!-- In-page jump navigation -->
+  <div class="next-action mb-4 fade-rise-3">
+    <i class="bi bi-arrow-right-circle na-icon"></i>
+    <div><strong>What to do next:</strong> Start with the Dataset Snapshot and the Research Insights, then expand whichever analysis you need — distributions, correlation, outliers, seasonality or class balance. Detailed statistics and screening stay collapsed to keep this first screen calm.</div>
+  </div>
+  <nav class="eda-jumpnav fade-rise-3" aria-label="EDA sections">
+    {% for anchor, num, icon, title in eda_sections %}
+    <a href="#eda-{{ anchor }}" data-jump="{{ anchor }}"><i class="bi {{ icon }} me-1"></i>{{ num }}. {{ title }}</a>
+    {% endfor %}
+  </nav>
+
+  <!-- Loading / error banners -->
+  <div id="edaLoading" class="text-center text-muted eda-loading d-flex flex-column justify-content-center align-items-center">
+    <div class="spinner-border text-success mb-3" role="status"><span class="visually-hidden">Loading…</span></div>
+    <div>Computing exploratory analysis…</div>
+  </div>
+  <div id="edaError" class="alert alert-danger d-none" role="alert"></div>
+
+  <!-- Section shells (bodies injected by eda_dashboard.js) -->
+  <div id="edaSections" class="d-none">
+    {% for anchor, num, icon, title in eda_sections %}
+    <section class="card border-0 shadow-sm mb-3 eda-section" id="eda-{{ anchor }}" data-section="{{ anchor }}">
+      <div class="card-header bg-white border-0 py-3 d-flex align-items-center gap-2 eda-toggle"
+           role="button" data-bs-toggle="collapse" data-bs-target="#body-{{ anchor }}"
+           aria-expanded="{{ 'true' if anchor in eda_open else 'false' }}" aria-controls="body-{{ anchor }}">
+        <span class="eda-num">{{ num }}</span>
+        <h5 class="fw-bold mb-0 eda-section-title"><i class="bi {{ icon }} text-success me-2"></i>{{ title }}{% if eda_help.get(anchor) %}<span class="help-dot" data-help="{{ eda_help[anchor] }}" aria-label="Explain this section">&#9432;</span>{% endif %}</h5>
+        <span class="badge bg-light text-muted ms-2 d-none" data-section-badge></span>
+        <i class="bi bi-chevron-down ms-auto text-muted eda-chevron"></i>
+      </div>
+      <div class="collapse{{ ' show' if anchor in eda_open else '' }}" id="body-{{ anchor }}">
+        <div class="card-body pt-0" data-section-body>
+          <div class="text-muted small">Loading…</div>
+        </div>
+      </div>
+    </section>
+    {% endfor %}
+  </div>
+
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/eda_dashboard.js') }}"></script>
+{% endblock %}

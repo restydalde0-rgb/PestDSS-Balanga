@@ -1,0 +1,249 @@
+{% extends "base.html" %}
+{% block title %}Home — Pest DSS Bataan{% endblock %}
+
+{% block content %}
+<!-- ── Hero ──────────────────────────────────────────────────────────────────── -->
+<section class="hero-section d-flex align-items-center">
+  <div class="container text-center text-white py-5">
+    <div class="mb-3 fade-rise">
+      <i class="bi bi-bug-fill display-1 text-warning hero-icon-pulse"></i>
+    </div>
+    <span class="badge rounded-pill bg-light text-success fw-semibold mb-3 px-3 py-2 fade-rise"
+          data-i18n="hero-badge">
+      <i class="bi bi-shield-check me-1"></i>Decision Support System &middot; Balanga City Agriculture
+    </span>
+    <h1 class="display-4 fw-bold mb-3 lh-sm fade-rise" data-i18n="hero-title">
+      Pest &amp; Disease Outbreak<br>Decision Support System
+    </h1>
+    <p class="lead mb-1 opacity-90 fade-rise-2" data-i18n="hero-sub">
+      Balanga City, Bataan &mdash; Localized Predictive Analytics
+    </p>
+    <p class="mb-5 opacity-75 fs-6 fade-rise-2" data-i18n="hero-tag">
+      Machine Learning &middot; CRISP-DM Methodology &middot; Decision Tree &amp; Random Forest
+    </p>
+
+    <!-- Primary CTAs -->
+    <div class="d-flex justify-content-center gap-3 flex-wrap mb-3 fade-rise-3">
+      <a href="{{ url_for('main.predict_view') }}"
+         class="btn btn-warning btn-lg px-5 fw-semibold shadow"
+         data-i18n="hero-btn-predict">
+        <i class="bi bi-cpu me-2"></i>Make a Prediction
+      </a>
+      <a href="{{ url_for('main.dashboard') }}"
+         class="btn btn-outline-light btn-lg px-4"
+         data-i18n="hero-btn-dashboard">
+        <i class="bi bi-bar-chart-line me-2"></i>View Dashboard
+      </a>
+    </div>
+    <!-- Secondary CTA -->
+    <div class="d-flex justify-content-center">
+      <a href="{{ url_for('main.crop_intelligence') }}"
+         class="btn btn-outline-light btn-sm px-4 opacity-80"
+         data-i18n="hero-btn-intelligence">
+        <i class="bi bi-layers-fill me-2"></i>Explore Crop Intelligence
+      </a>
+    </div>
+  </div>
+</section>
+
+<!-- ── Stats Bar ───────────────────────────────────────────────────────────── -->
+<section class="stats-bar bg-white border-bottom shadow-sm py-3">
+  <div class="container">
+    <div class="row text-center g-3">
+      <div class="col-6 col-md-3">
+        <div class="stat-item">
+          <div class="stat-number text-success">5+</div>
+          <div class="stat-label" data-i18n="stat-pests-label">Rice Pests Monitored</div>
+        </div>
+      </div>
+      <div class="col-6 col-md-3">
+        <div class="stat-item">
+          <div class="stat-number text-success">2021–2025</div>
+          <div class="stat-label" data-i18n="stat-records-label">Real Outbreak Records</div>
+        </div>
+      </div>
+      <div class="col-6 col-md-3">
+        <div class="stat-item">
+          <div class="stat-number text-success">3</div>
+          <div class="stat-label" data-i18n="stat-crops-label">Crops Supported</div>
+        </div>
+      </div>
+      <div class="col-6 col-md-3">
+        <div class="stat-item">
+          <div class="stat-number text-success">PAGASA</div>
+          <div class="stat-label" data-i18n="stat-climate-label">Climate Data Integrated</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ── DSS advisory statement (academic defensibility) ─────────────────────── -->
+<section class="py-4 bg-white border-bottom">
+  <div class="container">
+    <div class="dss-advisory p-3 d-flex align-items-start gap-3">
+      <i class="bi bi-info-circle-fill fs-4 text-success mt-1"></i>
+      <div data-i18n="home-dss-note">
+        <strong>This is a Decision Support System (DSS).</strong> It combines real NASA POWER weather
+        (validated against PAGASA climate normals), official Balanga City outbreak records, and trained
+        machine-learning models (Decision Tree + Random Forest for Rice; Random Forest for Mango and Eggplant) to produce
+        <strong>advisory</strong> pest-risk guidance. Outputs support farmer and agriculture-office
+        decision-making &mdash; they do not guarantee that an outbreak will occur.
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ── Feature Cards ─────────────────────────────────────────────────────── -->
+<section class="py-5 bg-light">
+  <div class="container">
+    <h2 class="text-center fw-bold mb-2" data-i18n="cap-title">System Capabilities</h2>
+    <p class="text-center text-muted mb-5" data-i18n="cap-sub">
+      Built following the CRISP-DM framework for reproducible data science
+    </p>
+    <div class="row g-4">
+
+      <div class="col-md-4">
+        <div class="card feature-card h-100 border-0 shadow-sm">
+          <div class="card-body text-center p-4">
+            <div class="feature-icon bg-success-subtle rounded-circle mx-auto mb-3">
+              <i class="bi bi-thermometer-half text-success fs-3"></i>
+            </div>
+            <h5 class="fw-semibold" data-i18n="feat-weather-title">Weather-Based Prediction</h5>
+            <p class="text-muted small" data-i18n="feat-weather-desc">
+              Uses temperature and humidity data to identify environmental conditions that drive pest outbreaks.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-md-4">
+        <div class="card feature-card h-100 border-0 shadow-sm">
+          <div class="card-body text-center p-4">
+            <div class="feature-icon bg-warning-subtle rounded-circle mx-auto mb-3">
+              <i class="bi bi-graph-up-arrow text-warning fs-3"></i>
+            </div>
+            <h5 class="fw-semibold" data-i18n="feat-risk-title">Risk Level Assessment</h5>
+            <p class="text-muted small" data-i18n="feat-risk-desc">
+              Classifies outbreak severity as Low, Moderate, or High with clear, actionable recommendations.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-md-4">
+        <div class="card feature-card h-100 border-0 shadow-sm">
+          <div class="card-body text-center p-4">
+            <div class="feature-icon bg-info-subtle rounded-circle mx-auto mb-3">
+              <i class="bi bi-pie-chart-fill text-info fs-3"></i>
+            </div>
+            <h5 class="fw-semibold" data-i18n="feat-explain-title">Explainable Predictions</h5>
+            <p class="text-muted small" data-i18n="feat-explain-desc">
+              Each result includes PAGASA climate context and a "Why this prediction?" section for full transparency.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-md-4">
+        <div class="card feature-card h-100 border-0 shadow-sm">
+          <div class="card-body text-center p-4">
+            <div class="feature-icon bg-purple-subtle rounded-circle mx-auto mb-3">
+              <i class="bi bi-clipboard2-data text-purple fs-3"></i>
+            </div>
+            <h5 class="fw-semibold" data-i18n="feat-intel-title">Crop Intelligence</h5>
+            <p class="text-muted small" data-i18n="feat-intel-desc">
+              Real outbreak records from Balanga City Agriculture Office (2021&ndash;2025) for Rice, Mango, and Eggplant &mdash; unified in one intelligence center.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-md-4">
+        <div class="card feature-card h-100 border-0 shadow-sm">
+          <div class="card-body text-center p-4">
+            <div class="feature-icon bg-info-subtle rounded-circle mx-auto mb-3">
+              <i class="bi bi-cloud-rain text-info fs-3"></i>
+            </div>
+            <h5 class="fw-semibold" data-i18n="feat-pagasa-title">PAGASA Climate Data</h5>
+            <p class="text-muted small" data-i18n="feat-pagasa-desc">
+              Official monthly climate normals for Balanga City inform seasonal advisories and pest risk explanations.
+            </p>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</section>
+
+<!-- ── Crop Quick-Links ───────────────────────────────────────────────────── -->
+<section class="py-5">
+  <div class="container">
+    <h2 class="text-center fw-bold mb-2" data-i18n="crisp-title">CRISP-DM Methodology</h2>
+    <p class="text-center text-muted mb-5" data-i18n="crisp-sub">The six-phase data science lifecycle applied in this project</p>
+    <div class="row g-3 justify-content-center">
+      {% set phases = [
+        ('1', 'Business Understanding', 'bi-briefcase', 'success',
+         'Define DSS goals: predict pest outbreaks and risk levels for Balanga City farmers.',
+         'crisp-phase-1', 'crisp-desc-1'),
+        ('2', 'Data Understanding', 'bi-database', 'primary',
+         'Explore pest records (2019–2023) and local weather data; identify patterns and quality issues.',
+         'crisp-phase-2', 'crisp-desc-2'),
+        ('3', 'Data Preparation', 'bi-tools', 'warning',
+         'Merge datasets, encode months, engineer features: temp range, humidity risk, season, severity.',
+         'crisp-phase-3', 'crisp-desc-3'),
+        ('4', 'Modeling', 'bi-cpu', 'danger',
+         'Train the Rice models (Decision Tree for pest type, Random Forest for severity) and Random Forests (Mango, Eggplant) for pest type and outbreak severity.',
+         'crisp-phase-4', 'crisp-desc-4'),
+        ('5', 'Evaluation', 'bi-clipboard-data', 'info',
+         'Measure accuracy, precision, recall, F1; analyze confusion matrix and feature importances.',
+         'crisp-phase-5', 'crisp-desc-5'),
+        ('6', 'Deployment', 'bi-globe', 'dark',
+         'Flask web app with prediction form, dashboard, and REST API endpoint.',
+         'crisp-phase-6', 'crisp-desc-6')
+      ] %}
+      {% for num, title, icon, color, desc, title_key, desc_key in phases %}
+      <div class="col-md-4 col-lg-2">
+        <div class="card border-0 shadow-sm text-center h-100 crisp-card">
+          <div class="card-body p-3">
+            <div class="crisp-badge bg-{{ color }} text-white rounded-circle mx-auto mb-2">{{ num }}</div>
+            <i class="bi {{ icon }} text-{{ color }} fs-4 mb-2 d-block"></i>
+            <h6 class="fw-semibold small" data-i18n="{{ title_key }}">{{ title }}</h6>
+            <p class="text-muted" style="font-size:0.75rem;" data-i18n="{{ desc_key }}">{{ desc }}</p>
+          </div>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+</section>
+
+<!-- ── Monitored Pests ────────────────────────────────────────────────────── -->
+<section class="py-5 bg-light">
+  <div class="container">
+    <h2 class="text-center fw-bold mb-2" data-i18n="pests-title">Monitored Pests</h2>
+    <p class="text-center text-muted mb-5" data-i18n="pests-sub">Common rice pests in Bataan province</p>
+    <div class="row g-3">
+      {% set pests = [
+        ('Rice Blast', 'bi-radioactive', 'danger', 'Fungal disease causing diamond-shaped lesions. Thrives in cool, humid conditions.', 'pest-blast-desc'),
+        ('Brown Planthopper', 'bi-bug', 'warning', 'Sap-feeding insect; causes hopperburn. Outbreaks peak during wet season.', 'pest-bph-desc'),
+        ('Stem Borer', 'bi-slash-circle', 'secondary', 'Larvae bore into stems causing deadheart or whitehead in rice plants.', 'pest-sb-desc'),
+        ('Rice Tungro', 'bi-virus', 'info', 'Viral disease transmitted by green leafhoppers; causes yellowing and stunting.', 'pest-tungro-desc'),
+        ('Leaf Folder', 'bi-layers', 'success', 'Moth larvae fold leaves and scrape green tissue; increases in high humidity.', 'pest-lf-desc')
+      ] %}
+      {% for name, icon, color, desc, desc_key in pests %}
+      <div class="col-sm-6 col-lg">
+        <div class="card border-top border-{{ color }} border-3 h-100 shadow-sm feature-card">
+          <div class="card-body">
+            <i class="bi {{ icon }} text-{{ color }} fs-4 mb-2 d-block"></i>
+            <h6 class="fw-semibold">{{ name }}</h6>
+            <p class="text-muted small mb-0" data-i18n="{{ desc_key }}">{{ desc }}</p>
+          </div>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+</section>
+{% endblock %}

@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% block title %}System Excellence & Deployment Readiness — Pest DSS{% endblock %}
+
+{# Section registry drives the jump-nav and the section shells. Bodies are filled
+   by static/js/system_excellence_dashboard.js from /admin/system-excellence/data. #}
+{% set sx_sections = [
+     ('health',        1,  'bi-heart-pulse',       'System Health Overview'),
+     ('performance',   2,  'bi-speedometer',       'Performance Dashboard'),
+     ('integrity',     3,  'bi-shield-check',      'Data Integrity'),
+     ('diagnostics',   4,  'bi-clipboard-pulse',   'System Diagnostics'),
+     ('deployment',    5,  'bi-rocket-takeoff',    'Deployment Readiness'),
+     ('documentation', 6,  'bi-journals',          'Documentation Center'),
+     ('maintenance',   7,  'bi-tools',             'Maintenance Center'),
+     ('metrics',       8,  'bi-graph-up',          'System Metrics'),
+     ('thesis',        9,  'bi-mortarboard',       'Thesis Defense Mode'),
+     ('release',       10, 'bi-patch-check',       'Final Release Checklist')
+   ] %}
+
+{% set sx_open = ['health', 'deployment', 'release'] %}
+{% block content %}
+<div class="container py-4" id="sxRoot"
+     data-sx-data-url="{{ url_for('admin.system_excellence_data') }}"
+     data-sx-doc-base="{{ url_for('admin.system_excellence_doc', name='__NAME__') }}"
+     data-sx-export-base="{{ url_for('admin.system_excellence_export', kind='__KIND__') }}">
+
+  <!-- Header -->
+  <div class="mb-3 fade-rise d-flex flex-wrap justify-content-between align-items-start gap-2">
+    <div>
+      <h2 class="fw-bold mb-1">
+        <i class="bi bi-heart-pulse text-success me-2"></i>System Excellence <span class="text-muted fw-normal fs-5">&amp; Deployment Readiness</span>
+      </h2>
+      <p class="text-muted mb-0">
+        Release-Candidate engineering dashboard — verify that the whole PestDSS platform is healthy, complete,
+        consistent and deployment-ready. Read-only: nothing here trains, runs a model, or changes any data.
+      </p>
+    </div>
+    <button type="button" class="btn btn-outline-success btn-sm text-nowrap" id="sxRefresh">
+      <i class="bi bi-arrow-clockwise me-1"></i>Refresh diagnostics
+    </button>
+  </div>
+
+  <div class="dss-advisory mb-4 fade-rise-2">
+    <i class="bi bi-shield-check me-2"></i>
+    Diagnostics are file / database / configuration checks plus the read-only outputs of the earlier modules —
+    no model is loaded or executed, and no prediction is re-run.
+  </div>
+
+  <!-- In-page jump navigation -->
+  <div class="next-action mb-4 fade-rise-3">
+    <i class="bi bi-arrow-right-circle na-icon"></i>
+    <div><strong>What to do next:</strong> Read System Health and Deployment Readiness, then work through the Final Release Checklist. Expand any check for its detail. All diagnostics are read-only.</div>
+  </div>
+  <nav class="eda-jumpnav fade-rise-3" aria-label="System sections">
+    {% for anchor, num, icon, title in sx_sections %}
+    <a href="#sx-{{ anchor }}" data-jump="{{ anchor }}"><i class="bi {{ icon }} me-1"></i>{{ num }}. {{ title }}</a>
+    {% endfor %}
+  </nav>
+
+  <!-- Loading / error banners -->
+  <div id="sxLoading" class="text-center text-muted eda-loading d-flex flex-column justify-content-center align-items-center">
+    <div class="spinner-border text-success mb-3" role="status"><span class="visually-hidden">Loading…</span></div>
+    <div>Running system diagnostics…</div>
+  </div>
+  <div id="sxError" class="alert alert-danger d-none" role="alert"></div>
+
+  <!-- Section shells (bodies injected by system_excellence_dashboard.js) -->
+  <div id="sxSections" class="d-none">
+    {% for anchor, num, icon, title in sx_sections %}
+    <section class="card border-0 shadow-sm mb-3 eda-section" id="sx-{{ anchor }}" data-section="{{ anchor }}">
+      <div class="card-header bg-white border-0 py-3 d-flex align-items-center gap-2 eda-toggle"
+           role="button" data-bs-toggle="collapse" data-bs-target="#sxbody-{{ anchor }}"
+           aria-expanded="{{ 'true' if anchor in sx_open else 'false' }}" aria-controls="sxbody-{{ anchor }}">
+        <span class="eda-num">{{ num }}</span>
+        <h5 class="fw-bold mb-0 eda-section-title"><i class="bi {{ icon }} text-success me-2"></i>{{ title }}</h5>
+        <span class="badge bg-light text-muted ms-2 d-none" data-section-badge></span>
+        <i class="bi bi-chevron-down ms-auto text-muted eda-chevron"></i>
+      </div>
+      <div class="collapse{{ ' show' if anchor in sx_open else '' }}" id="sxbody-{{ anchor }}">
+        <div class="card-body pt-0" data-section-body>
+          <div class="text-muted small">Loading…</div>
+        </div>
+      </div>
+    </section>
+    {% endfor %}
+  </div>
+
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/system_excellence_dashboard.js') }}"></script>
+{% endblock %}

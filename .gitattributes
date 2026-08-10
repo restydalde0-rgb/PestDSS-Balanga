@@ -1,0 +1,70 @@
+# PestDSS Bataan — line-ending and diff policy
+#
+# Deliberately NOT using a blanket `* text=auto`: this project computes SHA-256
+# fingerprints over dataset CSVs (app/datasets.py :: fingerprint, and
+# src/forecasting.py :: file_fingerprint) and compares them with the values
+# stored in model_versions / forecast_versions. Any line-ending normalisation of
+# a data file would change its bytes on checkout and make an unchanged dataset
+# report "Needs Retraining" / a valid forecast report "stale". So source is
+# normalised explicitly per extension, and data is left byte-exact.
+
+# ── Source: normalised to LF in the repository and in the working tree ────────
+*.py        text eol=lf
+*.pyi       text eol=lf
+*.js        text eol=lf
+*.mjs       text eol=lf
+*.css       text eol=lf
+*.html      text eol=lf
+*.jinja     text eol=lf
+*.md        text eol=lf
+*.json      text eol=lf
+*.yml       text eol=lf
+*.yaml      text eol=lf
+*.toml      text eol=lf
+*.cfg       text eol=lf
+*.ini       text eol=lf
+*.txt       text eol=lf
+*.sql       text eol=lf
+*.sh        text eol=lf
+*.mmd       text eol=lf
+*.dot       text eol=lf
+.gitignore      text eol=lf
+.gitattributes  text eol=lf
+.env.example    text eol=lf
+
+# ── Windows-native scripts: must keep CRLF ────────────────────────────────────
+*.ps1       text eol=crlf
+*.psm1      text eol=crlf
+*.bat       text eol=crlf
+*.cmd       text eol=crlf
+
+# ── Data: byte-exact, never converted (fingerprints depend on this) ───────────
+*.csv       -text
+*.geojson   -text
+*.tsv       -text
+
+# ── Binaries: never converted, never diffed as text ───────────────────────────
+*.pkl       binary
+*.joblib    binary
+*.db        binary
+*.sqlite    binary
+*.sqlite3   binary
+*.xlsx      binary
+*.xls       binary
+*.pdf       binary
+*.png       binary
+*.jpg       binary
+*.jpeg      binary
+*.gif       binary
+*.ico       binary
+*.zip       binary
+*.shp       binary
+*.shx       binary
+*.dbf       binary
+*.prj       binary
+*.ipynb     binary
+
+# ── Keep generated/vendored assets out of language statistics ─────────────────
+eda_output/**           linguist-generated=true
+comparison_output/**    linguist-generated=true
+docs/thesis_training/** linguist-documentation=true

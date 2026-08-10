@@ -1,0 +1,890 @@
+"""Forecast Model Lifecycle — orchestration, versioning and activation.
+
+The Flask-side counterpart to src/forecasting.py. It owns:
+
+  * the background job slot for backtest runs (its own, independent of
+    app.mlops — see the note on the interlock below),
+  * the forecast_versions registry (the ONLY module that writes that table),
+  * the approve / activate / restore state machine,
+  * artifact path resolution, whitelisting and traversal defence.
+
+SAFETY PROPERTIES
+-----------------
+1. A backtest run writes a BRAND-NEW version directory and never overwrites an
+   existing one. Activation is a pure database pointer flip. Together these mean
+   "a failed run can never remove the last working active version" holds
+   structurally — there is no artifact to roll back, so there is no cleanup
+   routine that could get it wrong.
+2. Fitting never activates. The runner explicitly logs that the candidate is
+   inactive, insert_version() always writes approval_status='draft' and
+   active=0, and activate() refuses any version that is not approved.
+3. The partial unique index ux_forecast_active makes two simultaneously active
+   versions of one track impossible at the storage layer.
+
+This module never loads, trains or writes a pest/severity classifier.
+"""
+import json
+import os
+import shutil
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+from datetime import datetime
+
+from app import DB_PATH
+from app.db import log_action
+
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+VERSIONS_DIR = os.path.join(BASE_DIR, 'models', 'versions')
+LOG_DIR = os.path.join(BASE_DIR, 'logs', 'forecast')
+RUNNER = os.path.join(BASE_DIR, 'scripts', 'run_forecast_task.py')
+
+# Enum values validated in Python rather than by SQL CHECK constraints — see the
+# rationale in app/__init__.py where forecast_versions is created.
+TRACKS = frozenset(('forecast_rice', 'forecast_mango', 'forecast_eggplant'))
+RUN_STATUSES = frozenset(('backtested', 'validation_failed', 'backtest_failed'))
+APPROVAL_STATUSES = frozenset(('draft', 'approved', 'rejected'))
+ACTIVATION_STATUSES = frozenset(('never', 'active', 'superseded',
+                                 'activation_failed'))
+COMPOSITIONS = frozenset(('all', 'generated', 'real'))
+
+#: Files a complete forecast package must contain before it may be activated.
+REQUIRED_ARTIFACTS = ('forecast_config.json', 'readiness_report.json',
+                      'monthly_series.csv', 'candidate_comparison.csv',
+                      'backtest_results.json', 'forecast_metrics.json',
+                      'forecast_output.json', 'diagnostics.json',
+                      'provenance.json')
+
+#: Artifacts an administrator may download. Anything not listed is refused —
+#: the version label and the filename are BOTH whitelisted, so no user-supplied
+#: string ever reaches the filesystem unvalidated.
+DOWNLOADABLE = frozenset(REQUIRED_ARTIFACTS) | {'run.log', 'validation.json',
+                                                'linear_model.pkl',
+                                                'sarima_model.pkl'}
+
+# ── State machine vocabulary ──────────────────────────────────────────────────
+S_ACTIVE = 'Active'
+S_NEEDS_REVALIDATION = 'Needs Revalidation'
+S_VALIDATING = 'Validating'
+S_BACKTESTING = 'Backtesting'
+S_CANDIDATE_READY = 'Candidate Ready'
+S_AWAITING_APPROVAL = 'Awaiting Approval'
+S_ACTIVATING = 'Activating'
+S_VALIDATION_FAILED = 'Validation Failed'
+S_BACKTEST_FAILED = 'Backtest Failed'
+S_ACTIVATION_FAILED = 'Activation Failed'
+S_NONE = 'No Approved Forecast'
+
+STATE_TONE = {
+    S_ACTIVE: 'success', S_NEEDS_REVALIDATION: 'warning',
+    S_VALIDATING: 'info', S_BACKTESTING: 'info', S_ACTIVATING: 'info',
+    S_CANDIDATE_READY: 'primary', S_AWAITING_APPROVAL: 'primary',
+    S_VALIDATION_FAILED: 'danger', S_BACKTEST_FAILED: 'danger',
+    S_ACTIVATION_FAILED: 'danger', S_NONE: 'secondary',
+}
+
+
+def track_crop(track):
+    from src import forecasting as F
+    return F.FORECAST_TRACKS.get(track)
+
+
+def dataset_key(track):
+    from src import forecasting as F
+    return F.TRACK_DATASET.get(track)
+
+
+def valid_track(track):
+    """Server-side track validation. Every route calls this before anything."""
+    return isinstance(track, str) and track in TRACKS
+
+
+# ── Database helpers ──────────────────────────────────────────────────────────
+
+def _db():
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _row_to_dict(row):
+    if row is None:
+        return None
+    d = dict(row)
+    for key in ('readiness_json', 'backtest_design_json', 'candidates_json',
+                'metrics_json', 'diagnostics_json', 'validation_json',
+                'limitations_json', 'warnings_json'):
+        raw = d.get(key)
+        if raw:
+            try:
+                d[key.replace('_json', '')] = json.loads(raw)
+            except (ValueError, TypeError):
+                d[key.replace('_json', '')] = None
+    return d
+
+
+def list_versions(track=None, limit=50):
+    conn = _db()
+    if track:
+        rows = conn.execute(
+            "SELECT * FROM forecast_versions WHERE track = ? "
+            "ORDER BY id DESC LIMIT ?", (track, int(limit))).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT * FROM forecast_versions ORDER BY id DESC LIMIT ?",
+            (int(limit),)).fetchall()
+    conn.close()
+    return [_row_to_dict(r) for r in rows]
+
+
+def get_version(version_id):
+    conn = _db()
+    row = conn.execute("SELECT * FROM forecast_versions WHERE id = ?",
+                       (int(version_id),)).fetchone()
+    conn.close()
+    return _row_to_dict(row)
+
+
+def active_version(track):
+    conn = _db()
+    row = conn.execute(
+        "SELECT * FROM forecast_versions WHERE track = ? AND active = 1",
+        (track,)).fetchone()
+    conn.close()
+    return _row_to_dict(row)
+
+
+def latest_version(track):
+    conn = _db()
+    row = conn.execute(
+        "SELECT * FROM forecast_versions WHERE track = ? ORDER BY id DESC LIMIT 1",
+        (track,)).fetchone()
+    conn.close()
+    return _row_to_dict(row)
+
+
+def current_dataset_fingerprint(track):
+    """Fingerprint of the managed dataset this track reads, right now."""
+    try:
+        from app import datasets as ds
+        return ds.fingerprint(dataset_key(track))
+    except Exception:
+        return None
+
+
+# ── Artifact paths ────────────────────────────────────────────────────────────
+
+def _rel_to_base(path):
+    """Repo-relative path, falling back to absolute when that is impossible.
+
+    os.path.relpath raises on Windows when the two paths sit on different
+    drives. That cannot happen in normal operation (VERSIONS_DIR lives under
+    BASE_DIR), but a relocated versions directory must degrade to an absolute
+    path rather than crashing a completed run at the registration step.
+    """
+    try:
+        return os.path.relpath(path, BASE_DIR)
+    except ValueError:
+        return os.path.abspath(path)
+
+
+def version_dir(version):
+    """Absolute artifact directory for a version row, or None if unsafe.
+
+    archive_dir is stored repo-relative. It is re-resolved and confined to
+    VERSIONS_DIR on every read so a tampered database row cannot make the app
+    read outside the versions tree.
+    """
+    if not version or not version.get('archive_dir'):
+        return None
+    path = os.path.abspath(os.path.join(BASE_DIR, version['archive_dir']))
+    root = os.path.abspath(VERSIONS_DIR)
+    try:
+        # commonpath raises on Windows when the paths are on different drives —
+        # which is itself a containment failure, so treat it as one.
+        if os.path.commonpath([path, root]) != root:
+            return None
+    except ValueError:
+        return None
+    return path
+
+
+def artifact_path(version, filename):
+    """Absolute path of a whitelisted artifact, or None.
+
+    Both the containing directory and the filename are validated: the filename
+    must be in DOWNLOADABLE (so no traversal segment can appear at all) and the
+    resolved path must still sit inside the version directory.
+    """
+    if filename not in DOWNLOADABLE:
+        return None
+    vdir = version_dir(version)
+    if not vdir:
+        return None
+    path = os.path.abspath(os.path.join(vdir, filename))
+    if os.path.dirname(path) != vdir or not os.path.exists(path):
+        return None
+    return path
+
+
+def read_artifact_json(version, filename):
+    path = artifact_path(version, filename)
+    if not path:
+        return None
+    try:
+        with open(path, 'r', encoding='utf-8') as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def verify_package(version):
+    """(ok, problems) — is this version's artifact package complete and valid?
+
+    Called before activation. Re-runs the numerical validation against the
+    stored artifact rather than trusting the run that produced it, so a
+    truncated or hand-edited package is caught at the activation gate.
+    """
+    problems = []
+    vdir = version_dir(version)
+    if not vdir:
+        return False, ['Version directory could not be resolved safely.']
+    if not os.path.isdir(vdir):
+        return False, [f'Version directory is missing: {version["archive_dir"]}']
+    for name in REQUIRED_ARTIFACTS:
+        if not os.path.exists(os.path.join(vdir, name)):
+            problems.append(f'Missing artifact: {name}')
+    if problems:
+        return False, problems
+
+    payload = read_artifact_json(version, 'forecast_output.json')
+    if payload is None:
+        return False, ['forecast_output.json could not be parsed.']
+    fc = payload.get('forecast') or {}
+    pts = fc.get('point') or []
+    if not pts:
+        problems.append('Forecast contains no point estimates.')
+    if any(v is None for v in pts):
+        problems.append('Forecast contains missing point estimates.')
+    if any(v is not None and v < 0 for v in pts):
+        problems.append('Forecast contains a negative displayed count.')
+    raw = fc.get('point_raw') or []
+    if any(v is None for v in raw):
+        problems.append('Forecast contains NaN or infinite raw values.')
+    if fc.get('horizon') and len(pts) != fc['horizon']:
+        problems.append(f'Forecast length {len(pts)} does not match the recorded '
+                        f'horizon {fc["horizon"]}.')
+    dates = fc.get('dates') or []
+    if len(dates) != len(pts):
+        problems.append('Forecast date sequence does not match the value series.')
+    return (not problems), problems
+
+
+# ── Background job slot ───────────────────────────────────────────────────────
+#
+# Deliberately SEPARATE from app.mlops._job. A 2-second forecast backtest must
+# not be blocked by a 10-minute Random Forest retrain, and the two write
+# disjoint outputs (models/versions/forecast_* vs models/*.pkl), so serialising
+# them would buy nothing. One forecast job at a time process-wide, which keeps
+# the polling contract identical to the ML console.
+
+_lock = threading.Lock()
+_job = {
+    'running': False,
+    'track': None,
+    'label': None,
+    'mode': None,          # 'backtest'
+    'phase': None,         # 'running' | 'verifying'
+    'started_at': None,
+    'started_ts': None,
+    'started_by': None,
+    'log_path': None,
+    'version_dir': None,
+    'last_result': None,
+}
+
+
+def _read_log_tail(path, n=400):
+    if not path or not os.path.exists(path):
+        return ''
+    try:
+        with open(path, 'r', encoding='utf-8', errors='replace') as f:
+            return ''.join(f.readlines()[-n:])
+    except OSError:
+        return ''
+
+
+def get_status():
+    """Live job snapshot for the admin poller (same contract as mlops)."""
+    with _lock:
+        status = dict(_job)
+    status['log_tail'] = _read_log_tail(status.get('log_path'))
+    status['elapsed_seconds'] = (round(time.time() - status['started_ts'], 1)
+                                 if status.get('running') and status.get('started_ts')
+                                 else None)
+    return status
+
+
+def _ml_busy_conflict(track):
+    """One-way interlock with ML Management.
+
+    A forecast run reads the managed dataset CSV. If an ML task is currently
+    REBUILDING that CSV (feature engineering rewrites data/processed/features.csv),
+    the forecast would read a half-written file. Refuse in that one case only.
+    Training runs are not a conflict: they consume the dataset, they do not
+    rewrite it. mlops.start_task() is never modified, so a forecast run can
+    never block a retrain.
+    """
+    try:
+        from app import mlops
+        st = mlops.get_status()
+        if not st.get('running'):
+            return None
+        task = st.get('task')
+        spec = mlops.TASKS.get(task, {})
+        rebuilds = spec.get('rebuilds_dataset')
+        if rebuilds and rebuilds == dataset_key(track):
+            return (f'ML Management is currently rebuilding the '
+                    f'{dataset_key(track)} dataset ("{spec.get("label", task)}"). '
+                    f'Wait for it to finish, then run the forecast.')
+    except Exception:
+        return None
+    return None
+
+
+def start_backtest(track, username, cfg=None, composition='all',
+                   forecast_horizon=None):
+    """Launch a Fit & Backtest run in the background. Returns (ok, message).
+
+    Never activates anything: on success the new version lands as
+    approval_status='draft', active=0.
+    """
+    if not valid_track(track):
+        return False, 'Unknown forecast track.'
+    if composition not in COMPOSITIONS:
+        return False, 'Unknown data composition.'
+
+    from src import forecasting as F
+    clean_cfg, errors = F.validate_backtest_config(cfg)
+    if errors:
+        return False, 'Invalid backtest configuration: ' + ' '.join(errors)
+    if forecast_horizon is not None:
+        try:
+            forecast_horizon = int(forecast_horizon)
+        except (TypeError, ValueError):
+            return False, 'Forecast horizon must be a whole number.'
+        if forecast_horizon not in F.HORIZONS:
+            return False, (f'Forecast horizon must be one of '
+                           f'{", ".join(str(h) for h in F.HORIZONS)} months.')
+
+    conflict = _ml_busy_conflict(track)
+    if conflict:
+        return False, conflict
+
+    with _lock:
+        if _job['running']:
+            return False, (f'A forecast run for {_job["label"]} is still in '
+                           f'progress. Only one forecast job runs at a time.')
+        stamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+        label = f'{track}_v{stamp}'
+        out_dir = os.path.join(VERSIONS_DIR, label)
+        os.makedirs(LOG_DIR, exist_ok=True)
+        os.makedirs(out_dir, exist_ok=True)
+        log_path = os.path.join(LOG_DIR, f'{label}.log')
+        _job.update({
+            'running': True, 'track': track, 'label': label, 'mode': 'backtest',
+            'phase': 'running', 'started_at': datetime.now().strftime('%b %d, %Y %I:%M:%S %p'),
+            'started_ts': time.time(), 'started_by': username,
+            'log_path': log_path, 'version_dir': out_dir, 'last_result': _job['last_result'],
+        })
+
+    log_action('Forecast Backtest Start', target=label,
+               details=(f'{track}: min_train={clean_cfg["min_train"]}, '
+                        f'horizon={clean_cfg["horizon"]}, step={clean_cfg["step"]}, '
+                        f'max_folds={clean_cfg["max_folds"]}, '
+                        f'composition={composition}'),
+               username=username)
+
+    args = [sys.executable, '-u', RUNNER, track, out_dir,
+            '--composition', composition,
+            '--min-train', str(clean_cfg['min_train']),
+            '--horizon', str(clean_cfg['horizon']),
+            '--step', str(clean_cfg['step']),
+            '--max-folds', str(clean_cfg['max_folds']),
+            '--min-folds', str(clean_cfg['min_folds']),
+            '--created-by', username or 'system']
+    if forecast_horizon:
+        args += ['--forecast-horizon', str(forecast_horizon)]
+
+    t = threading.Thread(target=_run, args=(track, label, out_dir, log_path,
+                                            args, username, composition,
+                                            clean_cfg),
+                         daemon=True)
+    t.start()
+    return True, f'Fit & Backtest started for {track_crop(track)}.'
+
+
+def _run(track, label, out_dir, log_path, args, username, composition, cfg):
+    """Background worker: run the subprocess, verify, then register the version."""
+    status, detail, version_id = 'Success', '', None
+    try:
+        with open(log_path, 'w', encoding='utf-8') as logf:
+            proc = subprocess.Popen(args, cwd=BASE_DIR, stdout=logf,
+                                    stderr=subprocess.STDOUT)
+            rc = proc.wait()
+        # Keep the run log inside the version directory too, so the exported
+        # package is self-contained.
+        try:
+            shutil.copy2(log_path, os.path.join(out_dir, 'run.log'))
+        except OSError:
+            pass
+
+        if rc != 0:
+            status = 'Failed'
+            detail = (f'exit code {rc} — see {os.path.basename(log_path)}. '
+                      f'The previous active forecast is unchanged.')
+        else:
+            with _lock:
+                _job['phase'] = 'verifying'
+            ok, problems = _verify_run_outputs(out_dir)
+            if not ok:
+                status = 'Failed'
+                detail = ('output verification failed: ' + '; '.join(problems)
+                          + '. The previous active forecast is unchanged.')
+            else:
+                version_id, detail = _insert_version(
+                    track, label, out_dir, log_path, username, composition, cfg)
+    except Exception as exc:
+        status = 'Failed'
+        detail = f'{type(exc).__name__}: {exc}'
+
+    if status == 'Failed':
+        # A failed run leaves NO registry row, so nothing can point at it and
+        # the active version is untouched. The artifacts and log are kept for
+        # diagnosis.
+        log_action('Forecast Run Failure', target=label, status='Failed',
+                   details=detail[:900], username=username)
+    else:
+        log_action('Forecast Backtest Finish', target=label, status='Success',
+                   details=detail[:900], username=username)
+
+    with _lock:
+        _job.update({
+            'running': False, 'phase': None,
+            'last_result': {
+                'track': track, 'label': label, 'status': status,
+                'detail': detail, 'version_id': version_id,
+                'log_path': log_path, 'version_dir': out_dir,
+                'finished_at': datetime.now().strftime('%b %d, %Y %I:%M:%S %p'),
+                'elapsed_seconds': (round(time.time() - _job['started_ts'], 1)
+                                    if _job.get('started_ts') else None),
+            },
+        })
+
+
+def _verify_run_outputs(out_dir):
+    problems = []
+    for name in REQUIRED_ARTIFACTS:
+        path = os.path.join(out_dir, name)
+        if not os.path.exists(path):
+            problems.append(f'missing {name}')
+        elif os.path.getsize(path) == 0:
+            problems.append(f'{name} is empty')
+    if problems:
+        return False, problems
+    try:
+        with open(os.path.join(out_dir, 'forecast_output.json'), 'r',
+                  encoding='utf-8') as f:
+            payload = json.load(f)
+        if not (payload.get('forecast') or {}).get('point'):
+            problems.append('forecast_output.json carries no point estimates')
+    except (OSError, ValueError) as exc:
+        problems.append(f'forecast_output.json unreadable: {exc}')
+    return (not problems), problems
+
+
+def _insert_version(track, label, out_dir, log_path, username, composition, cfg):
+    """Register a completed run. ALWAYS draft + inactive — never auto-activates."""
+    def load(name):
+        try:
+            with open(os.path.join(out_dir, name), 'r', encoding='utf-8') as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return {}
+
+    output = load('forecast_output.json')
+    metrics = load('forecast_metrics.json')
+    readiness = load('readiness_report.json')
+    backtest = load('backtest_results.json')
+    diagnostics = load('diagnostics.json')
+    validation = load('validation.json')
+    config = load('forecast_config.json')
+
+    champ = metrics.get('champion') or {}
+    cm = champ.get('metrics') or {}
+    design = metrics.get('backtest_design') or {}
+    champ_result = (backtest.get('results') or {}).get(champ.get('champion')) or {}
+    n_valid_folds = champ_result.get('valid_folds')
+    facts = output.get('facts') or {}
+    prov = output.get('provenance') or {}
+    fc = output.get('forecast') or {}
+
+    conn = _db()
+    cur = conn.execute(
+        """INSERT INTO forecast_versions
+           (track, crop, version_label, archive_dir, engine_version, created_by,
+            run_log_path, dataset_key, dataset_file, dataset_fingerprint,
+            series_fingerprint, dataset_rows, n_real, n_generated, composition,
+            series_start, series_end, n_months, n_active_months, n_zero_months,
+            forecast_scope, readiness_status, readiness_json,
+            backtest_design_json, candidates_json, metrics_json,
+            diagnostics_json, n_valid_folds, champion_method, champion_reason,
+            runner_up_method, champion_delta, primary_metric,
+            primary_metric_value, mae, rmse, smape, mase, coverage80,
+            coverage95, confidence, horizon_months, forecast_start,
+            forecast_end, validation_status, validation_json, limitations_json,
+            warnings_json, run_status, approval_status, activation_status,
+            active)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,
+                   ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)""",
+        (track, track_crop(track), label, _rel_to_base(out_dir),
+         config.get('engine_version'), username, _rel_to_base(log_path),
+         dataset_key(track), config.get('dataset_file'),
+         config.get('dataset_fingerprint'), config.get('series_fingerprint'),
+         facts.get('total_records'), prov.get('n_real'), prov.get('n_synth'),
+         composition, facts.get('start'), facts.get('end'), facts.get('n_months'),
+         facts.get('n_active_months'), facts.get('n_zero_months'),
+         output.get('scope'), readiness.get('status'), json.dumps(readiness),
+         json.dumps(design),
+         json.dumps([{'key': k, 'label': r.get('label'),
+                      'valid_folds': r.get('valid_folds'),
+                      'failed_folds': r.get('failed_folds'),
+                      'metrics': r.get('metrics')}
+                     for k, r in (backtest.get('results') or {}).items()]),
+         json.dumps(metrics), json.dumps(diagnostics), n_valid_folds,
+         champ.get('champion'), champ.get('reason'), champ.get('runner_up'),
+         champ.get('delta_mase'), champ.get('primary_metric'),
+         champ.get('primary_metric_value'),
+         cm.get('mae'), cm.get('rmse'), cm.get('smape'), cm.get('mase'),
+         cm.get('coverage80'), cm.get('coverage95'), champ.get('confidence'),
+         fc.get('horizon'),
+         (fc.get('dates') or [None])[0], (fc.get('dates') or [None])[-1],
+         validation.get('status', 'passed'), json.dumps(validation),
+         json.dumps(output.get('limitations') or []),
+         json.dumps([w.get('text') for w in (readiness.get('warnings') or [])]),
+         'backtested', 'draft', 'never'))
+    conn.commit()
+    version_id = cur.lastrowid
+    conn.close()
+    detail = (f'candidate registered as {label} (method '
+              f'{champ.get("champion")}, MASE {champ.get("primary_metric_value")}). '
+              f'NOT active — administrator approval and activation required.')
+    return version_id, detail
+
+
+# ── Synchronous readiness validation (stage 1) ────────────────────────────────
+
+def validate_dataset(track, username=None, composition='all', write_audit=True):
+    """Stage 1: Validate Forecast Dataset. Fast, synchronous, read-only.
+
+    Creates no version and changes no state — it answers "is this dataset fit
+    for forecasting, and why".
+    """
+    if not valid_track(track):
+        return {'available': False, 'reason': 'Unknown forecast track.'}
+    if composition not in COMPOSITIONS:
+        composition = 'all'
+    from src import forecasting as F
+    from src import analytics
+
+    crop = track_crop(track)
+    dataset_path = analytics.CROP_TRAINING_CSV.get(crop)
+    fp = current_dataset_fingerprint(track) or F.file_fingerprint(dataset_path)
+    active = active_version(track)
+    s = F.build_series(crop, composition=composition)
+    facts = F.series_facts(s)
+    readiness = F.assess_readiness(
+        crop, s, facts, analytics.crop_provenance().get(crop, {}),
+        dataset_path=dataset_path, dataset_fingerprint=fp,
+        composition=composition,
+        active_fingerprint=(active or {}).get('dataset_fingerprint'))
+    readiness['available'] = True
+    readiness['design_preview'] = F.design_backtest(facts['n_months'])
+    if write_audit:
+        log_action('Forecast Dataset Validation', target=track,
+                   status='Success' if readiness['can_backtest'] else 'Failed',
+                   details=f'{readiness["status"]}: {readiness["reason"]}'[:900],
+                   username=username)
+    return readiness
+
+
+# ── Approval ──────────────────────────────────────────────────────────────────
+
+def approve(version_id, username, note=''):
+    """Mark a candidate approved. Does NOT activate it."""
+    version = get_version(version_id)
+    if not version:
+        return False, 'Unknown forecast version.'
+    if not valid_track(version['track']):
+        return False, 'Version references an unknown track.'
+    if version['approval_status'] == 'approved':
+        return False, 'This version is already approved.'
+    if version['run_status'] != 'backtested':
+        return False, 'Only a completed backtest candidate can be approved.'
+    ok, problems = verify_package(version)
+    if not ok:
+        return False, 'Package verification failed: ' + '; '.join(problems)
+
+    conn = _db()
+    conn.execute("UPDATE forecast_versions SET approval_status = 'approved', "
+                 "approved_by = ?, approved_at = CURRENT_TIMESTAMP, "
+                 "approval_note = ? WHERE id = ?",
+                 (username, (note or '')[:500], int(version_id)))
+    conn.commit()
+    conn.close()
+    log_action('Forecast Candidate Approval', target=version['version_label'],
+               details=(f'{version["track"]}: method {version["champion_method"]}, '
+                        f'MASE {version["primary_metric_value"]}, '
+                        f'dataset fingerprint {version["dataset_fingerprint"]}'),
+               username=username)
+    return True, (f'{version["version_label"]} approved. It is still NOT active — '
+                  f'use Activate Selected Model to put it live.')
+
+
+def reject(version_id, username, note=''):
+    version = get_version(version_id)
+    if not version:
+        return False, 'Unknown forecast version.'
+    if version['active']:
+        return False, 'Cannot reject the currently active forecast version.'
+    conn = _db()
+    conn.execute("UPDATE forecast_versions SET approval_status = 'rejected', "
+                 "approval_note = ? WHERE id = ?",
+                 ((note or '')[:500], int(version_id)))
+    conn.commit()
+    conn.close()
+    log_action('Forecast Candidate Approval', target=version['version_label'],
+               status='Failed',
+               details=f'Rejected: {(note or "no reason given")[:400]}',
+               username=username)
+    return True, f'{version["version_label"]} rejected.'
+
+
+# ── Activation ────────────────────────────────────────────────────────────────
+
+def activate(version_id, username, is_restore=False):
+    """Activate an approved forecast version. Returns (ok, message).
+
+    Phase A re-verifies the package (read-only — a failure here writes nothing
+    that could disturb the current active version). Phase B is a single
+    BEGIN IMMEDIATE transaction that takes the write lock up front, so the
+    deactivate and activate statements can never be separated by a lock failure.
+    Phase C is idempotent cache/audit work whose failure is cosmetic.
+    """
+    version = get_version(version_id)
+    if not version:
+        return False, 'Unknown forecast version.'
+    track = version['track']
+    if not valid_track(track):
+        return False, 'Version references an unknown track.'
+
+    # ── Phase A: pre-flight, read-only ───────────────────────────────────────
+    if version['approval_status'] != 'approved':
+        return False, ('This version has not been approved. Approve the '
+                       'recommended model before activating it.')
+    if version['validation_status'] not in (None, '', 'passed'):
+        return False, (f'This version failed forecast validation '
+                       f'({version["validation_status"]}) and cannot be activated.')
+    if version['active']:
+        return False, 'This version is already active.'
+    ok, problems = verify_package(version)
+    if not ok:
+        reason = 'Package verification failed: ' + '; '.join(problems)
+        conn = _db()
+        conn.execute("UPDATE forecast_versions SET activation_status = "
+                     "'activation_failed', failure_reason = ? WHERE id = ?",
+                     (reason[:900], int(version_id)))
+        conn.commit()
+        conn.close()
+        log_action('Forecast Version Activation', target=version['version_label'],
+                   status='Failed',
+                   details=(reason + ' — the previous active forecast was '
+                            'retained.')[:900],
+                   username=username)
+        return False, (reason + ' The previously active forecast has been '
+                                'retained and is still serving the public page.')
+
+    # ── Phase B: the flip, one transaction ───────────────────────────────────
+    prev_label = None
+    conn = sqlite3.connect(DB_PATH, timeout=15, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute('PRAGMA busy_timeout = 15000')
+        conn.execute('BEGIN IMMEDIATE')
+        prev = conn.execute("SELECT id, version_label FROM forecast_versions "
+                            "WHERE track = ? AND active = 1", (track,)).fetchone()
+        prev_label = prev['version_label'] if prev else None
+        conn.execute("UPDATE forecast_versions SET active = 0, "
+                     "activation_status = 'superseded', "
+                     "deactivated_at = CURRENT_TIMESTAMP "
+                     "WHERE track = ? AND active = 1", (track,))
+        conn.execute("UPDATE forecast_versions SET active = 1, "
+                     "activation_status = 'active', activated_by = ?, "
+                     "activated_at = CURRENT_TIMESTAMP, failure_reason = NULL "
+                     "WHERE id = ?", (username, int(version_id)))
+        conn.execute('COMMIT')
+    except sqlite3.Error as exc:
+        try:
+            conn.execute('ROLLBACK')
+        except sqlite3.Error:
+            pass
+        conn.close()
+        log_action('Forecast Version Activation', target=version['version_label'],
+                   status='Failed', details=f'Database error: {exc}'[:900],
+                   username=username)
+        return False, (f'Activation failed ({exc}). Nothing was changed — the '
+                       f'previously active forecast is still live.')
+    finally:
+        try:
+            conn.close()
+        except sqlite3.Error:
+            pass
+
+    # ── Phase C: post-commit ─────────────────────────────────────────────────
+    try:
+        from app import forecast_active
+        forecast_active.invalidate(track_crop(track))
+    except Exception:
+        pass
+    action = 'Forecast Version Restore' if is_restore else 'Forecast Version Activation'
+    log_action(action, target=version['version_label'],
+               details=(f'{track}: {prev_label or "none"} -> '
+                        f'{version["version_label"]}; method '
+                        f'{version["champion_method"]}, dataset fingerprint '
+                        f'{version["dataset_fingerprint"]}'),
+               username=username)
+    verb = 'restored' if is_restore else 'activated'
+    return True, (f'{version["version_label"]} is now the active forecast for '
+                  f'{track_crop(track)} ({verb}).'
+                  + (f' Previous version {prev_label} was archived.'
+                     if prev_label else ''))
+
+
+def restore(version_id, username):
+    """Restore a previous version. Same code path, same guarantees."""
+    version = get_version(version_id)
+    if not version:
+        return False, 'Unknown forecast version.'
+    if version['approval_status'] != 'approved':
+        return False, ('Only a previously approved version can be restored. '
+                       'This version was never approved.')
+    return activate(version_id, username, is_restore=True)
+
+
+# ── State machine ─────────────────────────────────────────────────────────────
+
+def forecast_status(track):
+    """Settled + transient state for a track.
+
+    Transient states (Validating / Backtesting / Activating) are DERIVED from
+    the live job rather than persisted, exactly as mlops.model_status() derives
+    'Training'. A process crash therefore cannot strand a track mid-state.
+    """
+    if not valid_track(track):
+        return {'state': S_NONE, 'tone': 'secondary', 'detail': 'Unknown track.'}
+
+    job = get_status()
+    if job.get('running') and job.get('track') == track:
+        state = S_BACKTESTING if job.get('mode') == 'backtest' else S_VALIDATING
+        return {'state': state, 'tone': STATE_TONE[state],
+                'detail': f'Started {job.get("started_at")} by '
+                          f'{job.get("started_by")}.',
+                'running': True}
+
+    last = job.get('last_result') or {}
+    active = active_version(track)
+    latest = latest_version(track)
+    current_fp = current_dataset_fingerprint(track)
+
+    if last.get('track') == track and last.get('status') == 'Failed' and not active:
+        return {'state': S_BACKTEST_FAILED, 'tone': STATE_TONE[S_BACKTEST_FAILED],
+                'detail': last.get('detail', ''), 'running': False}
+
+    pending = None
+    if latest and not latest['active']:
+        if latest['approval_status'] == 'draft':
+            pending = S_AWAITING_APPROVAL
+        elif latest['approval_status'] == 'approved':
+            pending = S_CANDIDATE_READY
+
+    if active:
+        stale = bool(current_fp and active.get('dataset_fingerprint')
+                     and current_fp != active['dataset_fingerprint'])
+        if stale:
+            return {
+                'state': S_NEEDS_REVALIDATION, 'tone': STATE_TONE[S_NEEDS_REVALIDATION],
+                'detail': ('The managed dataset changed after this forecast was '
+                           'approved. Historical charts use the latest dataset; '
+                           'the projection still comes from the previous approved '
+                           'forecast version.'),
+                'active_label': active['version_label'],
+                'active_method': active['champion_method'],
+                'stale': True, 'pending_state': pending, 'running': False}
+        return {'state': S_ACTIVE, 'tone': STATE_TONE[S_ACTIVE],
+                'detail': (f'Active since {active.get("activated_at") or "—"} '
+                           f'(method {active.get("champion_method")}).'),
+                'active_label': active['version_label'],
+                'active_method': active['champion_method'],
+                'stale': False, 'pending_state': pending, 'running': False}
+
+    if latest and latest['activation_status'] == 'activation_failed':
+        return {'state': S_ACTIVATION_FAILED, 'tone': STATE_TONE[S_ACTIVATION_FAILED],
+                'detail': latest.get('failure_reason') or 'Activation failed.',
+                'running': False}
+    if pending:
+        return {'state': pending, 'tone': STATE_TONE[pending],
+                'detail': (f'{latest["version_label"]} is ready. '
+                           + ('Approve it to continue.'
+                              if pending == S_AWAITING_APPROVAL
+                              else 'Activate it to put it live.')),
+                'candidate_label': latest['version_label'], 'running': False}
+    return {'state': S_NONE, 'tone': STATE_TONE[S_NONE],
+            'detail': ('No forecast has been fitted and approved for this crop '
+                       'yet. Validate the dataset, then run Fit & Backtest.'),
+            'running': False}
+
+
+def all_track_summaries():
+    """Crop summary cards for the admin landing view."""
+    from src import forecasting as F
+    from src import analytics
+    out = []
+    for track, crop in F.FORECAST_TRACKS.items():
+        status = forecast_status(track)
+        active = active_version(track)
+        prov = analytics.crop_provenance().get(crop, {})
+        try:
+            s = F.build_series(crop)
+            facts = F.series_facts(s)
+        except Exception:
+            facts = F.series_facts(None)
+        out.append({
+            'track': track, 'crop': crop,
+            'dataset_key': dataset_key(track),
+            'dataset_rows': prov.get('n_total'),
+            'n_real': prov.get('n_real'), 'n_synth': prov.get('n_synth'),
+            'coverage': facts['coverage_label'],
+            'n_months': facts['n_months'],
+            'n_active_months': facts['n_active_months'],
+            'n_zero_months': facts['n_zero_months'],
+            'status': status,
+            'active_version': active['version_label'] if active else None,
+            'active_method': active['champion_method'] if active else None,
+            'active_metric': active['primary_metric_value'] if active else None,
+            'dataset_fingerprint': current_dataset_fingerprint(track),
+            'forecast_fingerprint': active['series_fingerprint'] if active else None,
+            'version_count': len(list_versions(track, limit=999)),
+        })
+    return out

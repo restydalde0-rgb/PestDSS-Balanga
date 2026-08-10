@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+{% block title %}Model Understanding — Pest DSS{% endblock %}
+
+{# Section registry drives the jump-nav and the section shells. Bodies are filled
+   by static/js/model_understanding_dashboard.js from
+   /admin/model-understanding/<track>/data. #}
+{% set mu_sections = [
+     ('overview',         1,  'bi-clipboard-data',      'Model Overview'),
+     ('why',              2,  'bi-question-circle',     'Why This Algorithm?'),
+     ('config',           3,  'bi-sliders',             'Training Configuration'),
+     ('pipeline',         4,  'bi-diagram-3',           'Model Pipeline'),
+     ('importance',       5,  'bi-bar-chart-line',      'Feature Importance'),
+     ('confusion',        6,  'bi-grid-3x3-gap',        'Confusion Matrix'),
+     ('performance',      7,  'bi-speedometer2',        'Model Performance'),
+     ('cross_validation', 8,  'bi-shuffle',             'Cross-Validation'),
+     ('overfitting',      9,  'bi-activity',            'Overfitting Analysis'),
+     ('comparison',       10, 'bi-bar-chart-steps',     'Model Comparison'),
+     ('versions',         11, 'bi-clock-history',       'Model Version History'),
+     ('training_history', 12, 'bi-journal-text',        'Training History'),
+     ('limitations',      13, 'bi-exclamation-triangle','Model Limitations'),
+     ('insights',         14, 'bi-lightbulb',           'Research Insights'),
+     ('export',           15, 'bi-download',            'Export'),
+     ('help',             16, 'bi-life-preserver',      'Help Panel')
+   ] %}
+
+{% set mu_open = ['overview', 'performance', 'insights'] %}
+{% block content %}
+<div class="container py-4" id="muRoot"
+     data-mu-figure-base="{{ url_for('admin.model_understanding_figure', name='__NAME__') }}"
+     data-mu-ml-url="{{ url_for('admin.ml_page') }}">
+
+  <!-- Header -->
+  <div class="mb-3 fade-rise">
+    <h2 class="fw-bold mb-1">
+      <i class="bi bi-diagram-2 text-success me-2"></i>Model Understanding
+    </h2>
+    <p class="text-muted mb-0">
+      CRISP-DM <strong>Modeling</strong> phase — a read-only explanation of how each trained model
+      was built, why the algorithm was chosen, how it was trained and evaluated, and how reliable it is.
+      Nothing here trains, retrains or changes a model.
+    </p>
+  </div>
+
+  <div class="dss-advisory mb-4 fade-rise-2">
+    <i class="bi bi-shield-check me-2"></i>
+    Every figure is read from the metric reports the training pipeline already produced; a few
+    breakdowns (per-class scores, training duration) are derived from those saved results. To actually
+    (re)train a model, use ML Management.
+  </div>
+
+  <!-- Track switcher + link to ML Management -->
+  <div class="d-flex flex-wrap align-items-center gap-2 mb-3 eda-switch fade-rise-2" id="muSwitch">
+    <span class="text-muted small me-1"><i class="bi bi-cpu me-1"></i>Model:</span>
+    <button type="button" class="btn btn-sm btn-outline-success active"
+            data-mu-key="rice" data-mu-url="{{ url_for('admin.model_understanding_data', track='rice') }}">
+      <i class="bi bi-flower3 me-1"></i>Rice <span class="badge bg-light text-muted ms-1">{{ (mu_badges.rice if mu_badges else None) or 'Decision Tree + Random Forest' }}</span>
+    </button>
+    <button type="button" class="btn btn-sm btn-outline-success"
+            data-mu-key="mango" data-mu-url="{{ url_for('admin.model_understanding_data', track='mango') }}">
+      <i class="bi bi-tree me-1"></i>Mango <span class="badge bg-light text-muted ms-1">{{ (mu_badges.mango if mu_badges else None) or 'Random Forest' }}</span>
+    </button>
+    <button type="button" class="btn btn-sm btn-outline-success"
+            data-mu-key="eggplant" data-mu-url="{{ url_for('admin.model_understanding_data', track='eggplant') }}">
+      <i class="bi bi-egg-fried me-1"></i>Eggplant <span class="badge bg-light text-muted ms-1">{{ (mu_badges.eggplant if mu_badges else None) or 'Random Forest' }}</span>
+    </button>
+    <span class="vr d-none d-lg-inline mx-1"></span>
+    <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('admin.ml_page') }}">
+      <i class="bi bi-cpu me-1"></i>Open ML Management
+    </a>
+  </div>
+
+  <!-- In-page jump navigation -->
+  <div class="next-action mb-4 fade-rise-3">
+    <i class="bi bi-arrow-right-circle na-icon"></i>
+    <div><strong>What to do next:</strong> Pick a model track above, then read the Overview and Model Performance. Expand the deeper diagnostics (confusion matrix, cross-validation, comparison) only when you need them. No model is retrained here.</div>
+  </div>
+  <nav class="eda-jumpnav fade-rise-3" aria-label="Model-understanding sections">
+    {% for anchor, num, icon, title in mu_sections %}
+    <a href="#mu-{{ anchor }}" data-jump="{{ anchor }}"><i class="bi {{ icon }} me-1"></i>{{ num }}. {{ title }}</a>
+    {% endfor %}
+  </nav>
+
+  <!-- Loading / error banners -->
+  <div id="muLoading" class="text-center text-muted eda-loading d-flex flex-column justify-content-center align-items-center">
+    <div class="spinner-border text-success mb-3" role="status"><span class="visually-hidden">Loading…</span></div>
+    <div>Computing model analysis…</div>
+  </div>
+  <div id="muError" class="alert alert-danger d-none" role="alert"></div>
+
+  <!-- Section shells (bodies injected by model_understanding_dashboard.js) -->
+  <div id="muSections" class="d-none">
+    {% for anchor, num, icon, title in mu_sections %}
+    <section class="card border-0 shadow-sm mb-3 eda-section" id="mu-{{ anchor }}" data-section="{{ anchor }}">
+      <div class="card-header bg-white border-0 py-3 d-flex align-items-center gap-2 eda-toggle"
+           role="button" data-bs-toggle="collapse" data-bs-target="#mubody-{{ anchor }}"
+           aria-expanded="{{ 'true' if anchor in mu_open else 'false' }}" aria-controls="mubody-{{ anchor }}">
+        <span class="eda-num">{{ num }}</span>
+        <h5 class="fw-bold mb-0 eda-section-title"><i class="bi {{ icon }} text-success me-2"></i>{{ title }}</h5>
+        <span class="badge bg-light text-muted ms-2 d-none" data-section-badge></span>
+        <i class="bi bi-chevron-down ms-auto text-muted eda-chevron"></i>
+      </div>
+      <div class="collapse{{ ' show' if anchor in mu_open else '' }}" id="mubody-{{ anchor }}">
+        <div class="card-body pt-0" data-section-body>
+          <div class="text-muted small">Loading…</div>
+        </div>
+      </div>
+    </section>
+    {% endfor %}
+  </div>
+
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/model_understanding_dashboard.js') }}"></script>
+{% endblock %}

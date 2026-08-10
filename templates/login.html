@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}Sign In — Pest DSS Balanga City, Bataan{% endblock %}
+
+{% block content %}
+<div class="container py-5">
+  <div class="row justify-content-center">
+    <div class="col-md-6 col-lg-4">
+
+      <div class="text-center mb-4 fade-rise">
+        <i class="bi bi-bug-fill text-success" style="font-size: 3rem;"></i>
+        <h2 class="fw-bold mt-2 mb-1">PestDSS <span class="text-success">Bataan</span></h2>
+        <p class="text-muted mb-0" data-i18n="login-subtitle">
+          Municipal Agriculture Office — Decision Support System
+        </p>
+        <p class="text-muted small" data-i18n="login-location">Balanga City, Bataan</p>
+      </div>
+
+      <div class="card border-0 shadow-sm fade-rise-2">
+        <div class="card-header bg-success text-white py-3">
+          <h5 class="mb-0">
+            <i class="bi bi-shield-lock me-2"></i><span data-i18n="login-title">Sign In</span>
+          </h5>
+        </div>
+        <div class="card-body p-4">
+          <form method="POST" action="{{ url_for('auth.login', next=request.args.get('next')) }}" id="loginForm">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+            <div class="mb-3">
+              <label class="form-label fw-semibold" for="username">
+                <i class="bi bi-person me-1 text-success"></i><span data-i18n="login-username">Username</span>
+              </label>
+              <input type="text" class="form-control" id="username" name="username"
+                     value="{{ request.form.get('username', '') }}"
+                     autocomplete="username" autofocus required />
+            </div>
+            <div class="mb-3">
+              <label class="form-label fw-semibold" for="password">
+                <i class="bi bi-key me-1 text-success"></i><span data-i18n="login-password">Password</span>
+              </label>
+              <div class="input-group">
+                <input type="password" class="form-control" id="password" name="password"
+                       autocomplete="current-password" required />
+                <button class="btn btn-outline-secondary" type="button" id="togglePasswordBtn"
+                        aria-label="Show password" tabindex="-1">
+                  <i class="bi bi-eye"></i>
+                </button>
+              </div>
+            </div>
+            <div class="d-flex justify-content-between align-items-center mb-4">
+              <div class="form-check">
+                <input class="form-check-input" type="checkbox" id="remember" name="remember" />
+                <label class="form-check-label small" for="remember" data-i18n="login-remember">
+                  Remember me
+                </label>
+              </div>
+              <a href="#" class="small text-decoration-none text-muted"
+                 data-bs-toggle="tooltip"
+                 title="Please contact your system administrator to reset your password."
+                 data-i18n="login-forgot">Forgot password?</a>
+            </div>
+            <button type="submit" class="btn btn-success w-100 py-2 fw-semibold">
+              <i class="bi bi-box-arrow-in-right me-2"></i><span data-i18n="login-btn">Sign In</span>
+            </button>
+          </form>
+        </div>
+      </div>
+
+      <p class="text-center text-muted small mt-4 fade-rise-3" data-i18n="login-footer-note">
+        Authorized personnel only. Access is logged and monitored.
+      </p>
+
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/login.js') }}"></script>
+{% endblock %}

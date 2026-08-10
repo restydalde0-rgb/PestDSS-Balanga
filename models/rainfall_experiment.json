@@ -1,0 +1,225 @@
+{
+  "crop": "Rice",
+  "note": "Non-destructive decision-gate experiment. Compares the 9-feature baseline against baseline + rainfall (10 features) for the Rice Decision Tree (production config) and Random Forest. Identical 80/20 stratified split (random_state=42) and 5-fold StratifiedKFold CV. No model artifact written; production pipeline untouched.",
+  "base_features": [
+    "Month",
+    "temp",
+    "tempmax",
+    "tempmin",
+    "humidity",
+    "temp_range",
+    "humidity_risk",
+    "season",
+    "growth_stage_enc"
+  ],
+  "rainfall_features": [
+    "Month",
+    "temp",
+    "tempmax",
+    "tempmin",
+    "humidity",
+    "temp_range",
+    "humidity_risk",
+    "season",
+    "growth_stage_enc",
+    "rainfall"
+  ],
+  "models": {
+    "decision_tree": {
+      "pest_label": {
+        "without_rainfall": {
+          "accuracy": 0.6389,
+          "precision": 0.6397,
+          "recall": 0.6389,
+          "f1_score": 0.6283,
+          "n_train": 144,
+          "n_test": 36,
+          "cross_validation": {
+            "fold_scores": [
+              0.6944,
+              0.5556,
+              0.6111,
+              0.5556,
+              0.5
+            ],
+            "mean_accuracy": 0.5833,
+            "std": 0.0657
+          }
+        },
+        "with_rainfall": {
+          "accuracy": 0.6111,
+          "precision": 0.4994,
+          "recall": 0.6111,
+          "f1_score": 0.5386,
+          "n_train": 144,
+          "n_test": 36,
+          "cross_validation": {
+            "fold_scores": [
+              0.6944,
+              0.5556,
+              0.5833,
+              0.6389,
+              0.4722
+            ],
+            "mean_accuracy": 0.5889,
+            "std": 0.0754
+          }
+        },
+        "heldout_delta": {
+          "accuracy": -0.0278,
+          "precision": -0.1403,
+          "recall": -0.0278,
+          "f1_score": -0.0897
+        },
+        "cv_mean_delta": 0.0056,
+        "rainfall_importance": 0.0783
+      },
+      "severity": {
+        "without_rainfall": {
+          "accuracy": 0.6389,
+          "precision": 0.6394,
+          "recall": 0.6389,
+          "f1_score": 0.6346,
+          "n_train": 144,
+          "n_test": 36,
+          "cross_validation": {
+            "fold_scores": [
+              0.5556,
+              0.4722,
+              0.7778,
+              0.6389,
+              0.6667
+            ],
+            "mean_accuracy": 0.6222,
+            "std": 0.1033
+          }
+        },
+        "with_rainfall": {
+          "accuracy": 0.5556,
+          "precision": 0.5722,
+          "recall": 0.5556,
+          "f1_score": 0.5608,
+          "n_train": 144,
+          "n_test": 36,
+          "cross_validation": {
+            "fold_scores": [
+              0.5833,
+              0.4722,
+              0.8056,
+              0.5833,
+              0.75
+            ],
+            "mean_accuracy": 0.6389,
+            "std": 0.1217
+          }
+        },
+        "heldout_delta": {
+          "accuracy": -0.0833,
+          "precision": -0.0672,
+          "recall": -0.0833,
+          "f1_score": -0.0738
+        },
+        "cv_mean_delta": 0.0167,
+        "rainfall_importance": 0.5111
+      }
+    },
+    "random_forest": {
+      "pest_label": {
+        "without_rainfall": {
+          "accuracy": 0.6389,
+          "precision": 0.6392,
+          "recall": 0.6389,
+          "f1_score": 0.6308,
+          "n_train": 144,
+          "n_test": 36,
+          "cross_validation": {
+            "fold_scores": [
+              0.5556,
+              0.5278,
+              0.5556,
+              0.5833,
+              0.5556
+            ],
+            "mean_accuracy": 0.5556,
+            "std": 0.0176
+          }
+        },
+        "with_rainfall": {
+          "accuracy": 0.6389,
+          "precision": 0.6392,
+          "recall": 0.6389,
+          "f1_score": 0.6308,
+          "n_train": 144,
+          "n_test": 36,
+          "cross_validation": {
+            "fold_scores": [
+              0.5278,
+              0.5556,
+              0.5833,
+              0.5556,
+              0.5278
+            ],
+            "mean_accuracy": 0.55,
+            "std": 0.0208
+          }
+        },
+        "heldout_delta": {
+          "accuracy": 0.0,
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1_score": 0.0
+        },
+        "cv_mean_delta": -0.0056,
+        "rainfall_importance": 0.1169
+      },
+      "severity": {
+        "without_rainfall": {
+          "accuracy": 0.75,
+          "precision": 0.7492,
+          "recall": 0.75,
+          "f1_score": 0.7463,
+          "n_train": 144,
+          "n_test": 36,
+          "cross_validation": {
+            "fold_scores": [
+              0.6111,
+              0.5278,
+              0.8611,
+              0.6944,
+              0.7778
+            ],
+            "mean_accuracy": 0.6944,
+            "std": 0.1179
+          }
+        },
+        "with_rainfall": {
+          "accuracy": 0.75,
+          "precision": 0.7492,
+          "recall": 0.75,
+          "f1_score": 0.7463,
+          "n_train": 144,
+          "n_test": 36,
+          "cross_validation": {
+            "fold_scores": [
+              0.6111,
+              0.5278,
+              0.8056,
+              0.6944,
+              0.7778
+            ],
+            "mean_accuracy": 0.6833,
+            "std": 0.1033
+          }
+        },
+        "heldout_delta": {
+          "accuracy": 0.0,
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1_score": 0.0
+        },
+        "cv_mean_delta": -0.0111,
+        "rainfall_importance": 0.1916
+      }
+    }
+  }
+}

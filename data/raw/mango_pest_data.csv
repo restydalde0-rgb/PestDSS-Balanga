@@ -1,0 +1,11 @@
+Year,Month,Crop,Pest,Growth_Stage,Area_Affected
+2020,January,Mango,Anthracnose,Flowering,14.5
+2020,February,Mango,Fruit Fly,Flowering,19.2
+2020,March,Mango,Anthracnose,Fruiting,26.1
+2020,April,Mango,Mealybugs,Fruiting,21.4
+2020,May,Mango,Fruit Fly,Harvesting,32.0
+2020,June,Mango,Anthracnose,Harvesting,28.7
+2020,July,Mango,Mealybugs,Vegetative,18.5
+2020,August,Mango,Fruit Fly,Vegetative,12.3
+2020,September,Mango,Anthracnose,Flowering,24.6
+2020,October,Mango,Mealybugs,Fruiting,20.8

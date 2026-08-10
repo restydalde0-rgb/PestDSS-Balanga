@@ -1,0 +1,205 @@
+{% extends "base.html" %}
+{% block title %}Forecast Model Management — Pest DSS{% endblock %}
+
+{# Section registry comes from app/forecast_sections.ORDER so the page, the JSON
+   payload and the JavaScript renderers can never drift apart. Bodies are filled
+   by static/js/forecast_dashboard.js from /admin/forecast/<track>/data. #}
+
+{% block content %}
+<div class="container py-4" id="fmRoot"
+     data-fm-status-url="{{ url_for('admin.forecast_status') }}"
+     data-fm-page-url="{{ url_for('admin.forecast_page') }}"
+     data-fm-artifact-base="/admin/forecast/version/__ID__/artifact/__NAME__"
+     data-fm-export-base="/admin/forecast/__TRACK__/export/__KIND__">
+
+  <!-- Header -->
+  <div class="mb-3 fade-rise">
+    <h2 class="fw-bold mb-1">
+      <i class="bi bi-graph-up-arrow text-success me-2"></i>Forecast Model Management
+    </h2>
+    <p class="text-muted mb-0">
+      Fit, validate, compare, version, and activate statistical forecasting models.
+      Forecast models are separate from pest and severity classification models.
+    </p>
+  </div>
+
+  <div class="dss-advisory mb-4 fade-rise-2">
+    <i class="bi bi-shield-check me-2"></i>
+    The forecast target is <strong>monthly observation frequency</strong> — records per month in the
+    project dataset. It is <strong>not</strong> a forecast of confirmed outbreaks, affected hectares,
+    or actual field cases. Fitting a candidate never activates it: an administrator must approve and
+    then activate a version before it appears on Trends &amp; Forecast.
+  </div>
+
+  <!-- Crop summary cards -->
+  <div class="row g-3 mb-4 fade-rise-2" id="fmCards">
+    {% for s in summaries %}
+    <div class="col-12 col-lg-4">
+      <div class="card border-0 shadow-sm h-100 fm-card" data-fm-card="{{ s.track }}">
+        <div class="card-body">
+          <div class="d-flex align-items-center gap-2 mb-2">
+            <h5 class="fw-bold mb-0">{{ s.crop }} Forecast</h5>
+            <span class="badge bg-{{ s.status.tone }}-subtle text-{{ s.status.tone }} border border-{{ s.status.tone }} ms-auto"
+                  data-fm-card-state>{{ s.status.state }}</span>
+          </div>
+          <dl class="row small mb-3 fm-dl">
+            <dt class="col-6 text-muted fw-normal">Dataset</dt>
+            <dd class="col-6 text-end mb-1">{{ s.dataset_rows or '—' }} records</dd>
+            <dt class="col-6 text-muted fw-normal">Coverage</dt>
+            <dd class="col-6 text-end mb-1">{{ s.coverage }}</dd>
+            <dt class="col-6 text-muted fw-normal">Monthly periods</dt>
+            <dd class="col-6 text-end mb-1">{{ s.n_months }}</dd>
+            <dt class="col-6 text-muted fw-normal">Active method</dt>
+            <dd class="col-6 text-end mb-1">{{ s.active_method or '—' }}</dd>
+            <dt class="col-6 text-muted fw-normal">Active version</dt>
+            <dd class="col-6 text-end mb-1 text-truncate" title="{{ s.active_version or '' }}">
+              {{ s.active_version or 'None' }}</dd>
+            <dt class="col-6 text-muted fw-normal">Dataset fingerprint</dt>
+            <dd class="col-6 text-end mb-1"><code class="small">{{ s.dataset_fingerprint or '—' }}</code></dd>
+            <dt class="col-6 text-muted fw-normal">Forecast fingerprint</dt>
+            <dd class="col-6 text-end mb-0"><code class="small">{{ s.forecast_fingerprint or '—' }}</code></dd>
+          </dl>
+          <div class="d-flex gap-2">
+            <button type="button" class="btn btn-sm btn-outline-success flex-fill"
+                    data-fm-open="{{ s.track }}">
+              <i class="bi bi-clipboard-check me-1"></i>Open Readiness
+            </button>
+            <button type="button" class="btn btn-sm btn-success flex-fill"
+                    data-fm-open="{{ s.track }}" data-fm-scroll="approval">
+              <i class="bi bi-play-circle me-1"></i>Fit &amp; Validate
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+
+  <!-- Track switcher -->
+  <div class="d-flex flex-wrap align-items-center gap-2 mb-3 eda-switch fade-rise-2" id="fmSwitch">
+    <span class="text-muted small me-1"><i class="bi bi-graph-up me-1"></i>Forecast track:</span>
+    {% for track, crop in tracks.items() %}
+    <button type="button" class="btn btn-sm btn-outline-success{{ ' active' if loop.first else '' }}"
+            data-fm-key="{{ track }}"
+            data-fm-url="{{ url_for('admin.forecast_data', track=track) }}">
+      {{ crop }}
+    </button>
+    {% endfor %}
+    <span class="vr d-none d-lg-inline mx-1"></span>
+    <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('admin.ml_page') }}">
+      <i class="bi bi-cpu me-1"></i>ML Management
+    </a>
+    <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('main.analytics_view') }}">
+      <i class="bi bi-bar-chart me-1"></i>Trends &amp; Forecast
+    </a>
+  </div>
+
+  <!-- Four-stage workflow strip -->
+  <div class="card border-0 shadow-sm mb-4 fade-rise-3">
+    <div class="card-body py-3">
+      <div class="fm-stages" id="fmStages">
+        <div class="fm-stage" data-fm-stage="1">
+          <span class="fm-stage-num">1</span>
+          <div><strong>Validate Forecast Dataset</strong>
+            <div class="text-muted small">Readiness checks only. Creates no version.</div></div>
+        </div>
+        <div class="fm-stage" data-fm-stage="2">
+          <span class="fm-stage-num">2</span>
+          <div><strong>Fit &amp; Backtest Candidates</strong>
+            <div class="text-muted small">Rolling-origin backtest. Creates a draft candidate.</div></div>
+        </div>
+        <div class="fm-stage" data-fm-stage="3">
+          <span class="fm-stage-num">3</span>
+          <div><strong>Review Candidate Results</strong>
+            <div class="text-muted small">Comparison, diagnostics, recommended champion.</div></div>
+        </div>
+        <div class="fm-stage" data-fm-stage="4">
+          <span class="fm-stage-num">4</span>
+          <div><strong>Approve and Activate</strong>
+            <div class="text-muted small">Two separate actions, both administrator-only.</div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="next-action mb-4 fade-rise-3">
+    <i class="bi bi-arrow-right-circle na-icon"></i>
+    <div><strong>What to do next:</strong> <span id="fmNextAction">Pick a forecast track above, read
+      Forecast Readiness, then run Fit &amp; Backtest Candidates. Review the Recommended Champion
+      before approving anything.</span></div>
+  </div>
+
+  <!-- Jump navigation -->
+  <nav class="eda-jumpnav fade-rise-3" aria-label="Forecast-management sections">
+    {% for anchor, num, icon, title in sections %}
+    <a href="#fm-{{ anchor }}" data-jump="{{ anchor }}"><i class="bi {{ icon }} me-1"></i>{{ num }}. {{ title }}</a>
+    {% endfor %}
+  </nav>
+
+  <!-- Loading / error banners -->
+  <div id="fmLoading" class="text-center text-muted eda-loading d-flex flex-column justify-content-center align-items-center">
+    <div class="spinner-border text-success mb-3" role="status"><span class="visually-hidden">Loading…</span></div>
+    <div>Loading forecast analysis…</div>
+  </div>
+  <div id="fmError" class="alert alert-danger d-none" role="alert"></div>
+
+  <!-- Section shells (bodies injected by forecast_dashboard.js) -->
+  <div id="fmSections" class="d-none">
+    {% for anchor, num, icon, title in sections %}
+    <section class="card border-0 shadow-sm mb-3 eda-section" id="fm-{{ anchor }}" data-section="{{ anchor }}">
+      <div class="card-header bg-white border-0 py-3 d-flex align-items-center gap-2 eda-toggle"
+           role="button" data-bs-toggle="collapse" data-bs-target="#fmbody-{{ anchor }}"
+           aria-expanded="{{ 'true' if anchor in open_sections else 'false' }}" aria-controls="fmbody-{{ anchor }}">
+        <span class="eda-num">{{ num }}</span>
+        <h5 class="fw-bold mb-0 eda-section-title"><i class="bi {{ icon }} text-success me-2"></i>{{ title }}</h5>
+        <span class="badge bg-light text-muted ms-2 d-none" data-section-badge></span>
+        <i class="bi bi-chevron-down ms-auto text-muted eda-chevron"></i>
+      </div>
+      <div class="collapse{{ ' show' if anchor in open_sections else '' }}" id="fmbody-{{ anchor }}">
+        <div class="card-body pt-0" data-section-body>
+          <div class="text-muted small">Loading…</div>
+        </div>
+      </div>
+    </section>
+    {% endfor %}
+  </div>
+
+  {# ── Action forms ────────────────────────────────────────────────────────
+     Real POST forms (not fetch) so they inherit the project-wide CSRF token
+     and the standard flash-and-redirect pattern. The JavaScript only fills in
+     the action URL and the hidden fields, then submits. #}
+  <form method="POST" action="" id="fmValidateForm" class="d-none">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+    <input type="hidden" name="composition" id="fmValidateComposition" value="all" />
+  </form>
+  <form method="POST" action="" id="fmRunForm" class="d-none">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+    <input type="hidden" name="composition" id="fmRunComposition" value="all" />
+    <input type="hidden" name="min_train" id="fmRunMinTrain" value="" />
+    <input type="hidden" name="horizon" id="fmRunHorizon" value="" />
+    <input type="hidden" name="step" id="fmRunStep" value="" />
+    <input type="hidden" name="max_folds" id="fmRunMaxFolds" value="" />
+    <input type="hidden" name="min_folds" id="fmRunMinFolds" value="" />
+    <input type="hidden" name="forecast_horizon" id="fmRunForecastHorizon" value="" />
+  </form>
+  <form method="POST" action="" id="fmActionForm" class="d-none">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+    <input type="hidden" name="track" id="fmActionTrack" value="" />
+    <input type="hidden" name="note" id="fmActionNote" value="" />
+  </form>
+
+  {# ── Server data islands (no Jinja inside executable script bodies) ───── #}
+  <script type="application/json" id="fm-init-data">{{ job | tojson }}</script>
+  <script type="application/json" id="fm-config-data">{{
+    {'candidates': candidates, 'bt_defaults': bt_defaults,
+     'bt_bounds': bt_bounds, 'horizons': horizons,
+     'compositions': compositions,
+     'tracks': tracks,
+     'open': open_sections} | tojson }}</script>
+
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/forecast_dashboard.js') }}"></script>
+{% endblock %}

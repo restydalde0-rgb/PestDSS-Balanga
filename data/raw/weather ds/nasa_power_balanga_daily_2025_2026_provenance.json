@@ -1,0 +1,17 @@
+{
+  "source": "NASA POWER (MERRA-2 reanalysis), AG community, daily",
+  "api_url": "https://power.larc.nasa.gov/api/temporal/daily/point?parameters=T2M,T2M_MAX,T2M_MIN,RH2M,PRECTOTCORR&community=AG&longitude=120.536&latitude=14.676&start=20250101&end=20260725&format=JSON",
+  "latitude": 14.676,
+  "longitude": 120.536,
+  "start": "20250101",
+  "end": "20260725",
+  "parameters": [
+    "T2M",
+    "T2M_MAX",
+    "T2M_MIN",
+    "RH2M",
+    "PRECTOTCORR"
+  ],
+  "rows": 570,
+  "retrieved_for": "City of Balanga, Bataan"
+}
