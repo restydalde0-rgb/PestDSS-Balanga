@@ -55,6 +55,15 @@ document.addEventListener('DOMContentLoaded', () => {
     if (el) ALGOS = JSON.parse(el.textContent) || {};
   } catch (e) { ALGOS = {}; }
 
+  // Badge styling for the dataset-fingerprint states model_restore reports.
+  // Must match _DS_BADGE in app/admin.py — the server renders the first paint,
+  // this renders every repaint after a training run.
+  const DS_BADGE = {
+    current: 'bg-success-subtle text-success border border-success',
+    changed: 'bg-warning-subtle text-warning border border-warning',
+    unverified: 'bg-secondary-subtle text-secondary border border-secondary',
+  };
+
   function algo(track, kind, fallback) {
     const a = ALGOS[track];
     return (a && a[kind]) || fallback;
@@ -318,6 +327,12 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function setButtonsDisabled(disabled) {
+    // A restore rewrites models/ in place, exactly as the training scripts do —
+    // it must not be offered while a run is in flight (the engine refuses it
+    // anyway; this stops the administrator reaching a guaranteed refusal).
+    document.querySelectorAll('.ml-restore-btn').forEach((b) => {
+      b.disabled = disabled;
+    });
     document.querySelectorAll('.ml-run-btn').forEach((b) => {
       b.disabled = disabled;
       // Model-Training buttons carry their own contextual label (managed by
@@ -892,8 +907,68 @@ document.addEventListener('DOMContentLoaded', () => {
       tdS.appendChild(v.active
         ? h('span', 'badge bg-success', 'Active')
         : h('span', 'badge bg-secondary-subtle text-secondary border border-secondary', 'Archived'));
+      if (v.dataset_state) {
+        tdS.appendChild(h('span',
+          `badge ${DS_BADGE[v.dataset_state] || DS_BADGE.unverified} d-block mt-1 fw-normal`,
+          v.dataset_state_label || ''));
+      }
       tr.appendChild(tdS);
+      tr.appendChild(restoreCell(v));
       tbody.appendChild(tr);
+    });
+    bindRestoreButtons();
+  }
+
+  // Mirrors the Action cell in templates/admin_ml.html. The two renderers must
+  // stay in lockstep: this one takes over the whole table after a training run.
+  function restoreCell(v) {
+    const td = h('td', 'pe-3 text-end');
+    if (v.active) {
+      td.appendChild(h('span', 'text-muted small', 'Deployed'));
+      return td;
+    }
+    if (v.restorable) {
+      const btn = h('button', 'btn btn-outline-success btn-sm fw-semibold ml-restore-btn');
+      btn.type = 'button';
+      btn.dataset.vid = v.id;
+      btn.dataset.label = v.version_label;
+      btn.dataset.datasetState = v.dataset_state || 'unverified';
+      btn.append(h('i', 'bi bi-arrow-counterclockwise me-1'),
+        document.createTextNode('Restore Version'));
+      td.appendChild(btn);
+      return td;
+    }
+    const off = h('button', 'btn btn-outline-secondary btn-sm');
+    off.type = 'button';
+    off.disabled = true;
+    off.title = v.restore_blocked_reason || 'This version cannot be restored.';
+    off.setAttribute('data-bs-toggle', 'tooltip');
+    off.append(h('i', 'bi bi-slash-circle me-1'),
+      document.createTextNode('Unavailable'));
+    td.appendChild(off);
+    return td;
+  }
+
+  // The restore itself is a normal CSRF-bearing form POST, not a fetch: it is a
+  // page action whose result arrives as a flash message, exactly like every
+  // other mutation in the admin area.
+  function bindRestoreButtons() {
+    document.querySelectorAll('.ml-restore-btn').forEach((btn) => {
+      if (btn.dataset.bound === '1') return;
+      btn.dataset.bound = '1';
+      btn.addEventListener('click', () => {
+        const form = $('restoreVersionForm');
+        if (!form) return;
+        form.action = `/admin/ml/version/${encodeURIComponent(btn.dataset.vid)}/restore`;
+        const label = $('restoreVersionLabel');
+        if (label) label.textContent = btn.dataset.label || '';
+        const state = btn.dataset.datasetState;
+        const warn = $('restoreVersionWarn');
+        const unver = $('restoreVersionUnverified');
+        if (warn) warn.classList.toggle('d-none', state !== 'changed');
+        if (unver) unver.classList.toggle('d-none', state !== 'unverified');
+        new bootstrap.Modal($('restoreVersionModal')).show();
+      });
     });
   }
 
@@ -916,6 +991,8 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   // ------------------------------------------------------------ wire-up
+
+  bindRestoreButtons();   // server-rendered rows; renderVersions re-binds repaints
 
   document.querySelectorAll('.ml-run-form').forEach((form) => {
     form.addEventListener('submit', async (ev) => {

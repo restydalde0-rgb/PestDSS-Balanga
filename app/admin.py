@@ -940,6 +940,16 @@ _ML_ADVANCED_TASKS = ('eda', 'preprocess', 'features', 'evaluate')
 # rice/mango/eggplant, so the crops tile is composed from mango + eggplant.
 _ML_ALGO_TRACKS = ('rice', 'mango', 'eggplant')
 
+# Badge styling for model_restore's dataset-fingerprint states. Kept next to the
+# page that renders it rather than in the engine: the engine decides the STATE,
+# the page decides how it looks. static/js/admin_ml.js carries the same map for
+# the rows it re-renders after a training run.
+_DS_BADGE = {
+    'current': 'bg-success-subtle text-success border border-success',
+    'changed': 'bg-warning-subtle text-warning border border-warning',
+    'unverified': 'bg-secondary-subtle text-secondary border border-secondary',
+}
+
 
 @admin.route('/ml')
 def ml_page():
@@ -964,6 +974,7 @@ def ml_page():
         active_versions=mlops.active_versions(),
         job=mlops.get_status(),
         readiness=mlops.training_readiness(),
+        ds_badge=_DS_BADGE,
     )
 
 
@@ -972,6 +983,20 @@ def ml_run(task):
     from app import mlops
     ok, msg = mlops.start_task(task, g.user['username'])
     flash(msg, 'success' if ok else 'warning')
+    return redirect(url_for('admin.ml_page'))
+
+
+@admin.route('/ml/version/<int:vid>/restore', methods=['POST'])
+def ml_restore_version(vid):
+    """Put an archived classifier version back into production.
+
+    Deliberately a plain POST/redirect/GET page action, not JSON: it must not be
+    added to _JSON_POLL_PREFIXES, and the outcome belongs in a flash message
+    where an administrator will actually read it.
+    """
+    from app import model_restore
+    ok, msg = model_restore.restore(vid, g.user['username'])
+    flash(msg, 'success' if ok else 'danger')
     return redirect(url_for('admin.ml_page'))
 
 

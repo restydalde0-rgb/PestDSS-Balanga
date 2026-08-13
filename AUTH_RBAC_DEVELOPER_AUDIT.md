@@ -3224,3 +3224,199 @@ nothing committed or pushed.
    (self-heals on the next in-app `train_crops`).
 4. No per-crop classifier training (`train_crop_rf.run()` trains both).
 5. Eggplant still has no forecast version (backtest-ready; three clicks).
+
+---
+
+# SECTION 29 — AUTONOMY HARDENING PHASE 2: IN-APP CLASSIFIER VERSION RESTORE (2026-08-13)
+
+**Trigger.** Phase 1 closed three of five Category-C gaps and recorded the
+largest survivor first (SECTION 28.8 item 1): *"No in-app rollback of a trained
+classifier version — `mlops._archive_version` is still the only writer of
+`model_versions.active`."* Training already archived every artifact into
+`models/versions/<track>_v<stamp>/`, but recovering one meant a terminal, a
+hand-copy of `.pkl` files and a Flask restart — and left `model_versions.active`
+pointing at a version that was no longer deployed. Phase 2 closes that gap.
+
+**Note on this section's provenance.** Phase 2 implementation was interrupted by
+an unplanned host power-off. The surviving working tree was audited before any
+further edit (see 29.8); nothing was discarded, reset or restarted.
+
+## 29.1 New module — `app/model_restore.py`
+
+The only writer of `model_versions.active` other than `_archive_version`. It
+deliberately mirrors the three-phase shape of `app.forecast_ops.activate`
+(pre-flight → one transaction → cosmetic post-commit), the proven activation
+pattern in this codebase.
+
+| Phase | Does | On failure |
+|---|---|---|
+| **A** pre-flight | `get_version` → track known? not already active? no training job running? `verify_archive` (every `TRACK_FILES` member present and non-empty; every `.json` member parses) | Returns before **anything** is written. Deployed classifier untouched. |
+| **B** deploy | `_snapshot_deployed` copies the live artifacts aside → per-file `_deploy_file` (copy to `.restore-tmp`, then `os.replace`) → SHA-256 archive-vs-deployed compare → Rice label-map settlement → `joblib.load` every deployed `.pkl` | `_rollback_deployed` restores every snapshotted file **and deletes files the restore introduced**, caches cleared, audit `Failed`. |
+| **C** pointer | one `BEGIN IMMEDIATE` transaction: `active = 0` for the track → `active = 1` for the id → **`SELECT COUNT(*) … active = 1` must equal 1** → `COMMIT` | `ROLLBACK`, then the Phase-B file rollback as well, so the pointer and the files on disk can never disagree. |
+| **D** post-commit | `mlops._clear_prediction_caches()` (Phase 1 dual-alias invalidation), disclosure assembly, audit `Succeeded` | Cosmetic only — never fails a committed restore. |
+
+Per the design decision, **no partial unique index was added** in Phase 2; the
+single-active invariant is enforced inside the transaction and verified before
+commit.
+
+**Path containment.** `archive_dir` is stored repo-relative and re-resolved on
+every read; `version_dir()` refuses any path that does not sit under
+`VERSIONS_DIR` (`os.path.commonpath`, with the Windows cross-drive `ValueError`
+treated as a containment failure). A tampered database row cannot make the
+application deploy files from elsewhere on disk. Regression-tested.
+
+**Sandbox reachability.** Every path is read off `mlops` at call time
+(`_models_dir()` / `_versions_dir()` / `_base_dir()`), never imported by value —
+`from app.mlops import MODELS_DIR` would freeze the live directory into the
+module and make the tests' monkeypatched sandbox unreachable.
+
+## 29.2 Legacy Rice label-map compatibility
+
+New `mlops.COMPANION_FILES = {'rice': ['pest_label_map.pkl',
+'severity_thresholds.pkl'], 'crops': []}`. `_archive_version` now copies these
+into new archives (archiving only — what a training run *deploys*, and both
+`TASK_OUTPUTS` and `TASK_VERIFY`, are unchanged). They are **not** part of the
+required set, so their absence never blocks a restore.
+
+All thirteen existing Rice archives predate this and contain no
+`pest_label_map.pkl`. The confirmed rule, implemented in `_settle_rice_label_map`:
+
+| Archive | Behaviour |
+|---|---|
+| Contains the map (post-Phase-2) | Restored, then **verified** against the restored `pest_categories.pkl`. Disagreement = corrupt package → hard failure → full rollback. |
+| No map, categories match the contract | Rebuilt from **that version's own restored categories** and disclosed (`REBUILT_MAP_NOTICE`). |
+| No map, categories off-contract | Restored anyway; disclosed as `Legacy version — label-map metadata unavailable/unverified.` Deployed map left untouched. |
+
+The contract is the one that produced the artifact
+(`src.feature_engineering.derive_pest_labels`): `pest_categories =
+sorted(unique)`, `pest_map = {pest: idx for idx, pest in enumerate(categories)}`.
+The map is therefore a **pure function of the categories**, which is why exact
+reconstruction is possible without reading anything else.
+`reconstruct_label_map()` returns `None` — "disclose, do not guess" — for empty,
+non-string, duplicated or non-sorted categories.
+
+**The dataset is never consulted.** Rebuilding the map from today's data would
+renumber an old classifier's classes against a vocabulary it was not trained on.
+A regression test monkeypatches `pandas.read_csv` to raise during a legacy
+restore.
+
+## 29.3 Dataset-fingerprint disclosure
+
+`version_dataset_state(version)` → `current` | `changed` | `unverified`,
+surfaced by `annotate_versions()` from **inside** `mlops.list_versions()` so the
+Jinja table and the JSON the ML console repaints from cannot drift apart. Keys
+added are purely additive (`dataset_state`, `dataset_state_label`,
+`status_label`, `restorable`, `restore_blocked_reason`) — `model_analysis`,
+`research_analysis` and `system_health` all read `list_versions()` and are
+unaffected. Regression-tested.
+
+| Recorded fingerprint | Label |
+|---|---|
+| equals current dataset | `Active / Current Dataset` |
+| differs | `Active / Dataset Changed — Retraining Recommended` |
+| NULL / unparseable / key-set mismatch | `Active / Dataset Match Unverified` |
+
+Deliberately **separate** from `mlops.dataset_matches_model`, which maps an
+unknown state onto "Current" so Dataset Management never cries wolf. Version
+history answers a different question and discloses the unknown as unknown. The
+recorded fingerprint is history: a restore never rewrites or fabricates it
+(regression-tested).
+
+`last_trained()` reads the deployed `pest_model.pkl` mtime and `_deploy_file`
+uses `copy2`, so after a restore the page correctly reports **when the restored
+model was originally trained**. The same mtime preservation invalidates
+`model_metadata._ALGO_CACHE`, which is keyed on `(filename, mtime)`.
+
+## 29.4 Route, RBAC, CSRF
+
+`POST /admin/ml/version/<int:vid>/restore` → `admin.ml_restore_version`.
+Administrator-only via the existing blueprint `before_request` (login first,
+role second); CSRF-protected by the app-wide `CSRFProtect`; a plain
+POST/redirect/GET page action, **not** added to `_JSON_POLL_PREFIXES` — the
+outcome belongs in a flash message where an administrator will read it. Audit
+actions are Title Case, matching every other `audit_log` row and the
+`/admin/audit` DISTINCT-action filter: `Classifier Restore Started` /
+`Succeeded` / `Failed`; machine-readable specifics live in `details`.
+
+`forecast_versions` is never read or written. Regression-tested on both the
+success and failure paths.
+
+## 29.5 UI
+
+`templates/admin_ml.html` — Model Version History gains an **Action** column
+(version, track, created, active state, dataset-match badge, existing metrics,
+action). Active row → "Deployed", no button. Restorable row → **Restore
+Version**. Incomplete archive → disabled "Unavailable" with the reason in a
+tooltip. One shared CSRF-bearing modal, filled from the clicked button's
+`data-*` attributes (the user-management pattern), carrying the exact confirmed
+wording plus a conditional dataset-state alert. Buttons are disabled while a
+training job runs.
+
+`static/js/admin_ml.js` — `restoreCell()` mirrors the Jinja Action cell because
+`renderVersions()` takes over the whole table after a training run; `DS_BADGE`
+mirrors `_DS_BADGE` in `app/admin.py` (engine decides the *state*, page decides
+the *look*). `static/js/main.js` — 12 new i18n keys in both `en` and `tl`.
+
+## 29.6 Tests — `tests/test_autonomy_phase2.py` (40 new)
+
+Every artifact operation runs in a throw-away `models/` tree created under the
+repo root (same-drive: `os.path.relpath` cannot span Windows drives) reached by
+monkeypatching `mlops.BASE_DIR` / `MODELS_DIR` / `VERSIONS_DIR`. Rows go to
+conftest's throw-away database, with `model_versions` emptied and fully restored
+around each test. A module-scoped fixture hashes the **real** `models/` tree and
+`predictions.db` and asserts byte-identity afterwards. The RBAC/CSRF tests stub
+`model_restore.restore` so a guard regression still could not reach a real
+restore. **No restore was ever performed against the live classifier.**
+
+Coverage: older Rice restore · older crops restore · exactly one active row ·
+deployed files byte-equal to the archive (including companions) · caches cleared
+· incomplete archive refused before any mutation (missing *and* zero-byte) ·
+not offered in the UI either · copy/verification failure rolls files back ·
+DB failure rolls files back · active pointer survives failure · rollback deletes
+introduced files · fingerprint mismatch disclosed and never rewritten · NULL
+fingerprint unverified · match reads current · legacy Rice without a map stays
+restorable and is rebuilt · rebuild reads no dataset · off-contract categories
+disclosed not guessed · contract unit tests · new archives include the map ·
+restored new-style map and categories agree · inconsistent package rejected and
+rolled back · non-admin 403 · anonymous redirected · CSRF enforced · GET 405 ·
+`forecast_versions` untouched · audit Started/Succeeded/Failed in Title Case ·
+refused while training runs · already-active refused · unknown id refused ·
+path-containment escape refused · `list_versions()` annotations additive ·
+`/admin/ml` renders the column.
+
+## 29.7 Verification
+
+`pytest tests/ -q` → **301 passed** (40 new + 261 Phase 1 and earlier). A
+128-file SHA-256 snapshot of `predictions.db`, `models/` and `data/` taken before
+the work and re-checked after the full suite: **byte-identical**. No model
+trained, no forecast run, nothing activated, nothing committed or pushed.
+
+## 29.8 Interrupted-work recovery audit (power-off)
+
+| Item | State found | Action |
+|---|---|---|
+| `app/model_restore.py` (untracked, 593 lines) | Complete engine; compiled clean | Kept; extended for 29.2 |
+| `app/mlops.py` | `COMPANION_FILES` + archive copy + `annotate_versions` hook — complete | Kept |
+| `app/admin.py` | Route + `_DS_BADGE` + `ds_badge` context — complete | Kept |
+| `templates/admin_ml.html` | Column, badge, action cell, modal — complete | Kept; `card-footer` moved out of `card-body` |
+| `static/js/admin_ml.js` | Repaint parity + modal binding — complete | Kept |
+| `static/js/main.js` | 12 i18n keys × 2 locales — complete | Kept |
+| Legacy Rice label-map reconstruction | **Missing** — the module only warned about a mismatch and left a stale map deployed | Implemented (29.2) |
+| Phase 2 tests | **None** — testing had not begun | 40 written |
+
+All five modified files and the new module compiled/parsed clean on first check
+(`python -m py_compile`, `node --check`): nothing was left syntactically broken by
+the power-off.
+
+## 29.9 Category-C gaps remaining after Phase 2
+
+1. `data/raw/weather_data.csv`, `data/raw/pest_data.csv` and
+   `data/processed/merged_data.csv` are still not managed datasets.
+2. The active `crops` model version still has `dataset_fingerprint = NULL`
+   (self-heals on the next in-app `train_crops`); the six legacy Rice versions
+   likewise read *Dataset Match Unverified*, which is the honest state.
+3. No per-crop classifier training (`train_crop_rf.run()` trains both).
+4. Eggplant still has no forecast version (backtest-ready; three clicks).
+5. Restore has no in-app *undo of the undo* beyond restoring the other version
+   again — which is sufficient, since every version stays archived.
+6. Archived versions cannot be deleted or pruned from the UI.

@@ -1657,3 +1657,119 @@ fingerprint (one in-app retrain fixes it); Mango and Eggplant can only be traine
 together; and Eggplant has no approved forecast yet, though it is backtest-ready.
 
 Full detail: `AUTH_RBAC_DEVELOPER_AUDIT.md` SECTION 28.
+
+---
+
+## 35. Autonomy Hardening — Phase 2: In-App Classifier Version Restore (2026-08-13)
+
+### Why
+
+Phase 1 ended with one gap named first among those still outstanding: *"Rolling a
+trained classifier back to an archived version is still the one operation with no
+in-app route."* Every successful training run already saved a complete copy of the
+model it replaced, but getting one of those copies back into service meant opening
+a terminal, hand-copying `.pkl` files and restarting Flask — and even then the
+version history would still claim the newer model was the deployed one. For a
+system whose whole premise is that normal operation happens inside PestDSS, that
+was the last routine task that pushed an administrator out of the application.
+
+Phase 2 closes it. Implementation was interrupted part-way by an unplanned power
+cut; the surviving work was audited file by file and completed rather than
+restarted.
+
+### What an administrator sees now
+
+**Model Version History gained an Action column.** Each row already showed the
+version, which models it covers, when it was trained, by whom and its key
+accuracy figures. It now also shows whether that version was trained on the
+dataset as it stands today, and offers a **Restore Version** button.
+
+* The currently deployed version is marked **Active / Deployed** and has no
+  button — there is nothing to restore.
+* Any older version with a complete archive gets **Restore Version**.
+* A version whose archive is incomplete shows a greyed-out **Unavailable** with
+  the reason on hover. It is refused *before* anything is touched, so a damaged
+  archive can never half-replace a working model.
+
+Clicking Restore asks for confirmation in the agreed words — *"Restore this
+classifier version? The currently deployed classifier will be replaced by this
+archived version. The existing version remains archived and can be restored again
+later."* — and, when relevant, adds a note that the version was trained on an
+earlier dataset, or that no dataset fingerprint was recorded for it.
+
+**The restored model is live immediately.** No terminal, no file copying, no
+Flask restart. The next prediction uses it.
+
+**Restoring is not destructive.** The version being replaced stays archived and
+can be restored again. Restoring is not retraining: no dataset is read and no
+model is fitted, so the metrics shown for a restored version are the ones it was
+originally evaluated with.
+
+### Honesty about the dataset
+
+Each version carries a fingerprint of the dataset it was trained on. The badge
+says one of three things, and never guesses:
+
+| | |
+|---|---|
+| **Current Dataset** | trained on the dataset exactly as it stands today |
+| **Dataset Changed — Retraining Recommended** | the dataset has moved on since |
+| **Dataset Match Unverified** | no fingerprint was recorded (every version from before fingerprinting existed) |
+
+A stale-dataset version can still be restored — that is a legitimate
+administrator decision — but it is never presented as a match, and the recorded
+fingerprint is treated as history and never rewritten.
+
+### Older Rice versions still work
+
+Rice versions archived before this release do not contain the small
+`pest_label_map.pkl` metadata file, because archives did not include it yet.
+Those versions remain fully restorable. Where the file can be rebuilt *exactly*
+from the restored version's own pest list — which it can, because the two were
+always generated from one another by a fixed rule — it is rebuilt and the rebuild
+is disclosed. Where it cannot, the version is still restored and the page states
+plainly: *"Legacy version — label-map metadata unavailable/unverified."* The
+current dataset is never used for this: doing so would renumber an old model's
+classes against a vocabulary it was never trained on. From now on, every new Rice
+archive stores the file alongside the pest list, and a restore checks the two
+agree.
+
+### Nothing can be left half-restored
+
+Before any file is replaced, the archive is checked in full and the currently
+deployed files are copied aside. Files are then swapped in one at a time, each
+verified by checksum against the archive and loaded to prove it actually works.
+The version-history pointer is moved in a single database transaction that
+refuses to commit unless exactly one version is left marked active for that
+track.
+
+If anything fails at any point — a bad copy, an unreadable model, a database
+error — the previous files are put back, the previous active version stays
+active, caches are cleared and the administrator gets a clear message saying so.
+The forecast lifecycle is a separate subsystem and is never touched.
+
+Restoring requires administrator sign-in, is CSRF-protected, is refused while a
+training run is in progress, and records **Classifier Restore Started /
+Succeeded / Failed** in the audit log.
+
+### Safety
+
+Everything was developed and tested against sandbox copies of the model
+directory and a throw-away database. **No restore was ever performed against the
+live classifier.** Verified by a 128-file SHA-256 snapshot taken before the work
+and re-checked after the full test run: every model artifact, every dataset and
+`predictions.db` are **byte-identical**. No model was retrained, no forecast was
+run or activated, and nothing was committed or pushed.
+
+`pytest tests/ -q` → **301 passed** (40 new Phase 2 tests + 261 pre-existing).
+Zero editor diagnostics.
+
+### Still outstanding
+
+`weather_data.csv`, the raw pest source and `merged_data.csv` are still not
+managed datasets; the deployed crops model still carries no dataset fingerprint
+(one in-app retrain fixes it); Mango and Eggplant can only be trained together;
+Eggplant has no approved forecast yet; and archived versions cannot yet be pruned
+from the UI.
+
+Full detail: `AUTH_RBAC_DEVELOPER_AUDIT.md` SECTION 29.

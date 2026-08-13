@@ -295,6 +295,7 @@
               <th data-i18n="ml-th-by">Trained By</th>
               <th data-i18n="ml-th-metrics">Key Metrics (accuracy)</th>
               <th data-i18n="ml-th-status">Status</th>
+              <th class="pe-3 text-end" data-i18n="ml-th-action">Action</th>
             </tr>
           </thead>
           <tbody id="versionsTbody">
@@ -327,6 +328,25 @@
                 {% else %}
                 <span class="badge bg-secondary-subtle text-secondary border border-secondary" data-i18n="ml-archived">Archived</span>
                 {% endif %}
+                <span class="badge {{ ds_badge[v.dataset_state] }} d-block mt-1 fw-normal">{{ v.dataset_state_label }}</span>
+              </td>
+              <td class="pe-3 text-end">
+                {% if v.active %}
+                <span class="text-muted small" data-i18n="ml-restore-deployed">Deployed</span>
+                {% elif v.restorable %}
+                <button type="button"
+                        class="btn btn-outline-success btn-sm fw-semibold ml-restore-btn"
+                        data-vid="{{ v.id }}" data-label="{{ v.version_label }}"
+                        data-dataset-state="{{ v.dataset_state }}"
+                        {% if job.running %}disabled{% endif %}>
+                  <i class="bi bi-arrow-counterclockwise me-1"></i><span data-i18n="ml-restore-btn">Restore Version</span>
+                </button>
+                {% else %}
+                <button type="button" class="btn btn-outline-secondary btn-sm" disabled
+                        data-bs-toggle="tooltip" title="{{ v.restore_blocked_reason }}">
+                  <i class="bi bi-slash-circle me-1"></i><span data-i18n="ml-restore-unavailable">Unavailable</span>
+                </button>
+                {% endif %}
               </td>
             </tr>
             {% endfor %}
@@ -336,6 +356,49 @@
       <div class="text-center text-muted py-5 {% if versions %}d-none{% endif %}" id="versionsEmpty">
         <i class="bi bi-layers display-4 opacity-25 d-block mb-2"></i>
         <span data-i18n="ml-versions-empty">No archived versions yet. Versions are recorded automatically after each successful training run.</span>
+      </div>
+    </div>
+    <div class="card-footer bg-white small text-muted py-3">
+      <i class="bi bi-info-circle me-1"></i>
+      <span data-i18n="ml-versions-help">Restoring an archived version replaces the deployed classifier with that
+      version's stored artifacts. Nothing is retrained, and the version being replaced stays archived. The dataset
+      badge states whether a version was trained on the managed dataset as it stands today.</span>
+    </div>
+  </div>
+
+  <!-- Restore confirmation. One shared modal + one CSRF-bearing form for every
+       row, filled in from the clicked button's data-* attributes (the same
+       pattern as the user-management modals). -->
+  <div class="modal fade" id="restoreVersionModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title fw-bold">
+            <i class="bi bi-arrow-counterclockwise text-success me-2"></i><span data-i18n="ml-restore-title">Restore this classifier version?</span>
+          </h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body">
+          <p data-i18n="ml-restore-body">The currently deployed classifier will be replaced by this archived version.
+             The existing version remains archived and can be restored again later.</p>
+          <p class="mb-2"><span class="text-muted small" data-i18n="ml-restore-target">Version to restore:</span>
+             <code id="restoreVersionLabel" class="ms-1"></code></p>
+          <div class="alert alert-warning py-2 px-3 small mb-0 d-none" id="restoreVersionWarn">
+            <i class="bi bi-exclamation-triangle me-1"></i><span data-i18n="ml-restore-warn-changed">This version was trained on an earlier version of the managed dataset. It can be restored, but retraining is recommended.</span>
+          </div>
+          <div class="alert alert-secondary py-2 px-3 small mb-0 d-none" id="restoreVersionUnverified">
+            <i class="bi bi-question-circle me-1"></i><span data-i18n="ml-restore-warn-unverified">No dataset fingerprint was recorded for this version, so its match with the current dataset cannot be verified.</span>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" data-i18n="ml-restore-cancel">Cancel</button>
+          <form method="POST" action="" id="restoreVersionForm" class="d-inline">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+            <button type="submit" class="btn btn-success fw-semibold">
+              <i class="bi bi-arrow-counterclockwise me-1"></i><span data-i18n="ml-restore-confirm">Restore Version</span>
+            </button>
+          </form>
+        </div>
       </div>
     </div>
   </div>

@@ -48,6 +48,16 @@ TRACK_FILES = {
               'crop_feature_cols.pkl', 'crop_models_report.json'],
 }
 
+# Artifacts that belong with a track's package but are NOT part of the required
+# set above. They are copied into new version archives so a restored package can
+# stay internally consistent, and restored only when the archive contains them —
+# every archive created before this was added has none of them, and those
+# versions must remain restorable. See app/model_restore.py.
+COMPANION_FILES = {
+    'rice': ['pest_label_map.pkl', 'severity_thresholds.pkl'],
+    'crops': [],
+}
+
 TASKS = {
     'eda': {
         'label': 'Run Exploratory Data Analysis',
@@ -254,7 +264,12 @@ def list_versions():
         except json.JSONDecodeError:
             d['metrics'] = {}
         out.append(d)
-    return out
+    # Restore eligibility + dataset-fingerprint disclosure are added here, once,
+    # so the server-rendered table and the JSON the ML console re-renders from
+    # cannot drift apart. Additive keys only. Imported locally: model_restore
+    # imports this module.
+    from app import model_restore
+    return model_restore.annotate_versions(out)
 
 
 def active_versions():
@@ -274,6 +289,13 @@ def _archive_version(track, trained_by):
     dest = os.path.join(VERSIONS_DIR, label)
     os.makedirs(dest, exist_ok=True)
     for name in TRACK_FILES[track]:
+        src = os.path.join(MODELS_DIR, name)
+        if os.path.exists(src):
+            shutil.copy2(src, dest)
+    # Companion artifacts: archived so a future restore can put the whole
+    # package back together. Archiving only — what a training run DEPLOYS is
+    # unchanged, as are TASK_OUTPUTS/TASK_VERIFY and the row written below.
+    for name in COMPANION_FILES.get(track, []):
         src = os.path.join(MODELS_DIR, name)
         if os.path.exists(src):
             shutil.copy2(src, dest)
