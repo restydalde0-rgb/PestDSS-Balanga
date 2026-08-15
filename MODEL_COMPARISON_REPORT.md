@@ -381,5 +381,12 @@ Figures (rows = actual class, columns = predicted class), three panels per task:
 ---
 
 *Report generated 2026-06-18 (causal-severity dataset, 268 rows). Numbers are reproduced
-verbatim from `models/model_comparison.json`; figures from `comparison_output/`. See `PROJECT_STATUS.md`
-and `ARCHITECTURE.md` for system context and `CHANGELOG.md` for the implementation history.*
+verbatim from `models/model_comparison.json`; figures from `comparison_output/`.*
+
+## Post-Phase-2 Clarification — 2026-08-15
+
+This is a historical experiment report; its metrics and conclusions have not
+been recalculated. The formerly referenced `PROJECT_STATUS.md` and
+`ARCHITECTURE.md` are not current project files. Use
+`CURRENT_PROJECT_MANIFEST.md` for the implemented architecture and
+`RICE_RF_PROMOTION_REPORT.md` for the later Rice severity promotion record.

@@ -18,7 +18,7 @@ This replaces the previous v1 generator, which (a) copied a fixed 3-records-per
 perfectly-regular structure — and (b) had NO severity process at all (severity
 was later derived by quantile-binning Area_Affected, which is tautological and
 forces an unrealistic ~1/3-1/3-1/3 balance). See RICE_RAINFALL_REPORT.md and
-PROJECT_STATUS.md §"Causal severity".
+RICE_RF_PROMOTION_REPORT.md and CURRENT_PROJECT_MANIFEST.md.
 
 WHY THE REDESIGN (honest, methodological — not cosmetic)
 --------------------------------------------------------

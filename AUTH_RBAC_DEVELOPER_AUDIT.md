@@ -3420,3 +3420,21 @@ the power-off.
 5. Restore has no in-app *undo of the undo* beyond restoring the other version
    again — which is sufficient, since every version stays archived.
 6. Archived versions cannot be deleted or pruned from the UI.
+
+## 30. Post-Phase-2 Current State Update — 2026-08-15
+
+Section 29 is the implementation record for Phase 2 and remains historical.
+The live read-only database has since changed in one material respect: Eggplant
+now has an approved, active forecast version (`forecast_eggplant_v20260813_162828`).
+Rice, Mango, and Eggplant therefore each have one active approved forecast.
+Rice is marked **Needs Revalidation** because its active forecast fingerprint no
+longer matches the current managed Rice dataset; Mango and Eggplant match their
+current managed datasets.
+
+The current classifier registry contains 14 rows: 12 Rice versions and 2 shared
+`crops` versions. Exactly one row is active for each classifier track. The active
+Rice version matches the current managed Rice dataset; both `crops` rows have a
+NULL fingerprint and are correctly displayed as **Unverified**. These facts are
+a current-state clarification, not a rewrite of the Phase 2 implementation
+evidence above. See `CURRENT_PROJECT_MANIFEST.md` for the complete current
+snapshot.

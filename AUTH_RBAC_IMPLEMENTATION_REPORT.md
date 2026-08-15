@@ -1773,3 +1773,19 @@ Eggplant has no approved forecast yet; and archived versions cannot yet be prune
 from the UI.
 
 Full detail: `AUTH_RBAC_DEVELOPER_AUDIT.md` SECTION 29.
+
+## Post-Phase-2 Current State Update — 2026-08-15
+
+The preceding Phase 2 account is preserved as implementation history. The live
+read-only registry now includes an approved, active Eggplant forecast
+(`forecast_eggplant_v20260813_162828`), so the earlier statement that Eggplant
+had no approved forecast is no longer a current-state claim. Rice, Mango, and
+Eggplant each have one active approved forecast; Rice currently needs
+revalidation after its managed dataset changed.
+
+The classifier registry currently has one active Rice row and one active shared
+`crops` row. The active Rice fingerprint matches the managed Rice dataset. The
+legacy `crops` rows have no stored dataset fingerprint and therefore remain
+**Unverified**, never a confirmed dataset match. Current counts and architecture
+belong to `CURRENT_PROJECT_MANIFEST.md`; historical metrics and implementation
+evidence above remain unchanged.

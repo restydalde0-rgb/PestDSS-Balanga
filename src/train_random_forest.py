@@ -31,7 +31,9 @@ Artifacts written (NEW — Decision Tree artifacts are never touched)
   models/rf_params.json        — hyperparameters, for transparency / the thesis
 
 The production inference path (predict.py) keeps using the Decision Tree until a
-Random Forest is manually promoted (documented in PROJECT_STATUS.md).
+Random Forest comparison artifacts are not auto-promoted; current deployment
+and promotion history are documented in CURRENT_PROJECT_MANIFEST.md and
+RICE_RF_PROMOTION_REPORT.md.
 """
 
 import os

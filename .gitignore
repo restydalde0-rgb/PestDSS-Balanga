@@ -51,8 +51,9 @@ credentials.json
 .netrc
 
 # ── LIVE DATABASE — private records, never publish ───────────────────────────
-# predictions.db holds real user accounts (password hashes), 113 saved
-# predictions and the full audit log. app/__init__.py :: _init_db() recreates
+# predictions.db holds real user accounts (password hashes), saved predictions
+# and the full audit log. Counts are operational and change over time;
+# app/__init__.py :: _init_db() recreates
 # every table and seeds an admin on first run, so a clone works without it.
 predictions.db
 predictions.db-journal
@@ -178,3 +179,5 @@ $RECYCLE.BIN/
 
 # ── Jupyter ──────────────────────────────────────────────────────────────────
 .ipynb_checkpoints/
+
+.cache/

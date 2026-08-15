@@ -1,74 +1,88 @@
-%% PestDSS Bataan — Database Schema (thesis / main-chapter version)
-%%
-%% Engine   : SQLite 3, single file predictions.db
-%% Source   : app/__init__.py::_init_db()  (lines 19-130)
-%% Verified : against the live database via sqlite_master + PRAGMA table_info
-%%
-%% IMPORTANT — READ BEFORE INTERPRETING THE LINES
-%% The database declares NO foreign keys. Every relationship drawn below is a
-%% LOGICAL reference that the application maintains in code, not a constraint the
-%% database enforces. They are therefore drawn as DASHED (non-identifying) lines
-%% and labelled "logical". This is a deliberate design decision: deleting a user
-%% must never orphan a prediction or truncate the audit trail.
-%%
-%% Only the most important fields are shown here. Every field of every table is
-%% in docs/thesis_training/diagrams/database_schema_full.mmd and in
-%% docs/thesis_training/appendix/Full_Data_Dictionary.md
+%% PestDSS Bataan — current database schema, reverified 2026-08-15.
+%% SQLite predictions.db; five application tables; no foreign keys.
+%% Every relationship is logical/application-maintained.
 
 erDiagram
     users {
-        INTEGER   id            PK "AUTOINCREMENT"
-        TEXT      fullname         "NOT NULL"
-        TEXT      username         "NOT NULL, UNIQUE COLLATE NOCASE"
-        TEXT      password_hash    "NOT NULL, one-way Werkzeug hash"
-        TEXT      role             "CHECK admin or user, default user"
-        TEXT      status           "CHECK active or inactive, default active"
-        TIMESTAMP created_at       "default CURRENT_TIMESTAMP"
+        INTEGER id PK
+        TEXT fullname "NOT NULL"
+        TEXT username "UNIQUE NOCASE"
+        TEXT password_hash "Werkzeug hash"
+        TEXT role "CHECK admin or user"
+        TEXT status "CHECK active or inactive"
+        TIMESTAMP created_at
     }
 
     predictions {
-        INTEGER   id             PK "AUTOINCREMENT"
-        TIMESTAMP created_at        "default CURRENT_TIMESTAMP"
-        TEXT      crop_type         "Rice, Mango or Eggplant"
-        TEXT      barangay          "one of the 25 Balanga barangays"
-        INTEGER   month             "1-12"
-        REAL      temp              "model input"
-        REAL      tempmax           "model input"
-        REAL      tempmin           "model input"
-        REAL      humidity          "model input"
-        REAL      rainfall          "model input"
-        TEXT      growth_stage      "model input"
-        TEXT      predicted_pest    "model output"
-        TEXT      severity          "model output: Low, Moderate, High"
-        REAL      confidence        "pest probability, NULL on rule fallback"
-        TEXT      predicted_by      "logical ref to users.username"
-        TEXT      weather_source    "Manual Input, Visual Crossing, Historical"
-        TEXT      other_provenance  "10 further provenance columns, see appendix"
+        INTEGER id PK
+        TIMESTAMP created_at
+        TEXT crop_type
+        TEXT barangay "metadata, not ML input"
+        INTEGER month
+        REAL temp
+        REAL tempmax
+        REAL tempmin
+        REAL humidity
+        REAL rainfall
+        TEXT growth_stage
+        TEXT predicted_pest
+        TEXT severity
+        REAL confidence
+        TEXT predicted_by "logical username"
+        TEXT weather_provenance "11 metadata columns total"
     }
 
     audit_log {
-        INTEGER   id         PK "AUTOINCREMENT"
-        TIMESTAMP created_at    "default CURRENT_TIMESTAMP"
-        TEXT      username      "logical ref to users.username"
-        TEXT      action        "NOT NULL, e.g. Login, CSV Import, ML Task Start"
-        TEXT      target        "what the action applied to"
-        TEXT      status        "NOT NULL, default Success"
-        TEXT      details       "free-text context"
+        INTEGER id PK
+        TIMESTAMP created_at
+        TEXT username "logical username"
+        TEXT action "NOT NULL"
+        TEXT target
+        TEXT status "default Success"
+        TEXT details
     }
 
     model_versions {
-        INTEGER   id                  PK "AUTOINCREMENT"
-        TIMESTAMP created_at             "default CURRENT_TIMESTAMP"
-        TEXT      track                  "NOT NULL, CHECK rice or crops"
-        TEXT      version_label          "NOT NULL, e.g. rice_v20260727_013709"
-        TEXT      archive_dir            "NOT NULL, path to models/versions/..."
-        TEXT      metrics_json           "accuracy, F1, CV summary as JSON"
-        TEXT      trained_by             "logical ref to users.username"
-        INTEGER   active                 "NOT NULL, default 0; exactly one per track"
-        TEXT      dataset_fingerprint    "SHA-256 prefix of the training CSV"
+        INTEGER id PK
+        TIMESTAMP created_at
+        TEXT track "CHECK rice or crops"
+        TEXT version_label
+        TEXT archive_dir
+        TEXT metrics_json
+        TEXT trained_by "logical username"
+        INTEGER active "transactionally verified"
+        TEXT dataset_fingerprint "JSON or NULL=Unverified"
     }
 
-    users ||..o{ predictions    : "logical: predicted_by = username (no FK)"
-    users ||..o{ audit_log      : "logical: username (no FK)"
-    users ||..o{ model_versions : "logical: trained_by = username (no FK)"
-    model_versions ||..o{ predictions : "logical: crop_type maps to track (no FK)"
+    forecast_versions {
+        INTEGER id PK
+        TIMESTAMP created_at
+        TEXT track
+        TEXT crop
+        TEXT version_label "UNIQUE"
+        TEXT archive_dir
+        TEXT dataset_fingerprint
+        TEXT series_fingerprint
+        TEXT readiness_status
+        TEXT champion_method
+        TEXT primary_metric "MASE"
+        REAL primary_metric_value
+        TEXT validation_status
+        TEXT approval_status
+        TEXT activation_status
+        INTEGER active "unique per track when 1"
+    }
+
+    users ||..o{ predictions : "logical predicted_by"
+    users ||..o{ audit_log : "logical actor"
+    users ||..o{ model_versions : "logical trainer"
+    users ||..o{ forecast_versions : "logical creator/approver/activator"
+    model_versions ||..o{ predictions : "logical crop-to-classifier track"
+    forecast_versions ||..o{ predictions : "independent monitoring context"
+
+%% Index truth:
+%% - ux_forecast_active UNIQUE forecast_versions(track) WHERE active=1
+%% - ix_forecast_track_created(track, created_at DESC)
+%% - unique autoindexes for users.username and forecast version_label
+%% - NO partial unique index on model_versions; classifier restore uses
+%%   BEGIN IMMEDIATE + exactly-one-active verification before commit.

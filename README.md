@@ -1,173 +1,134 @@
 # PestDSS Bataan
 
-A Flask-based **Decision Support System for pest and crop-disease outbreak prediction**,
-developed for **Balanga City, Bataan, Philippines**.
+PestDSS is a Flask and SQLite decision-support system for pest and crop-disease risk in Balanga City, Bataan. It supports Rice, Mango, and Eggplant prediction; saved-prediction dashboards; historical crop intelligence; exploratory analytics; approved statistical forecasts; and an administrator workflow for datasets, training, classifier restore, forecast governance, users, backups, and audit.
 
-The system predicts the likely pest or disease and its severity for **Rice, Mango and
-Eggplant** from weather and crop-stage inputs, and presents the result alongside
-historical trends, a barangay-level GIS view, and a statistical activity forecast. It
-follows the CRISP-DM cycle, and each phase is exposed as an administrator module (Data
-Understanding, Data Preparation, Model Understanding, Prediction Intelligence, Research
-Validation, System Excellence).
+Current classifier design:
 
-Two model families are in production:
-
-| Crop | Pest / disease classifier | Severity classifier |
+| Crop | Pest/disease | Severity |
 |---|---|---|
 | Rice | Decision Tree | Random Forest |
-| Mango | Random Forest (calibrated) | Random Forest (calibrated) |
-| Eggplant | Random Forest (calibrated) | Random Forest (calibrated) |
+| Mango | calibrated Random Forest | calibrated Random Forest |
+| Eggplant | calibrated Random Forest | calibrated Random Forest |
 
-Forecasting is separate and purely statistical (seasonal-naive, linear trend, SARIMA),
-selected by rolling-origin backtest against a MASE baseline.
+Mango/Eggplant fall back to the rule-based module only if their ML artifacts fail. Forecasting is a separate statistical subsystem whose candidates are seasonal naive, linear trend with monthly seasonality, and SARIMA. The champion metric is MASE, a scaled error measure—not accuracy—and the target is monthly project observation frequency, not guaranteed outbreaks or field case counts.
 
----
+For the full current architecture, route map, database snapshot, file inventory, and safety guide, start with [CURRENT_PROJECT_MANIFEST.md](CURRENT_PROJECT_MANIFEST.md).
 
 ## Requirements
 
-- **Python 3.10 or newer** (developed and tested on 3.14)
+- Python 3.10 or newer
 - `pip` and a virtual environment
-- All Python dependencies are listed in `requirements.txt`
+- packages in `requirements.txt`
+- no external database server; runtime state is SQLite
 
-No database server is needed — the application uses SQLite.
+## Install
 
-## Installation
-
-```bash
+```powershell
 git clone <your-repository-url>
 cd PestDASHBOARD
-
 python -m venv .venv
-# Windows PowerShell
 .\.venv\Scripts\Activate.ps1
-# macOS / Linux
-source .venv/bin/activate
-
 pip install -r requirements.txt
 ```
 
-## Environment Variables
+macOS/Linux activation is `source .venv/bin/activate`.
 
-| Variable | Required? | Purpose |
+## Environment
+
+| Variable | When needed | Purpose |
 |---|---|---|
-| `PESTDSS_SECRET_KEY` | Recommended | Flask session signing key. |
-| `PESTDSS_ADMIN_PASSWORD` | Only to seed the first admin | Password for the initial `admin` account. |
-| `VISUAL_CROSSING_API_KEY` | Optional | Enables the "Current" weather mode on the Predict page. |
-| `PESTDSS_DB_PATH` | Optional | Alternative database path (defaults to `predictions.db`). |
-| `FLASK_DEBUG` | Optional | `0` disables the Werkzeug debugger/reloader. Defaults to `1`. |
+| `PESTDSS_SECRET_KEY` | recommended for persistent deployments | stable Flask session signing key |
+| `PESTDSS_ADMIN_PASSWORD` | only when the database has no active administrator | seeds the first `admin` account |
+| `VISUAL_CROSSING_API_KEY` | optional | enables current-weather form pre-fill |
+| `PESTDSS_DB_PATH` | tests/sandbox or deliberate alternate deployment | redirects all SQLite connections |
+| `FLASK_DEBUG` | optional | controls the development server debugger/reloader |
 
-> **This project does not use `python-dotenv`, and a `.env` file is NOT loaded
-> automatically.** A [`.env.example`](.env.example) is provided **for reference only** —
-> it documents the variable names and nothing reads it. Set the variables through your
-> operating system or shell, or add dotenv support deliberately if you want it.
+`.env.example` documents names only. The application does not load `.env` automatically, and no credential is committed.
 
-**PowerShell** (placeholders — substitute your own values, and never commit them):
-
-```powershell
-$env:PESTDSS_SECRET_KEY="replace-with-long-random-secret"
-$env:PESTDSS_ADMIN_PASSWORD="replace-with-strong-password"
-$env:VISUAL_CROSSING_API_KEY="optional-key"
-```
-
-**bash / zsh**:
-
-```bash
-export PESTDSS_SECRET_KEY="replace-with-long-random-secret"
-export PESTDSS_ADMIN_PASSWORD="replace-with-strong-password"
-export VISUAL_CROSSING_API_KEY="optional-key"
-```
-
-These are set per shell session. To make them persistent, use
-`[Environment]::SetEnvironmentVariable(...)` on Windows or your shell profile elsewhere.
-
-## First Run
-
-`app/__init__.py :: _init_db()` runs on every startup and is idempotent: it creates any
-missing tables and guarantees at least one active administrator exists.
-
-- **Fresh clone / empty database (no active administrator).**
-  `PESTDSS_ADMIN_PASSWORD` **is required.** The application creates the account
-  `admin` with that password. If the variable is not set, startup stops with an
-  explanatory error rather than seeding a password that is published in the source.
-  Change the password from **Admin → User Management** after your first login.
-
-- **Existing database that already has an active administrator.**
-  `PESTDSS_ADMIN_PASSWORD` is **not needed to boot** — it is read only at the moment a
-  first administrator has to be created.
-
-- **`PESTDSS_SECRET_KEY`.**
-  If unset, the app generates a cryptographically random key for that process only. This
-  is secure, but sessions do not survive a restart — every restart signs users out.
-  Set it explicitly for any persistent deployment.
+On a fresh database, startup refuses to invent a published default administrator password. Set `PESTDSS_ADMIN_PASSWORD` before the first start. When an active administrator already exists, that variable is not required. If `PESTDSS_SECRET_KEY` is absent, the app creates a secure process-local key; restart then signs out existing sessions.
 
 ## Run
 
-```bash
+```powershell
 python wsgi.py
 ```
 
-Then open **http://127.0.0.1:5000**.
+The development server listens on port 5000. Disable debug mode before exposing it beyond a trusted development machine.
 
-`wsgi.py` binds `0.0.0.0:5000`, so the app is also reachable from other machines on the
-same network at `http://<your-lan-ip>:5000`. **If you expose it that way, set
-`FLASK_DEBUG=0` first** — debug mode allows remote code execution through the interactive
-Werkzeug debugger.
+## Clean-clone behavior
 
-Run the test suite with:
+Git/GitHub is developer source versioning only. It is not an operational dependency and does not activate models, restore files, manage datasets, or hold runtime pointers.
 
-```bash
-python -m pytest tests/ -q
+The repository intentionally excludes:
+
+- `predictions.db` — users, password hashes, saved predictions, audit, and version registries;
+- `backups/` and `logs/`;
+- machine-local dataset state;
+- classifier archive duplicates under `models/versions/`.
+
+The app factory creates the current five-table schema on first boot. A clean clone therefore has no prediction history, audit history, classifier version registry, or forecast approval/activation registry.
+
+Classifier artifacts under `models/` are committed for reproducibility and can be loaded by the inference code, but without `model_versions` rows they are not a registered active version and their dataset lineage cannot be asserted from the registry. Successful in-app classifier training verifies, deploys, archives, and registers a new active version automatically.
+
+Committed forecast packages under `models/versions/forecast_*` are research evidence only. `app/forecast_active.py` serves a package only when `forecast_versions` contains an active, approved row pointing to it. A package file by itself is never automatically active.
+
+## Operational workflows
+
+### Prediction
+
+`POST /predict` validates inputs, runs inference, attaches explanation/advice/OOD and provenance metadata, and saves the result. `POST /api/predict` runs inference and returns JSON but deliberately does not save a prediction.
+
+All classifiers use the same 10-feature contract:
+
+```text
+Month, temp, tempmax, tempmin, humidity, rainfall,
+temp_range, humidity_risk, season, growth_stage_enc
 ```
 
-The suite is fully sandboxed: it redirects `PESTDSS_DB_PATH` to a temporary file and
-aborts the entire run if it ever resolves to the live `predictions.db`.
+Barangay and weather provenance are metadata, not classifier inputs. OOD warnings annotate reliability and never override model output.
 
-## Repository Notes
+### Dataset changes
 
-**Excluded from this repository, on purpose:**
+Use Admin → Dataset Management. Import/add/edit/delete performs validation, canonicalization, re-derivation, backup, atomic write, post-write verification, immediate alias-aware cache invalidation, fingerprint/status refresh, and audit. A failed import attempt is shown separately from an invalid active dataset. No Flask restart, Git command, or terminal instruction is part of this workflow.
 
-- **`predictions.db`** — operational and private state: real user accounts (password
-  hashes), saved prediction records, and the audit log. `_init_db()` recreates every
-  table on first run, so a clone works without it.
-- **`backups/`** and **`logs/`** — machine-local, and the database backups contain the
-  same private records.
-- Model *version archives* under `models/versions/<track>_v*` — byte-identical copies of
-  artifacts that are already committed in `models/`.
+### Classifier training and restore
 
-**Committed, on purpose:**
+Use Admin → ML Management. Verified successful training auto-deploys and archives the result; classifiers do not have candidate approval or a separate activation button.
 
-- **The deployed classifier artifacts** in `models/` — so prediction works immediately
-  after a clone, with no training run.
-- **The datasets** in `data/raw/` and `data/processed/`, for thesis reproducibility.
-- **The derived GIS layers** in `static/gis/`. (The multi-gigabyte raw shapefiles they
-  were built from are not included; `scripts/prepare_gis.py` documents the derivation.)
-- **The stored forecast packages** in `models/versions/forecast_<track>_v*`, for every
-  track (Rice, Mango, and any future one) — backtest folds, candidate comparison, metrics
-  and the final forecast — as research and reproducibility artifacts.
+Model Version History offers **Restore Version** for a compatible non-active Rice or shared Mango/Eggplant archive. The restore verifies the package, snapshots deployed artifacts, performs safe replacements and estimator-load checks, updates exactly one active pointer in a `BEGIN IMMEDIATE` transaction, clears caches, and audits the result. Failure rolls files and the transaction back. Legacy Rice archives without `pest_label_map.pkl` are handled from their restored categories only; the current dataset is never used to reconstruct old label metadata.
 
-**About the forecast packages specifically:** forecast packages are committed as
-**reproducibility / thesis artifacts, but a clean clone does not consider any of them
-active**, because `predictions.db` — and with it the `forecast_versions` table that records
-approval and activation — is intentionally not committed. `app/forecast_active.py` serves a
-package only when an active, approved row exists in that table, so on a fresh clone the
-Trends & Forecast page correctly shows the "no approved forecast" status card for every
-crop until an administrator runs, approves and activates a forecast through **Admin →
-Forecast Model Management**. The committed files are evidence, not an activation; there is
-no automatic reactivation mechanism and none is implied.
-`scripts/sandbox_analytics_demo.py` demonstrates an active approved forecast in a fully
-isolated sandbox without touching `predictions.db`.
+### Forecasts
+
+Use Admin → Forecast Model Management. The lifecycle is readiness → backtest → candidate → approval → activation → active approved package → restore. This explicit governance is forecast-specific and must not be confused with classifier auto-deployment.
+
+## Security
+
+- passwords use Werkzeug one-way hashes;
+- sessions reload the live user every request, so inactive/deleted accounts lose access immediately;
+- Flask-WTF CSRF protection covers every state-changing method;
+- `HttpOnly`, `SameSite=Lax` session cookies;
+- role checks are blueprint-wide for all administrator routes;
+- significant actions are written to `audit_log`.
+
+## Tests
+
+```powershell
+python -m pytest tests -q
+python -m pytest --collect-only -q
+```
+
+Current collection: 301 tests across eight test modules, with `tests/conftest.py` providing the sandbox. The suite redirects database access away from live `predictions.db`. The last verified full-suite result at the Phase-2 checkpoint is 301 passed.
 
 ## Documentation
 
-| Document | What it covers |
+| Document | Purpose |
 |---|---|
-| [`CURRENT_PROJECT_MANIFEST.md`](CURRENT_PROJECT_MANIFEST.md) | File-by-file manifest, live route/table inventory, and system diagrams. **Start here.** |
-| [`docs/thesis_training/`](docs/thesis_training/) | 15-part walkthrough: system overview, roles, every page, backend architecture, workflow, CRISP-DM alignment, defence guide. |
-| [`AUTH_RBAC_DEVELOPER_AUDIT.md`](AUTH_RBAC_DEVELOPER_AUDIT.md) | Primary developer record — every change, section by section. |
-| [`AUTH_RBAC_IMPLEMENTATION_REPORT.md`](AUTH_RBAC_IMPLEMENTATION_REPORT.md) | Narrative implementation report. |
-| [`PROJECT_ROADMAP.md`](PROJECT_ROADMAP.md) | CRISP-DM phase tracker. |
-| [`MODEL_COMPARISON_REPORT.md`](MODEL_COMPARISON_REPORT.md) · [`RICE_RF_PROMOTION_REPORT.md`](RICE_RF_PROMOTION_REPORT.md) · [`EDA_REPORT.md`](EDA_REPORT.md) | Model-selection evidence and exploratory analysis. |
+| [CURRENT_PROJECT_MANIFEST.md](CURRENT_PROJECT_MANIFEST.md) | authoritative current-state inventory |
+| [DEFENSE_CODE_MAP.md](DEFENSE_CODE_MAP.md) | exact code locations for panel questions |
+| [DEFENSE_CONNECTIVITY_MAP.md](DEFENSE_CONNECTIVITY_MAP.md) | frontend-to-engine/state connections |
+| [PROJECT_ROADMAP.md](PROJECT_ROADMAP.md) | completed work and verified remaining gaps |
+| [docs/thesis_training](docs/thesis_training) | 15-part current-system training guide |
+| [AUTH_RBAC_DEVELOPER_AUDIT.md](AUTH_RBAC_DEVELOPER_AUDIT.md) | chronological implementation evidence |
+| [AUTH_RBAC_IMPLEMENTATION_REPORT.md](AUTH_RBAC_IMPLEMENTATION_REPORT.md) | historical narrative report |
 
----
-
-*Thesis project — Balanga City, Bataan, Philippines.*
+Historical experiment reports retain their original metrics and should not be read as live architecture manifests.

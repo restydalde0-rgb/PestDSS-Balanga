@@ -2,7 +2,8 @@
 routes.py
 ---------
 Flask route definitions for the Pest DSS web application.
-Prediction backends (see verification in PROJECT_STATUS.md):
+Prediction backends (verified from the deployed estimators; see
+CURRENT_PROJECT_MANIFEST.md):
   * Rice     — Machine Learning, Decision Tree   (predict.py)
   * Mango    — Machine Learning, Random Forest    (predict_crops.predict_mango_ml)
   * Eggplant — Machine Learning, Random Forest    (predict_crops.predict_eggplant_ml)
