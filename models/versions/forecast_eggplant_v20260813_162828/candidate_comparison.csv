@@ -1,0 +1,4 @@
+candidate,label,family,complexity,valid_folds,total_folds,failed_folds,mase,smape_pct,mae,rmse,coverage80,coverage95,avg_fit_seconds,convergence_warnings
+seasonal_naive,Seasonal Naive,baseline,1,9,9,0,1.053334,64.9414,2.824074,3.668279,0.8333,0.9537,0.0,0
+linear_trend,Linear Trend with Monthly Seasonality,regression,2,9,9,0,0.868598,58.3907,2.324475,2.81524,0.8889,0.9907,0.0,0
+sarima,"SARIMA (1,1,0)(1,1,0)[12]",statespace,4,9,9,0,1.138113,80.6855,3.056184,3.741723,0.9352,0.9907,0.034,1

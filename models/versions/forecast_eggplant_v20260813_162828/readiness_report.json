@@ -1,0 +1,150 @@
+{
+  "crop": "Eggplant",
+  "track": "forecast_eggplant",
+  "scope": "All recorded Eggplant pests and diseases",
+  "composition": "all",
+  "composition_label": "All project observations",
+  "status": "Ready with Warnings",
+  "reason": "All 11 blocking checks passed, with 2 data-quality warning(s) that qualify how much the projection should be trusted.",
+  "can_backtest": true,
+  "checks": [
+    {
+      "key": "dataset_readable",
+      "label": "Dataset file is readable",
+      "ok": true,
+      "detail": "eggplant_training.csv",
+      "blocking": true
+    },
+    {
+      "key": "required_fields",
+      "label": "Required crop and date fields are available",
+      "ok": true,
+      "detail": "Year and Month resolved for every retained record",
+      "blocking": true
+    },
+    {
+      "key": "valid_dates",
+      "label": "Year and month values are valid",
+      "ok": true,
+      "detail": "Years 2014–2024",
+      "blocking": true
+    },
+    {
+      "key": "monthly_index",
+      "label": "Complete monthly index was generated",
+      "ok": true,
+      "detail": "132 contiguous month-start periods (freq=MS)",
+      "blocking": true
+    },
+    {
+      "key": "min_months",
+      "label": "At least 24 monthly periods exist",
+      "ok": true,
+      "detail": "132 monthly periods (need >= 24 for two seasonal cycles)",
+      "blocking": true
+    },
+    {
+      "key": "min_active",
+      "label": "At least 12 active months exist",
+      "ok": true,
+      "detail": "129 months carry at least one record (need >= 12)",
+      "blocking": true
+    },
+    {
+      "key": "no_duplicates",
+      "label": "No duplicate monthly index rows after aggregation",
+      "ok": true,
+      "detail": "Each month appears exactly once",
+      "blocking": true
+    },
+    {
+      "key": "no_negative",
+      "label": "No negative monthly observation counts",
+      "ok": true,
+      "detail": "All monthly counts are >= 0",
+      "blocking": true
+    },
+    {
+      "key": "fingerprint",
+      "label": "Dataset fingerprint was calculated",
+      "ok": true,
+      "detail": "4d9da59defab99d8",
+      "blocking": true
+    },
+    {
+      "key": "composition",
+      "label": "Real / generated composition was calculated",
+      "ok": true,
+      "detail": "4 real field anchors, 609 generated observations, 613 total",
+      "blocking": true
+    },
+    {
+      "key": "scope",
+      "label": "Forecast scope is clearly identified",
+      "ok": true,
+      "detail": "All recorded Eggplant pests and diseases — composition: All project observations",
+      "blocking": true
+    },
+    {
+      "key": "dataset_match",
+      "label": "Dataset state versus the active forecast version",
+      "ok": true,
+      "detail": "No active forecast version to compare against yet",
+      "blocking": false
+    }
+  ],
+  "checks_passed": 11,
+  "checks_total": 11,
+  "warnings": [
+    {
+      "key": "few_real",
+      "text": "Only 4 real field-confirmed record(s) exist for Eggplant. The projection is dominated by generated observations."
+    },
+    {
+      "key": "mostly_generated",
+      "text": "99.3% of the records are generated observations, not field-confirmed reports."
+    }
+  ],
+  "facts": {
+    "n_months": 132,
+    "n_active_months": 129,
+    "n_zero_months": 3,
+    "zero_pct": 2.3,
+    "start": "2014-01",
+    "end": "2024-12",
+    "start_label": "January 2014",
+    "end_label": "December 2024",
+    "coverage_label": "January 2014–December 2024",
+    "total_records": 613,
+    "mean_per_month": 4.64,
+    "max_per_month": 16.0,
+    "years": [
+      2014,
+      2015,
+      2016,
+      2017,
+      2018,
+      2019,
+      2020,
+      2021,
+      2022,
+      2023,
+      2024
+    ],
+    "duplicate_index": false,
+    "negative_counts": 0
+  },
+  "provenance": {
+    "n_real": 4,
+    "n_synth": 609,
+    "n_total": 613
+  },
+  "dataset_file": "eggplant_training.csv",
+  "dataset_fingerprint": "4d9da59defab99d8",
+  "series_fingerprint": "9bc47f7822be1ad2",
+  "field_validation": "Not yet validated",
+  "zero_month_note": "A zero-filled month means no record was present in the dataset. It does not prove that no pest activity occurred.",
+  "target_label": "Projected Monthly Observation Frequency",
+  "disclaimer": "This statistical projection estimates records per month in the project dataset. It is not a forecast of confirmed outbreaks, affected hectares, or actual field cases.",
+  "engine_version": "1.0.0"
+}

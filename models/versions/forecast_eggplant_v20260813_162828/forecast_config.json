@@ -1,0 +1,25 @@
+{
+  "track": "forecast_eggplant",
+  "crop": "Eggplant",
+  "composition": "all",
+  "engine_version": "1.0.0",
+  "created_by": "admin",
+  "generated_at": "2026-08-13T16:28:29",
+  "dataset_file": "eggplant_training.csv",
+  "dataset_fingerprint": "4d9da59defab99d8",
+  "series_fingerprint": "9bc47f7822be1ad2",
+  "target": "Monthly observation frequency (dataset records per month)",
+  "target_label": "Projected Monthly Observation Frequency",
+  "disclaimer": "This statistical projection estimates records per month in the project dataset. It is not a forecast of confirmed outbreaks, affected hectares, or actual field cases.",
+  "backtest_disclaimer": "The forecasting module projects monthly observation frequency in the project dataset. Candidate methods are evaluated through rolling historical backtesting, and an administrator approves the active forecast version. This validates the method against held-out historical dataset periods, but it does not constitute field validation of future outbreaks.",
+  "scope": "All recorded Eggplant pests and diseases",
+  "validate_only": false,
+  "requested_backtest": {
+    "min_train": 24,
+    "horizon": 12,
+    "step": 12,
+    "max_folds": 10,
+    "min_folds": 3
+  },
+  "forecast_horizon": 60
+}

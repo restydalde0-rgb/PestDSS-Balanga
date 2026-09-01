@@ -1,0 +1,59 @@
+{
+  "config": {
+    "track": "forecast_eggplant",
+    "crop": "Eggplant",
+    "composition": "all",
+    "engine_version": "1.0.0",
+    "created_by": "admin",
+    "generated_at": "2026-08-13T16:28:29",
+    "dataset_file": "eggplant_training.csv",
+    "dataset_fingerprint": "4d9da59defab99d8",
+    "series_fingerprint": "9bc47f7822be1ad2",
+    "target": "Monthly observation frequency (dataset records per month)",
+    "target_label": "Projected Monthly Observation Frequency",
+    "disclaimer": "This statistical projection estimates records per month in the project dataset. It is not a forecast of confirmed outbreaks, affected hectares, or actual field cases.",
+    "backtest_disclaimer": "The forecasting module projects monthly observation frequency in the project dataset. Candidate methods are evaluated through rolling historical backtesting, and an administrator approves the active forecast version. This validates the method against held-out historical dataset periods, but it does not constitute field validation of future outbreaks.",
+    "scope": "All recorded Eggplant pests and diseases",
+    "validate_only": false,
+    "requested_backtest": {
+      "min_train": 24,
+      "horizon": 12,
+      "step": 12,
+      "max_folds": 10,
+      "min_folds": 3
+    },
+    "forecast_horizon": 60
+  },
+  "dataset_file": "eggplant_training.csv",
+  "dataset_fingerprint": "4d9da59defab99d8",
+  "series_fingerprint": "9bc47f7822be1ad2",
+  "composition": "all",
+  "records_used": 613,
+  "real_anchors": 4,
+  "generated_observations": 609,
+  "monthly_periods": 132,
+  "active_months": 129,
+  "zero_filled_months": 3,
+  "coverage": "January 2014–December 2024",
+  "engine_version": "1.0.0",
+  "candidates_evaluated": [
+    "seasonal_naive",
+    "linear_trend",
+    "sarima"
+  ],
+  "selected_method": "linear_trend",
+  "generated_at": "2026-08-13T16:28:30",
+  "limitations": [
+    "The forecast target is monthly OBSERVATION FREQUENCY (records per month in the project dataset). It is not a count of confirmed outbreaks, affected hectares, or actual field cases.",
+    "The forecasting module projects monthly observation frequency in the project dataset. Candidate methods are evaluated through rolling historical backtesting, and an administrator approves the active forecast version. This validates the method against held-out historical dataset periods, but it does not constitute field validation of future outbreaks.",
+    "A zero-filled month means no record was present in the dataset. It does not prove that no pest activity occurred.",
+    "4 of 613 records are real field anchors; 609 are generated observations.",
+    "3 of 132 months (2.3%) carry no record and are zero-filled.",
+    "Forecast uncertainty increases with the horizon; the 24, 36 and 60-month views are progressively more speculative than the 12-month default.",
+    "Field-outcome validation has not been performed. No projection here has been compared against verified future field results.",
+    "The projection is crop-level. Pest-specific projections remain exploratory and are not part of an approved forecast version.",
+    "Historical records are not geo-tagged at barangay level, so no barangay-level forecast is produced.",
+    "Only 4 real field-confirmed record(s) exist for Eggplant. The projection is dominated by generated observations.",
+    "99.3% of the records are generated observations, not field-confirmed reports."
+  ]
+}
