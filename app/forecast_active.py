@@ -232,13 +232,10 @@ def _slice(built, horizon):
         out[key] = val[:horizon] if isinstance(val, list) else val
     out['view_horizon'] = horizon
     out['annual_view'] = (built.get('annual') or {}).get(str(horizon)) or []
-    out['uncertainty_note'] = (
-        'Uncertainty increases with the horizon. '
-        + {12: 'This is the default 12-month view.',
-           24: 'A 24-month view is materially less certain than 12 months.',
-           36: 'A 36-month view is an advanced projection; treat it as indicative only.',
-           60: 'A 60-month view is a research demonstration only.'}.get(
-              horizon, 'Longer horizons are progressively less certain.'))
+    # The panel's own copy now explains the widening bands directly under the
+    # chart, so this second, weaker restatement was removed rather than left to
+    # say the same thing twice. Sole consumer was the analytics dashboard's
+    # #fcpkg-uncertainty line; no export, admin view or test reads this key.
     return out
 
 

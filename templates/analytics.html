@@ -183,6 +183,10 @@
   /* ── Plain-language helpers: "what this graph shows", takeaways, legends ──── */
   .graph-help        { font-size:.82rem; color:#56616c; line-height:1.45; }
   .graph-help strong { color:#33414c; }
+  /* Low-confidence forecast rows: muted, never hidden, and the numbers are
+     printed unchanged — the flag is a readability cue, not a filter. */
+  .fc-low-conf > td  { opacity:.60; }
+  .fc-flag           { font-size:.62rem; letter-spacing:.02em; vertical-align:.08em; }
   .takeaway          { background:#fffdf4; border:1px solid #efe6c6; border-left:4px solid #f1c40f;
                        border-radius:.55rem; padding:.55rem .8rem; font-size:.84rem; color:#5c4d18; }
   .takeaway .bi      { color:#e6a700; }
@@ -385,7 +389,7 @@
     </div>
     <div class="small text-muted mt-2"><i class="bi bi-info-circle me-1"></i>Lists follow a central
       <strong>Crop → Type → Specific</strong> taxonomy (invalid combos never appear). The <strong>Barangay</strong>
-      filter drives the GIS map / prediction history only — pest records aren't geo-tagged per barangay, so charts
+      filter drives the GIS map / prediction history only — pest and disease records aren't geo-tagged per barangay, so charts
       aren't split by barangay (nothing fabricated). Crops span different years (Rice 2019–2023; Mango/Eggplant 2014–2024).</div>
   </div>
 
@@ -437,7 +441,7 @@
         <h6 class="chart-title mb-0"><i class="bi bi-bug text-success me-1"></i>Pest / Disease Frequency</h6>
         <p class="graph-help mb-2"><strong>What this chart shows:</strong> how many times each pest or disease appears in the selected records. Longer bars = more often observed.</p>
         <div class="chart-box" style="height:300px"><canvas id="dynPestChart"></canvas></div>
-        <div class="takeaway mt-3"><i class="bi bi-lightbulb-fill me-1"></i><strong>Key takeaway:</strong> the top bar is the pest to watch most closely for your current selection.</div>
+        <div class="takeaway mt-3"><i class="bi bi-lightbulb-fill me-1"></i><strong>Key takeaway:</strong> the top bar is the pest or disease to watch most closely for your current selection.</div>
       </div></div>
     </div>
     <div class="col-12 col-lg-6">
@@ -930,7 +934,7 @@
     <div class="collapse mt-2" id="scenarioDetail">
       <p class="mb-2">
         Both the approved and the exploratory projections estimate <strong>monthly observation
-        frequency</strong> (how many pest records tend to occur each month) using only the
+        frequency</strong> (how many pest and disease records tend to occur each month) using only the
         <strong>actual historical observation records</strong> for the crop — the <em>same</em>
         metric for Rice, Mango and Eggplant. Both continue the timeline after
         {{ meta.hist_end }} with no gap, to illustrate how the historical seasonal pattern
@@ -940,7 +944,7 @@
       </p>
       <p class="mb-0">
         Future environmental changes — such as typhoons, droughts, policy changes, new pest
-        introductions, and farmer interventions — are <strong>not modeled</strong>. The dependable
+        and disease introductions, and farmer interventions — are <strong>not modeled</strong>. The dependable
         signal is the <em>relative</em> seasonal intensity (which months tend to be busier), not the
         exact number of records. When a filter selection is too thin for a statistically meaningful
         projection, the exploratory scope is <strong>never widened without your explicit
@@ -987,6 +991,12 @@
           <select class="form-select form-select-sm w-auto" id="fcpkg-horizon"></select>
         </div>
       </div>
+      <p class="graph-help mb-2">
+        <strong>In plain terms:</strong> how many pest and disease reports we expect to be
+        recorded each month. This is about <strong>reporting volume</strong> — not how severe
+        outbreaks will be, not how much area is affected, and not which pest or disease will
+        appear.
+      </p>
       <p class="graph-help mb-3">
         <strong>What this graph shows:</strong> the recorded history in
         <span class="text-success fw-semibold">green</span>, the projected central estimate in
@@ -996,7 +1006,10 @@
       </p>
       <div class="row g-3 mb-3" id="fcpkg-annual"></div>
       <div class="chart-box" style="height:400px"><canvas id="fcpkgChart"></canvas></div>
-      <p class="text-muted small mt-2 mb-0" id="fcpkg-uncertainty"></p>
+      <p class="graph-help mt-2 mb-0">
+        The shaded areas show the range the true figure is likely to fall in. They widen
+        further to the right because the further ahead you look, the less certain the estimate.
+      </p>
 
       <button class="btn btn-sm btn-link text-muted text-decoration-none ps-0 mt-1" type="button"
               data-bs-toggle="collapse" data-bs-target="#fcpkgTable">
@@ -1154,6 +1167,12 @@
         This horizon applies only to the exploratory filtered projection. The
         administrator-approved forecast above uses its own versioned forecast package.
       </div>
+      <div class="small text-muted mt-2 border-top pt-2">
+        <i class="bi bi-info-circle me-1"></i>These are two different methods. The trend
+        projection averages the whole 13-year record; the seasonal projection follows the most
+        recent years, which have run above that average. Neither is wrong. The approved
+        forecast above uses the trend method.
+      </div>
       <div class="small text-warning-emphasis mt-2 d-none" id="exp-horizon-caution">
         <i class="bi bi-exclamation-triangle me-1"></i>Longer projections carry greater
         uncertainty. The 60-month view is intended for research demonstration and
@@ -1177,8 +1196,11 @@
       <div class="tab-pane fade show active" id="pane-lr" role="tabpanel" aria-labelledby="tab-lr">
         <div id="lr-available">
       <p class="graph-help mb-3">
-        <strong>What this graph shows:</strong> This chart projects the historical seasonal pattern of <em>how many pest
-        records occur each month</em> forward to illustrate the <em>relative</em> intensity of activity. The
+        <strong>What this graph shows — in plain terms:</strong> how many pest and disease reports
+        we expect to be recorded each month. This is about <strong>reporting volume</strong> — not
+        how severe outbreaks will be, not how much area is affected, and not which pest or disease
+        will appear. The chart carries the historical seasonal pattern forward to illustrate the
+        <em>relative</em> intensity of activity: the
         <span class="text-success fw-semibold">green</span> line is the recorded history; the
         <span class="text-orange fw-semibold">orange</span> line is an illustrative projection (records/month, estimates only).
       </p>
@@ -1218,12 +1240,23 @@
           <h6 class="chart-title mb-0"><i class="bi bi-graph-up-arrow text-danger me-1"></i>Projected Monthly Observation Frequency <span id="sa-title-range"></span></h6>
         </div>
         <div id="sa-available">
+      <p class="graph-help mb-2">
+        <strong>In plain terms:</strong> how many pest and disease reports we expect to be
+        recorded each month. This is about <strong>reporting volume</strong> — not how severe
+        outbreaks will be, not how much area is affected, and not which pest or disease will
+        appear.
+      </p>
       <p class="graph-help mb-3">
         <strong>What this graph shows:</strong> This chart projects the seasonal pattern of monthly observation frequency
         forward by repeating the yearly rhythm seen in past records. The shaded band shows the <strong>plausible range</strong>;
         it widens further ahead because looking further into the future is less certain. A scenario projection, not a guarantee.
       </p>
       <div class="row g-3 mb-4" id="sa-annual"></div>
+      <div class="small text-warning-emphasis mt-n2 mb-3 d-none" id="sa-longhorizon">
+        <i class="bi bi-exclamation-triangle me-1"></i>Beyond about two years this projection
+        compounds its own trend and should be read as a pattern illustration, not an estimate.
+        The recorded history has never exceeded <span id="sa-hist-max">—</span> records in a month.
+      </div>
       <div class="row g-4">
         <div class="col-12 col-xl-8">
           <div class="chart-box" style="height:400px"><canvas id="sarimaChart"></canvas></div>
@@ -1250,6 +1283,15 @@
           </div>
         </div>
       </div>
+      <p class="graph-help mt-3 mb-1">
+        The shaded band shows the range the true figure is likely to fall in. It widens
+        further to the right because the further ahead you look, the less certain the estimate.
+      </p>
+      <p class="graph-help mt-3 mb-1" id="sa-range-guidance"></p>
+      <p class="graph-help mb-0 d-none" id="sa-zero-note">
+        <i class="bi bi-info-circle me-1"></i>A lower bound of 0 means the statistical range
+        extended below zero and was cut off there. It does not mean zero reports are expected.
+      </p>
       <div class="takeaway mt-3" id="sa-takeaway"></div>
     </div>
     <p class="text-muted mb-0 d-none" id="sa-unavailable"><i class="bi bi-info-circle me-1"></i></p>
@@ -1318,7 +1360,7 @@
 
     <div class="collapse mt-3" id="methodFull">
       <p class="small text-muted">
-        This dashboard uses a <strong>hybrid dataset</strong> — available historical pest records from the
+        This dashboard uses a <strong>hybrid dataset</strong> — available historical pest and disease records from the
         Balanga City Agriculture Office{% if provenance.real_year_range %} ({{ provenance.real_year_range }}){% endif %}
         <strong>supplemented with synthetic data augmentation</strong> to address data scarcity, preserving realistic
         seasonality and pest-occurrence patterns without contradicting the real observations. Weather features come from

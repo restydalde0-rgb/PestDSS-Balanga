@@ -51,6 +51,12 @@
   var MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   var MONTHS_FULL = ['January','February','March','April','May','June','July',
                      'August','September','October','November','December'];
+  /* Shown on every projection panel (approved package, trend, seasonal) so the
+   * status of these numbers travels with them. Plain text only: it is written
+   * into a title="..." attribute, so it must never contain a double quote. */
+  var DEMO_TIP = 'This forecast is for evaluation and demonstration, ' +
+                 'not operational deployment.';
+
   var SEV_LABEL = ['Low','Moderate','High'];
   var SEV_COLOR = { Low: '#198754', Moderate: '#ffc107', High: '#dc3545', '—': '#adb5bd' };
   var PALETTE = ['#198754','#0d6efd','#fd7e14','#dc3545','#6610f2','#0dcaf0','#20c997','#6c757d','#d63384'];
@@ -332,7 +338,7 @@
       var wetN = recs.filter(function (r) { return r.season === 'Wet'; }).length;
       var seasonTrend = wetN > recs.length / 2 ? 'concentrated in the wet season' : 'spread across the dry season';
       narrative = 'In the selected records (' + scope + ', ' + recs.length + ' observations), ' +
-        '<strong>' + domPest + '</strong> was the most observed pest, average severity was <strong>' +
+        '<strong>' + domPest + '</strong> was the most observed pest or disease, average severity was <strong>' +
         sevLabel + '</strong>, and activity was ' + seasonTrend +
         (avgHum != null ? ' with average humidity around <strong>' + fmt(avgHum) + '%</strong>.' : '.');
     }
@@ -506,6 +512,19 @@
   function round1(n) { return Math.round(n * 10) / 10; }
   function setHTML(id, h) { var el = $(id); if (el) el.innerHTML = h; }
 
+  /* Attach Bootstrap tooltips to marks inside a container that was just
+   * re-rendered. ui_common.js sweeps [data-bs-toggle="tooltip"] once on
+   * DOMContentLoaded; the forecast panels are rebuilt by setHTML() on every
+   * filter change, so their marks arrive long after that sweep has run and
+   * would otherwise stay dead. Same pattern as dataset_intelligence.js. */
+  function initTooltipsIn(id) {
+    var el = $(id);
+    if (!el || !(window.bootstrap && bootstrap.Tooltip)) return;
+    el.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(function (node) {
+      if (!bootstrap.Tooltip.getInstance(node)) { new bootstrap.Tooltip(node); }
+    });
+  }
+
   // ── Compare mode (Month A vs Month B, within current crop/season/year) ──────
   function renderCompare(f) {
     var a = parseInt($('cmp-a').value, 10), b = parseInt($('cmp-b').value, 10);
@@ -535,7 +554,7 @@
     }
     var rows = [
       ['Observations', sa.n, sb.n, (sb.n - sa.n >= 0 ? '+' : '') + (sb.n - sa.n)],
-      ['Most observed pest', sa.pest, sb.pest, ''],
+      ['Most observed pest or disease', sa.pest, sb.pest, ''],
       ['Average severity', sa.sev, sb.sev, ''],
       ['Average rainfall', fmt(sa.rain, 0) + ' mm', fmt(sb.rain, 0) + ' mm', diff(sa.rain, sb.rain, ' mm', 0)],
       ['Average humidity', fmt(sa.hum) + '%', fmt(sb.hum) + '%', diff(sa.hum, sb.hum, '%', 1)],
@@ -851,7 +870,9 @@
             '<span class="fcc-crop">' + esc(crop) + '</span>' +
             '<span class="badge bg-secondary">No approved forecast</span></div>' +
           '<p class="small text-muted mb-2">No administrator-approved, backtested ' +
-            'forecast version is active for ' + esc(crop) + '.</p>' +
+            'forecast version is active for ' + esc(crop) + ', so no projected pest ' +
+            'and disease reporting volume is shown for it here. The exploratory ' +
+            'projection further down the page is not an approved version.</p>' +
           '<button type="button" class="btn btn-sm btn-outline-secondary js-pick-crop" ' +
             'data-crop="' + esc(crop) + '" data-scroll-to="#t-projection">View Details</button>' +
           '</div></div>';
@@ -958,8 +979,11 @@
       show('fcpkg-empty', true);
       show('fcpkg-scope-note', false);
       if (badge) badge.classList.add('d-none');
-      setText('fcpkg-crop-label', crop + ' — no approved version');
-      setText('fcpkg-empty-note', exploratoryNote || '');
+      setText('fcpkg-crop-label', crop + ' — no approved forecast version is active');
+      setText('fcpkg-empty-note', exploratoryNote ||
+        'No approved forecast version is active for this crop, so no projected ' +
+        'pest and disease reporting volume is shown here. The exploratory ' +
+        'projection below is not an approved version.');
       return;
     }
     show('fcpkg-empty', false);
@@ -1061,7 +1085,6 @@
       });
     }
     if (hsel) hsel.value = String(pkg.view_horizon || pkg.default_horizon || 12);
-    setText('fcpkg-uncertainty', pkg.uncertainty_note || '');
 
     // ── Annual cards (always with a range, never a bare total) ───────────
     var annual = pkg.annual_view || [];
@@ -1073,11 +1096,13 @@
         '<div class="small text-muted">Estimated observation frequency</div>' +
         '<div class="fs-4 fw-semibold text-primary">' + fcNum(a.total) + ' records</div>' +
         '<div class="small">Likely range: <strong>' + esc(a.range_label || '—') + '</strong></div>' +
-        '<div class="small">Peak month: <strong>' + esc(a.peak_month) + '</strong></div>' +
-        '<div class="small text-muted mt-1"><i class="bi bi-info-circle me-1"></i>' +
+        '<div class="small">Busiest month: <strong>' + esc(fullMonth(a.peak_month)) + '</strong></div>' +
+        '<div class="small text-muted mt-1" data-bs-toggle="tooltip" title="' + DEMO_TIP +
+        '"><i class="bi bi-info-circle me-1"></i>' +
         esc(a.status) + '</div>' +
         '</div></div>';
     }).join(''));
+    initTooltipsIn('fcpkg-annual');
 
     // ── Month-by-month table ─────────────────────────────────────────────
     setHTML('fcpkg-table-body', (pkg.labels || []).map(function (l, i) {
@@ -1253,7 +1278,7 @@
     if (ro.avg_confidence != null) {
       meta += '<span class="metric-pill"><i class="bi bi-speedometer2 text-info me-1"></i>Avg. model confidence: <strong>' + ro.avg_confidence + '%</strong></span>';
     }
-    meta += '<span class="metric-pill"><i class="bi bi-bug text-danger me-1"></i>Most likely outbreak pest: <strong>' + (ro.most_likely_pest || '—') + '</strong></span>';
+    meta += '<span class="metric-pill"><i class="bi bi-bug text-danger me-1"></i>Most likely pest or disease: <strong>' + (ro.most_likely_pest || '—') + '</strong></span>';
     if (ro.growth_stage) {
       meta += '<span class="metric-pill"><i class="bi bi-flower1 text-success me-1"></i>Growth stage held at: <strong>' + ro.growth_stage + '</strong></span>';
     }
@@ -1331,7 +1356,7 @@
     var takeaway;
     if (rg.High && rg.High.length) {
       takeaway = 'The highest-likelihood months are ' + rg.High.join(', ') + ', when conditions most favor a ' +
-        (ro.most_likely_pest || 'pest') + ' outbreak in ' + crop + '. Scout those months most closely.';
+        (ro.most_likely_pest || 'pest or disease') + ' outbreak in ' + crop + '. Scout those months most closely.';
     } else if (rg.Moderate && rg.Moderate.length) {
       takeaway = 'No month reaches High likelihood for ' + crop + ' — conditions stay Low to Moderate, peaking in ' +
         rg.Moderate.join(', ') + '. Maintain routine monitoring with extra attention those months.';
@@ -1383,7 +1408,7 @@
     html += '<div class="mt-1"><strong>Projection uses:</strong> ' +
       (sc.effective_filters
         ? (sc.effective_filters.crop + (sc.effective_filters.pest && sc.effective_filters.pest !== 'All'
-            ? ' · ' + sc.effective_filters.pest : ' · all pests'))
+            ? ' · ' + sc.effective_filters.pest : ' · all pests and diseases'))
         : crop) +
       ' — monthly observation frequency (records/month).</div>';
     if (sc.dropped && sc.dropped.length) {
@@ -1404,6 +1429,68 @@
     setHTML('fc-scope-detail', html);
   }
 
+  /* ── Plain-language forecast helpers ──────────────────────────────────────
+   * PRESENTATION ONLY. Nothing below recomputes, rescales or re-rounds a
+   * forecast value; every helper reads what the API already returned.
+   * ──────────────────────────────────────────────────────────────────────── */
+
+  /* Expand a "Mmm" / "Mmm YYYY" label to the full month name. The server emits
+   * MONTH_ABBR for the exploratory series and MONTH_FULL for the approved
+   * package; this brings the two into line CLIENT-SIDE so src/analytics.py, the
+   * stored forecast versions and the markdown exports stay byte-identical.
+   * Anything unrecognised passes straight through. */
+  function fullMonth(label) {
+    var raw = String(label === null || label === undefined ? '' : label).trim();
+    if (!raw) return raw;
+    var parts = raw.split(/\s+/);
+    var i = MONTHS.indexOf(parts[0]);
+    if (i === -1) return raw;
+    parts[0] = MONTHS_FULL[i];
+    return parts.join(' ');
+  }
+
+  /* A percentage rendered at the precision it deserves: one decimal while it is
+   * small enough for the decimal to carry information, whole numbers above. */
+  function pctText(v) {
+    return (v < 10 ? Math.round(v * 10) / 10 : Math.round(v)) + '%';
+  }
+
+  /* Derive the busy scouting window FROM THE PROJECTION, never hardcoded:
+   * average every calendar month across the horizon, then take the contiguous
+   * (wrap-around) run of months around the peak that sits at or above the
+   * horizon average. Returns null when the horizon does not cover a full year
+   * or when the run spans almost the whole year — in that case it carries no
+   * planning information and the caller omits the sentence rather than print a
+   * window that is not in the data. */
+  function _busyWindow(labels, values) {
+    var sum = [], cnt = [], k;
+    for (k = 0; k < 12; k++) { sum.push(0); cnt.push(0); }
+    (labels || []).forEach(function (lab, i) {
+      var mi = MONTHS.indexOf(String(lab).split(/\s+/)[0]);
+      var v = parseFloat((values || [])[i]);
+      if (mi === -1 || !isFinite(v)) return;
+      sum[mi] += v; cnt[mi] += 1;
+    });
+    var prof = [];
+    for (k = 0; k < 12; k++) { if (!cnt[k]) return null; prof.push(sum[k] / cnt[k]); }
+    var mean = prof.reduce(function (a, b) { return a + b; }, 0) / 12;
+    var peakIdx = 0;
+    for (k = 1; k < 12; k++) { if (prof[k] > prof[peakIdx]) peakIdx = k; }
+    if (!(prof[peakIdx] >= mean)) return null;
+    var start = peakIdx, end = peakIdx, span = 1;
+    while (span < 12 && prof[(start + 11) % 12] >= mean) { start = (start + 11) % 12; span++; }
+    while (span < 12 && prof[(end + 1) % 12] >= mean) { end = (end + 1) % 12; span++; }
+    if (span >= 11) return null;
+    return span === 1 ? MONTHS_FULL[peakIdx]
+                      : MONTHS_FULL[start] + '–' + MONTHS_FULL[end];
+  }
+
+  /* Join a list into readable prose: "A", "A and B", "A, B and C". */
+  function _prose(list) {
+    if (list.length <= 1) return list[0] || '';
+    return list.slice(0, -1).join(', ') + ' and ' + list[list.length - 1];
+  }
+
   function _annualCards(annual, highlightYears, allYears) {
     annual = annual || []; highlightYears = highlightYears || [];
     var out = '';
@@ -1418,7 +1505,9 @@
         '</div>' +
         '<div class="text-muted small mt-2">Projected observations</div>' +
         '<div class="yc-val">' + fcInt(a.total) + ' <span class="fs-6 fw-normal text-muted">records</span></div>' +
-        '<div class="text-muted small mt-1">Busiest month <strong>' + a.peak_month + '</strong> · avg ' + fcInt(a.mean) + ' records/month</div>' +
+        '<div class="text-muted small mt-1">Busiest month: <strong>' + fullMonth(a.peak_month) + '</strong> · avg ' + fcInt(a.mean) + ' records/month</div>' +
+        '<div class="text-muted small mt-1" data-bs-toggle="tooltip" title="' + DEMO_TIP +
+        '"><i class="bi bi-info-circle me-1"></i>Demonstration projection</div>' +
         '</div></div>';
     });
     return out;
@@ -1428,13 +1517,14 @@
     var avail = $('lr-available'), un = $('lr-unavailable');
     if (!lr || !lr.available) {
       if (avail) avail.classList.add('d-none');
-      if (un) { un.classList.remove('d-none'); un.innerHTML = '<i class="bi bi-info-circle me-1"></i>' + (lr && lr.reason ? lr.reason : 'Trend projection unavailable for the current selection.'); }
+      if (un) { un.classList.remove('d-none'); un.innerHTML = '<i class="bi bi-info-circle me-1"></i>' + (lr && lr.reason ? lr.reason : 'Trend projection unavailable for the current selection — there are too few pest and disease observation records to read a trend from.'); }
       if (cropCharts.lrChart) { cropCharts.lrChart.destroy(); delete cropCharts.lrChart; }
       return;
     }
     if (avail) avail.classList.remove('d-none');
     if (un) un.classList.add('d-none');
     setHTML('lr-annual', _annualCards(lr.fcast_annual, meta.highlight_years, true));
+    initTooltipsIn('lr-annual');
     setHTML('lr-pills',
       '<span class="metric-pill">Average change: <strong>' + lr.trend_per_month + '</strong> records/month per month</span>' +
       '<span class="metric-pill">Forecast length: <strong>' + lr.periods + '</strong> months</span>');
@@ -1447,13 +1537,47 @@
       body += '<tr><td>' + lab + '</td><td class="text-end fw-semibold text-primary">' + fcInt(lr.fcast_values[i]) + '</td></tr>';
     });
     setHTML('lr-table-body', body);
-    var peak = (lr.peak_label || '').split(' ')[0] || 'the same month';
-    setHTML('lr-takeaway', '<i class="bi bi-lightbulb-fill me-1"></i><strong>Key takeaway:</strong> ' +
-      (lr.trend_per_month > 0
-        ? 'Recorded ' + crop + ' observation frequency trends gradually upward while keeping the same seasonal rhythm — activity stays highest around ' + peak + ' each year.'
-        : (lr.trend_per_month < 0
-          ? 'Recorded ' + crop + ' observation frequency trends gradually downward while keeping the same seasonal rhythm (busiest around ' + peak + ').'
-          : 'Recorded ' + crop + ' observation frequency stays roughly level while keeping the same seasonal rhythm (busiest around ' + peak + ').')));
+    // -- Trend takeaway ---------------------------------------------------
+    // The previous test was `trend_per_month > 0 / < 0 / === 0`. A slope is
+    // never EXACTLY zero on real data, so the level branch was unreachable and
+    // a drift of a fraction of a record per month was announced as an upward
+    // trend. Judge the trend by MAGNITUDE instead: the drift over one year, as
+    // a percentage of the mean of the recorded series. Below FLAT_PCT the
+    // movement is not worth acting on and we say so.
+    //
+    // Presentation only — trend_per_month and every projected value are
+    // printed exactly as the API returned them.
+    var FLAT_PCT = 10;
+    var peak = fullMonth((lr.peak_label || '').split(' ')[0]) || 'the same month';
+    var hist = lr.hist_values || [];
+    var baselineMean = hist.length
+      ? hist.reduce(function (a, b) { return a + (parseFloat(b) || 0); }, 0) / hist.length
+      : 0;
+    // A FIXED 12-month window, never lr.periods. The slope is a property of the
+    // recorded data; the horizon dropdown is a viewing choice. Multiplying by the
+    // selected horizon made the same slope read "roughly level, 2%" at 12 months
+    // and "gradually upward, 13%" at 60 — a verdict that came from the UI rather
+    // than the data. Expressed per year, it is the same number at every horizon.
+    var drift = Math.abs((parseFloat(lr.trend_per_month) || 0) * 12);
+    var driftPct = baselineMean > 0 ? (drift / baselineMean) * 100 : null;
+    var busy = _busyWindow(lr.fcast_labels, lr.fcast_values);
+    var scouting = busy ? ' Plan scouting and staffing for ' + busy + '.' : '';
+    var rhythm = ' What matters is the seasonal rhythm: activity peaks around ' +
+      peak + ' every year.' + scouting;
+    var lead;
+    if (driftPct === null) {
+      lead = crop + ' pest and disease reporting keeps a clear seasonal rhythm.' +
+        ' Activity peaks around ' + peak + ' every year.' + scouting;
+    } else if (driftPct < FLAT_PCT) {
+      lead = crop + ' pest and disease reporting has stayed roughly level over the record — ' +
+        'it drifts about ' + pctText(driftPct) + ' per year, too small to act on.' + rhythm;
+    } else {
+      lead = crop + ' pest and disease reporting trends gradually ' +
+        (lr.trend_per_month > 0 ? 'upward' : 'downward') + ' over the record — ' +
+        'it drifts about ' + pctText(driftPct) + ' per year.' + rhythm;
+    }
+    setHTML('lr-takeaway',
+      '<i class="bi bi-lightbulb-fill me-1"></i><strong>Key takeaway:</strong> ' + lead);
 
     var n = lr.hist_values.length, m = lr.fcast_values.length;
     var labels = lr.hist_labels.concat(lr.fcast_labels);
@@ -1481,7 +1605,7 @@
     setText('sa-title-range', '(' + (meta.fcast_start || '') + ' → ' + (meta.fcast_end || '') + ')');
     if (!sa || !sa.available) {
       if (avail) avail.classList.add('d-none');
-      if (un) { un.classList.remove('d-none'); un.innerHTML = '<i class="bi bi-info-circle me-1"></i>' + (sa && (sa.reason || sa.error) ? (sa.reason || sa.error) : 'Seasonal projection unavailable for the current selection.'); }
+      if (un) { un.classList.remove('d-none'); un.innerHTML = '<i class="bi bi-info-circle me-1"></i>' + (sa && (sa.reason || sa.error) ? (sa.reason || sa.error) : 'Seasonal projection unavailable for the current selection — there are too few pest and disease observation records to read a seasonal pattern from.'); }
       if (cropCharts.sarimaChart) { cropCharts.sarimaChart.destroy(); delete cropCharts.sarimaChart; }
       return;
     }
@@ -1491,17 +1615,77 @@
     // choice, so both tabs summarise exactly the window that was asked for
     // (key years are still badged, they are just no longer the only cards).
     setHTML('sa-annual', _annualCards(sa.fcast_annual, meta.highlight_years, true));
+    initTooltipsIn('sa-annual');
+    // -- Long-horizon compounding caveat ---------------------------------
+    // A differenced SARIMA has no long-run mean, so a mild recent uptrend
+    // compounds without bound: past ~24 months the later year cards can climb
+    // well beyond anything the record contains. Nothing is clamped, hidden or
+    // recomputed here -- the note only tells the reader how to read numbers
+    // that are printed exactly as the model produced them. The ceiling is read
+    // from the recorded series the panel already holds rather than hardcoded,
+    // so it cannot go stale if the dataset changes.
+    var histMax = (sa.hist_values || []).reduce(function (mx, v) {
+      var n = parseFloat(v);
+      return isFinite(n) && n > mx ? n : mx;
+    }, 0);
+    setText('sa-hist-max', fcInt(histMax));
+    show('sa-longhorizon', _expHorizon > 24 && histMax > 0);
     setHTML('sa-pills', '<span class="metric-pill">Forecast length: <strong>' + sa.periods + '</strong> months</span>');
     setHTML('sa-tech',
       '<span class="metric-pill">Model: SARIMAX <strong>' + sa.order + '</strong></span>' +
       '<span class="metric-pill">AIC: <strong>' + sa.aic + '</strong></span>');
-    var body = '';
+    // -- Month-by-month table, with low-confidence rows flagged ------------
+    // PURE PRESENTATION. Every estimate and every bound is printed exactly as
+    // the model produced it; no row is hidden, reordered or rewritten. A row is
+    // flagged when its lower bound sits on the zero floor (the interval ran
+    // negative and src/analytics.py clipped it) or when the interval is more
+    // than twice the estimate itself — either way the month cannot carry a
+    // specific count.
+    var body = '', narrow = [], anyZeroFloor = false, nFlagged = 0;
     (sa.fcast_labels || []).forEach(function (lab, i) {
-      body += '<tr><td>' + lab + '</td><td class="text-end fw-semibold text-danger">' + fcInt(sa.fcast_values[i]) +
-        '</td><td class="text-end text-muted small">' + fcInt(sa.lower[i]) + '–' + fcInt(sa.upper[i]) + '</td></tr>';
+      var lo = parseFloat(sa.lower[i]), hi = parseFloat(sa.upper[i]);
+      var mid = parseFloat(sa.fcast_values[i]);
+      var zeroFloor = lo === 0;
+      var wide = isFinite(mid) && mid > 0 && (hi - lo) / mid > 2;
+      var lowConf = zeroFloor || wide;
+      if (zeroFloor) anyZeroFloor = true;
+      if (lowConf) {
+        nFlagged += 1;
+      } else {
+        var mn = fullMonth(String(lab).split(' ')[0]);
+        if (narrow.indexOf(mn) === -1) narrow.push(mn);
+      }
+      body += '<tr' + (lowConf ? ' class="fc-low-conf"' : '') + '><td>' + lab +
+        '</td><td class="text-end fw-semibold text-danger">' + fcInt(sa.fcast_values[i]) +
+        '</td><td class="text-end text-muted small">' + fcInt(sa.lower[i]) + '–' + fcInt(sa.upper[i]) +
+        (lowConf ? ' <span class="badge bg-light text-secondary border fw-normal fc-flag">wide range</span>' : '') +
+        '</td></tr>';
     });
     setHTML('sa-table-body', body);
-    var peak = (sa.peak_label || '').split(' ')[0] || 'mid-year';
+
+    // The guidance sentence is derived from the flags above rather than fixed
+    // text, because the crop, pest and horizon filters change which months
+    // qualify — a hardcoded month name would be wrong on the next selection.
+    var nRows = (sa.fcast_labels || []).length;
+    var vague = " — treat them as 'pest and disease activity continues at a " +
+      "low-to-moderate level', not as specific counts.";
+    var guidance;
+    if (!nRows) {
+      guidance = '';
+    } else if (!nFlagged) {
+      guidance = 'Every projected month has a narrow enough range to plan against.';
+    } else if (!narrow.length) {
+      guidance = 'No month in this projection has a narrow enough range to plan against. ' +
+        'They all carry wide uncertainty' + vague;
+    } else {
+      guidance = 'Only ' + (narrow.length > 4
+          ? narrow.length + ' of the ' + nRows + ' projected months have'
+          : _prose(narrow) + (narrow.length === 1 ? ' has' : ' have')) +
+        ' a narrow enough range to plan against. The other months carry wide uncertainty' + vague;
+    }
+    setHTML('sa-range-guidance', guidance);
+    show('sa-zero-note', anyZeroFloor);
+    var peak = fullMonth((sa.peak_label || '').split(' ')[0]) || 'mid-year';
     setHTML('sa-takeaway', '<i class="bi bi-lightbulb-fill me-1"></i><strong>Key takeaway:</strong> ' +
       'The projection suggests ' + crop + ' observation frequency would keep its seasonal pattern, tending to peak around ' +
       peak + ' each year — useful for planning when to prepare, not a guarantee.');
