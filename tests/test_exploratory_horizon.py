@@ -233,3 +233,52 @@ def test_the_selector_lives_inside_the_exploratory_section_only(admin_client):
     # be read as belonging to the approved package above it.
     assert html.index('id="t-exploratory"') < html.index('id="exp-horizon"')
     assert html.index('id="fcpkg-horizon"') < html.index('id="t-exploratory"')
+
+
+# ---------------------------------------------------------------------------
+# Approved panel: escalating 60-month caveat
+#
+# This caveat was silently lost once already — a copy pass replaced the
+# dynamic #fcpkg-uncertainty line under the fan chart with a single static
+# sentence, which left the 60-month research view reading exactly like the
+# 12-month operational one. These tests pin both halves: the markup exists in
+# the approved panel, and the JS gates it on the server's own view_horizon
+# rather than on the selector's string value.
+# ---------------------------------------------------------------------------
+
+def test_the_approved_panel_carries_the_sixty_month_caveat(admin_client):
+    html = admin_client.get('/analytics').get_data(as_text=True)
+    assert 'id="fcpkg-horizon-caution"' in html
+    for fragment in (
+            'This 60-month view is a research',
+            'demonstration only. The projection stays flat this far out because the model',
+            'regresses toward the long-run average, not because five-year forecasting is',
+            'reliable. Use the 12-month view for anything you plan against.'):
+        assert fragment in html, f'caveat wording drifted: {fragment}'
+    # Hidden by default: 12 months must show nothing extra.
+    caution = html[html.index('id="fcpkg-horizon-caution"') - 200:
+                   html.index('id="fcpkg-horizon-caution"')]
+    assert 'd-none' in caution
+    # It is an ADDITION to the static sentence, which stays at every horizon.
+    assert 'The shaded areas show the range the true figure is likely to fall in.' in html
+
+
+def test_the_caveat_lives_in_the_approved_panel_not_the_exploratory_one(admin_client):
+    html = admin_client.get('/analytics').get_data(as_text=True)
+    assert html.count('id="fcpkg-horizon-caution"') == 1
+    # Above the exploratory section, and below the approved horizon selector.
+    assert html.index('id="fcpkg-horizon"') < html.index('id="fcpkg-horizon-caution"')
+    assert html.index('id="fcpkg-horizon-caution"') < html.index('id="t-exploratory"')
+
+
+def test_the_caveat_is_gated_on_the_served_horizon_not_the_selector_string():
+    """The approved selector emits 12 or 60 (24/36 when the package offers them).
+
+    Its value is a STRING, so a `> 12` style test against it would also fire at
+    "24"/"36" and a `=== 60` test would never fire at all. The gate therefore
+    reads pkg.view_horizon — an int the server has already clamped.
+    """
+    js = open('static/js/analytics_dashboard.js', encoding='utf-8').read()
+    assert "show('fcpkg-horizon-caution', fcHorizonShown >= 60);" in js
+    assert ("var fcHorizonShown = Number(pkg.view_horizon || pkg.default_horizon || 12);"
+            in js)

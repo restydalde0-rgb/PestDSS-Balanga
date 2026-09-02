@@ -1011,6 +1011,19 @@
         further to the right because the further ahead you look, the less certain the estimate.
       </p>
 
+      <!-- Escalating caveat for the longest approved horizon.
+           Shown ONLY when the rendered window is the 60-month research view, in
+           ADDITION to the static sentence above (which stays correct at every
+           horizon). Gated in analytics_dashboard.js on the server's
+           pkg.view_horizon, not on the selector's own value, so the wording can
+           never disagree with the window actually plotted. -->
+      <div class="small text-warning-emphasis mt-2 d-none" id="fcpkg-horizon-caution">
+        <i class="bi bi-exclamation-triangle me-1"></i>This 60-month view is a research
+        demonstration only. The projection stays flat this far out because the model
+        regresses toward the long-run average, not because five-year forecasting is
+        reliable. Use the 12-month view for anything you plan against.
+      </div>
+
       <button class="btn btn-sm btn-link text-muted text-decoration-none ps-0 mt-1" type="button"
               data-bs-toggle="collapse" data-bs-target="#fcpkgTable">
         <i class="bi bi-table me-1"></i>Month-by-month table</button>

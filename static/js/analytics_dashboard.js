@@ -1086,6 +1086,15 @@
     }
     if (hsel) hsel.value = String(pkg.view_horizon || pkg.default_horizon || 12);
 
+    /* Escalating caveat for the longest approved horizon. Gated on the SERVER's
+     * view_horizon (a number, already clamped to approved_horizons and to the
+     * package's own length) rather than on hsel.value — which is a string, and
+     * which the user can move before the refetch lands. The approved selector's
+     * research option is 60; anything at or beyond it gets the caution. The
+     * static sentence under the chart stays visible at every horizon. */
+    var fcHorizonShown = Number(pkg.view_horizon || pkg.default_horizon || 12);
+    show('fcpkg-horizon-caution', fcHorizonShown >= 60);
+
     // ── Annual cards (always with a range, never a bare total) ───────────
     var annual = pkg.annual_view || [];
     setHTML('fcpkg-annual', annual.map(function (a) {
