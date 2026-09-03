@@ -1,0 +1,43 @@
+{
+  "passed": true,
+  "status": "passed",
+  "checks": [
+    {
+      "key": "finite",
+      "label": "No NaN or infinite values",
+      "ok": true,
+      "detail": "60 point estimates checked"
+    },
+    {
+      "key": "non_negative",
+      "label": "No negative displayed counts",
+      "ok": true,
+      "detail": "0 raw estimate(s) clipped to 0 for display"
+    },
+    {
+      "key": "length",
+      "label": "Correct forecast length",
+      "ok": true,
+      "detail": "60 periods for a 60-month horizon"
+    },
+    {
+      "key": "dates",
+      "label": "Correct date sequence",
+      "ok": true,
+      "detail": "2027-01-01 to 2031-12-01, contiguous month-starts beginning the month after the last observation"
+    },
+    {
+      "key": "bounds",
+      "label": "Valid lower / upper bounds",
+      "ok": true,
+      "detail": "lo95 <= lo80 <= point <= hi80 <= hi95 holds for every period"
+    },
+    {
+      "key": "fingerprint",
+      "label": "Matching dataset fingerprint",
+      "ok": true,
+      "detail": "Fingerprint matches the validated dataset"
+    }
+  ],
+  "problems": []
+}
