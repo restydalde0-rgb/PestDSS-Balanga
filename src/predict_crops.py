@@ -29,7 +29,9 @@ Artifacts consumed (written by train_crop_rf.py)
   models/mango_pest_rf.pkl
   models/mango_severity_rf.pkl
   models/mango_pest_categories.pkl
+  models/eggplant_pest_rf.pkl
   models/eggplant_severity_rf.pkl
+  models/eggplant_pest_categories.pkl
   models/crop_feature_cols.pkl
 """
 
@@ -186,7 +188,7 @@ def predict_mango_ml(month: int, temp: float, tempmax: float, tempmin: float,
         return result
 
 
-# ── Eggplant — Random Forest (severity), single-class pest, rule fallback ─────
+# ── Eggplant — Random Forests (multi-class pest + severity), rule fallback ────
 
 def predict_eggplant_ml(month: int, temp: float, tempmax: float, tempmin: float,
                         humidity: float, rainfall: float, growth_stage: str) -> dict:

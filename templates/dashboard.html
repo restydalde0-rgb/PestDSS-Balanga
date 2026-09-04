@@ -97,18 +97,36 @@
   <h6 class="fw-semibold text-muted mb-2 mt-2 section-title" data-i18n="dash-insights-actionable">
     <i class="bi bi-compass me-1 text-success"></i>At a Glance — What Needs Attention
   </h6>
+  {# Explicit scope line: every tile and every panel below is computed over the
+     records the filter selects, never over the whole prediction log. #}
+  <p class="small text-muted mb-2">
+    {%- if barangay_filter != 'All' or crop_filter != 'All' %}
+    Computed over the filtered records only
+    ({{ barangay_filter if barangay_filter != 'All' else 'All Barangays' }}
+     / {{ crop_filter if crop_filter != 'All' else 'All Crops' }}
+     — {{ total_count }} record{{ 's' if total_count != 1 }}).
+    {%- else %}
+    Computed over all {{ total_count }} logged prediction{{ 's' if total_count != 1 }}.
+    {%- endif %}
+  </p>
+  {# One column width for the whole row: 4 tiles at lg-3, or 3 tiles at lg-4 when
+     the Highest-Risk Crop tile is suppressed (a single crop is already pinned by
+     the filter, so the tile could only restate the filter). #}
+  {% set tile_col = 'col-6 col-lg-3' if insights.show_highest_risk_crop else 'col-6 col-lg-4' %}
   <div class="row g-3 mb-3">
-    <div class="col-6 col-lg-3">
+    <div class="{{ tile_col }}">
       <div class="insight-card p-3 fade-rise">
         <div class="insight-icon bg-danger-subtle text-danger mb-2"><i class="bi bi-geo-alt-fill"></i></div>
         <div class="insight-value">{{ insights.highest_risk_bgy }}</div>
         <div class="insight-label" data-i18n="dash-insight-bgy">Highest-Risk Barangay</div>
         <div class="small text-muted mt-1">
-          {% if insights.highest_risk_bgy_sev %}{{ insights.highest_risk_bgy_sev }} · {{ insights.highest_risk_bgy_pest }}{% else %}No live predictions yet{% endif %}
+          {% if insights.highest_risk_bgy_sev %}{{ insights.highest_risk_bgy_sev }} · {{ insights.highest_risk_bgy_pest }}
+          {%- elif barangay_filter != 'All' or crop_filter != 'All' %}No predictions match this filter
+          {%- else %}No live predictions yet{% endif %}
         </div>
       </div>
     </div>
-    <div class="col-6 col-lg-3">
+    <div class="{{ tile_col }}">
       <div class="insight-card p-3 fade-rise-2">
         <div class="insight-icon bg-warning-subtle text-warning mb-2"><i class="bi bi-bug-fill"></i></div>
         <div class="insight-value">{{ insights.most_active_pest }}</div>
@@ -116,15 +134,20 @@
         <div class="small text-muted mt-1" data-i18n="dash-insight-pest-sub">Most frequent in current records</div>
       </div>
     </div>
-    <div class="col-6 col-lg-3">
+    {# Suppressed when the crop filter already pins a single crop: with one crop
+       in scope the "highest-risk crop" is that crop by construction, which is a
+       restatement of the filter rather than a finding. #}
+    {% if insights.show_highest_risk_crop %}
+    <div class="{{ tile_col }}">
       <div class="insight-card p-3 fade-rise-2">
         <div class="insight-icon bg-success-subtle text-success mb-2"><i class="bi bi-flower1"></i></div>
         <div class="insight-value">{{ insights.highest_risk_crop }}</div>
         <div class="insight-label" data-i18n="dash-insight-crop">Highest-Risk Crop</div>
-        <div class="small text-muted mt-1" data-i18n="dash-insight-crop-sub">By recent risk levels</div>
+        <div class="small text-muted mt-1" data-i18n="dash-insight-crop-sub">Highest total risk across the records shown</div>
       </div>
     </div>
-    <div class="col-6 col-lg-3">
+    {% endif %}
+    <div class="{{ tile_col }}">
       <div class="insight-card p-3 fade-rise-3">
         <div class="insight-icon {% if insights.active_high_alerts %}bg-danger-subtle text-danger{% else %}bg-success-subtle text-success{% endif %} mb-2">
           <i class="bi bi-exclamation-octagon-fill"></i>
@@ -156,7 +179,8 @@
     <i class="bi bi-geo-alt-fill me-1 text-danger"></i>Barangay Risk Overview
     {% if barangay_risk_sorted %}
     <span class="badge bg-secondary ms-1 fw-normal small">
-      {{ barangay_risk_sorted | length }} of {{ total_barangays }} barangays monitored
+      {{ barangay_risk_sorted | length }} of {{ total_barangays }} barangay{{ 's' if total_barangays != 1 }}
+      {%- if crop_filter != 'All' %} with {{ crop_filter }} records{% else %} monitored{% endif %}
     </span>
     {% else %}
     <span class="badge bg-secondary ms-1 fw-normal small">Latest Prediction per Barangay</span>
@@ -196,6 +220,10 @@
     {% endfor %}
   </div>
 
+  {# Numerator and denominator now come from the SAME filtered scope: barangay_scope
+     is the barangay list the active filter covers, and barangay_risk holds the
+     latest record per barangay WITHIN that filter. The old form subtracted a
+     filtered numerator from the unfiltered total barangay count. #}
   {% set empty_count = total_barangays - (barangay_risk_sorted | length) %}
   {% if empty_count > 0 %}
   <div class="mb-4">
@@ -203,12 +231,13 @@
             data-bs-toggle="collapse" data-bs-target="#emptyBarangays"
             aria-expanded="false" aria-controls="emptyBarangays">
       <i class="bi bi-grid me-1"></i>Show all barangays
-      <span class="badge bg-secondary ms-1 fw-normal">{{ empty_count }} not yet monitored</span>
+      <span class="badge bg-secondary ms-1 fw-normal">{{ empty_count }}
+        {%- if crop_filter != 'All' %} with no {{ crop_filter }} records{% else %} not yet monitored{% endif %}</span>
       <i class="bi bi-chevron-down ms-1 collapse-caret"></i>
     </button>
     <div class="collapse mt-2" id="emptyBarangays">
       <div class="row g-2">
-        {% for b in barangays %}
+        {% for b in barangay_scope %}
         {% if b not in barangay_risk %}
         <div class="col-6 col-md-4 col-xl-3">
           <div class="card border-0 shadow-sm border-start border-secondary border-3 h-100" style="opacity:.5;">
@@ -216,7 +245,8 @@
               <div class="fw-semibold small text-truncate text-muted">
                 <i class="bi bi-geo-alt me-1" style="font-size:.7rem;"></i>{{ b }}
               </div>
-              <div class="text-muted" style="font-size:.68rem;">No data yet</div>
+              <div class="text-muted" style="font-size:.68rem;">
+                {%- if crop_filter != 'All' %}No {{ crop_filter }} records{% else %}No data yet{% endif %}</div>
             </div>
           </div>
         </div>
@@ -231,9 +261,18 @@
   {% else %}
   <div class="alert alert-secondary d-flex gap-2 py-2 mb-4 small">
     <i class="bi bi-geo-alt flex-shrink-0 mt-1"></i>
-    <span>No barangay predictions yet.
+    <span>
+      {%- if barangay_filter != 'All' or crop_filter != 'All' %}
+      No barangay predictions match the current filter
+      ({{ barangay_filter if barangay_filter != 'All' else 'All Barangays' }}
+       / {{ crop_filter if crop_filter != 'All' else 'All Crops' }}).
+      <a href="{{ url_for('main.dashboard') }}" class="alert-link">Clear the filter</a>
+      or <a href="{{ url_for('main.predict_view') }}" class="alert-link">make predictions</a>.
+      {%- else %}
+      No barangay predictions yet.
       <a href="{{ url_for('main.predict_view') }}" class="alert-link">Make predictions</a>
       to see the risk status per barangay.
+      {%- endif %}
     </span>
   </div>
   {% endif %}
@@ -491,12 +530,35 @@
         <!-- Honest framing of the Rice vs Mango/Eggplant gap. Rice's lower score is a
              real property of a harder problem, NOT an inferior model — disclosing this
              is more defensible than hiding it. -->
+        {# Every figure below is READ from models/evaluation_results.json at render
+           time — the hold-out sizes are the row totals of the stored confusion
+           matrices and the CV figure is the stored mean, so the note can no longer
+           drift away from the table directly beneath it. #}
+        {% set pmcv_note = (eval_data.get('pest_model', {}) if eval_data else {}).get('cross_validation', {}) %}
+        {% set pest_cm   = (eval_data.get('pest_model', {}) if eval_data else {}).get('confusion_matrix', []) %}
+        {% set sev_cm    = (eval_data.get('severity_model', {}) if eval_data else {}).get('confusion_matrix', []) %}
+        {% set pest_test_n = (pest_cm | map('sum') | sum) if pest_cm else 0 %}
+        {% set sev_test_n  = (sev_cm  | map('sum') | sum) if sev_cm  else 0 %}
         <div class="alert alert-light border small mb-4 py-2 px-3" role="note">
           <i class="bi bi-info-circle me-1 text-secondary"></i>
           <strong>Why Rice scores lower:</strong> the Rice pest model is the hardest of the three —
-          it separates <strong>6 overlapping pest/disease classes</strong> (vs 5 for Mango/Eggplant) from the
-          <strong>smallest test set</strong> (60 rows) using a single, fully transparent Decision Tree. Its 5-fold
-          cross-validation (≈55%, the more reliable estimate) is well above chance for a 6-class problem (~17%).
+          it separates <strong>6 overlapping pest/disease classes</strong> (vs 5 for Mango/Eggplant) using a single,
+          fully transparent Decision Tree.
+          {% if pest_test_n and sev_test_n %}
+          Its hold-out set is also the <strong>smaller of the two Rice sets</strong>
+          (<strong>{{ pest_test_n }} rows</strong> for pest vs {{ sev_test_n }} for severity){% if pest_exclusions and pest_exclusions.available %},
+          because the {{ pest_exclusions.excluded_rows }} climate-stress coverage rows are deliberately excluded from
+          pest training — they exist to teach the weather→severity relationship over a wider environmental envelope,
+          and their widened within-month variance would dilute the pest↔season signal{% endif %}.
+          {% endif %}
+          {% if pmcv_note.get('mean_accuracy') is not none %}
+          Its {{ pmcv_note.get('n_folds', 5) }}-fold cross-validation
+          (<strong>{{ (pmcv_note.get('mean_accuracy') * 100) | round(1) }}% ± {{ (pmcv_note.get('std', 0) * 100) | round(1) }}</strong>,
+          the more reliable estimate — the same figure as the table below)
+          {% else %}
+          Its 5-fold cross-validation
+          {% endif %}
+          is well above chance for a 6-class problem (~17%).
           The Mango/Eggplant Random Forests learn a smoother, rule-anchored signal, so their high accuracy reflects
           fidelity to the documented expert rules rather than an easier real-world task — higher does not necessarily
           mean better-validated.
@@ -611,9 +673,31 @@
             {% endfor %}
           </div>
         </div>
+        {# PROVENANCE: these numbers are NOT read back off the loaded .pkl estimators.
+           They are the Gini importances each training run recorded in its own JSON
+           report, and the two reports are written by different pipelines at
+           different times. The page says so, and shows each report's timestamp
+           when it can read one. #}
+        <p class="small text-muted mb-1">
+          Gini importance <strong>as recorded in the stored training reports</strong> — how much each input feature
+          contributed to the model's splits when that model was last trained and evaluated. Read from
+          <code>{{ fi_reports.Rice.file if fi_reports else 'evaluation_results.json' }}</code> for Rice and
+          <code>{{ fi_reports.crops.file if fi_reports else 'crop_models_report.json' }}</code> for Mango/Eggplant;
+          not recomputed from the deployed classifier at page load. Identical method for every crop's pest model
+          (Decision Tree for Rice, Random Forest for Mango/Eggplant).
+        </p>
         <p class="small text-muted mb-2">
-          Gini importance from the deployed pest classifier — how much each input feature contributes to the model's
-          splits. Identical method for every crop's pest model (Decision Tree for Rice, Random Forest for Mango/Eggplant).
+          <i class="bi bi-clock-history me-1"></i>
+          <strong>The two reports were generated separately, so these figures are not from one run.</strong>
+          {%- if fi_reports and fi_reports.Rice.generated_at and fi_reports.crops.generated_at %}
+          Rice: {{ fi_reports.Rice.generated_at.strftime('%d %b %Y') }}.
+          Mango/Eggplant: {{ fi_reports.crops.generated_at.strftime('%d %b %Y') }}.
+          {%- set _gap = (fi_reports.Rice.generated_at - fi_reports.crops.generated_at).days | abs %}
+          {%- if _gap %} They are {{ _gap }} day{{ 's' if _gap != 1 }} apart{% endif %}.
+          {%- else %}
+          Report timestamps are unavailable at render time.
+          {%- endif %}
+          Compare importances within a crop, not across crops.
         </p>
         <div class="chart-box" style="height:260px"><canvas id="fiChart"></canvas></div>
         {% endif %}

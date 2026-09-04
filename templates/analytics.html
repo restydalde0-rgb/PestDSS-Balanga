@@ -866,9 +866,10 @@
           <li><strong>Decision Tree (Rice):</strong> confidence is <em>stepped</em> (e.g. 51.9% / 59.1% / 100%)
             because a tree assigns the same leaf-probability to every month that lands in the same leaf —
             this is a property of the model, not a bug.</li>
-          <li><strong>Random Forest (Eggplant):</strong> values cluster near a high, similar level because
-            Eggplant has a <em>single</em> pest class (Fruit Borer), so the model is consistently certain about
-            <em>which</em> class — the figure shown is the <em>severity</em> confidence.</li>
+          <li><strong>Random Forest (Eggplant):</strong> values cluster near a high, similar level because a
+            Random Forest averages many trees, so its probabilities are smoother than a single tree's. Eggplant is
+            <em>multi-class</em> (Fruit Borer, Aphids, Bacterial Wilt, Phomopsis Blight and Cercospora Leaf
+            Spot); the figure shown is the <em>severity</em> confidence, not the pest-class confidence.</li>
         </ul>
         We deliberately do not manufacture month-to-month variation, which would misrepresent the model.
       </div>
