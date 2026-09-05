@@ -24,6 +24,7 @@ from datetime import datetime
 import pandas as pd
 
 from app import dataset_validation as dv
+from src import paths as P
 
 BASE_DIR    = os.path.dirname(os.path.dirname(__file__))
 BACKUP_ROOT = os.path.join(BASE_DIR, 'backups', 'datasets')
@@ -47,7 +48,7 @@ DATASETS = {
         # single source for that (model_metadata.track_algorithms), and a
         # retrain may change it.
         'description': 'Rice pest & severity training records.',
-        'path': os.path.join(BASE_DIR, 'data', 'processed', 'features.csv'),
+        'path': P.CROP_TABLE['rice'],
         'icon': 'bi-flower3',
         'accent': 'success',
         'expected_columns': [
@@ -61,7 +62,7 @@ DATASETS = {
     'mango': {
         'label': 'Mango Training Dataset',
         'description': 'Mango pest & severity training records.',
-        'path': os.path.join(BASE_DIR, 'data', 'processed', 'mango_training.csv'),
+        'path': P.CROP_TABLE['mango'],
         'icon': 'bi-tree',
         'accent': 'warning',
         'expected_columns': [
@@ -75,7 +76,7 @@ DATASETS = {
     'eggplant': {
         'label': 'Eggplant Training Dataset',
         'description': 'Eggplant pest & severity training records.',
-        'path': os.path.join(BASE_DIR, 'data', 'processed', 'eggplant_training.csv'),
+        'path': P.CROP_TABLE['eggplant'],
         'icon': 'bi-egg-fried',
         'accent': 'purple',
         'expected_columns': [
@@ -89,7 +90,7 @@ DATASETS = {
     'weather': {
         'label': 'Weather Dataset',
         'description': 'Daily weather observations used by analytics & seasonal context.',
-        'path': os.path.join(BASE_DIR, 'data', 'raw', 'Weather Data.csv'),
+        'path': P.WEATHER_FILE_CSV,
         'icon': 'bi-cloud-sun',
         'accent': 'info',
         'expected_columns': [

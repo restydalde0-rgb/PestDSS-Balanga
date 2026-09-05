@@ -19,6 +19,8 @@ from datetime import datetime
 
 from app.db import DB_PATH, log_action
 
+from src import paths as P
+
 BASE_DIR    = os.path.dirname(os.path.dirname(__file__))
 MODELS_DIR  = os.path.join(BASE_DIR, 'models')
 VERSIONS_DIR = os.path.join(MODELS_DIR, 'versions')
@@ -126,8 +128,8 @@ TASKS = {
 # post-run output verification that gates the "Success" status.
 TASK_OUTPUTS = {
     'eda':        ['eda_output/*.png', 'EDA_REPORT.md'],
-    'preprocess': ['data/processed/merged_data.csv'],
-    'features':   ['data/processed/features.csv',
+    'preprocess': [P.repo_rel(P.MERGED_CSV)],
+    'features':   [P.repo_rel(P.rice_table()),
                    'models/severity_thresholds.pkl',
                    'models/pest_label_map.pkl',
                    'models/pest_categories.pkl'],
@@ -519,14 +521,14 @@ def _verify_outputs(task, start_ts):
         if os.path.isfile(EDA_REPORT) and os.path.getmtime(EDA_REPORT) >= slack:
             facts['Report generated'] = 'EDA_REPORT.md'
     elif task in ('preprocess', 'features'):
-        name = 'merged_data.csv' if task == 'preprocess' else 'features.csv'
-        rows, cols = _csv_shape(os.path.join(PROCESSED_DIR, name))
+        target = P.MERGED_CSV if task == 'preprocess' else P.rice_table()
+        rows, cols = _csv_shape(target)
         if rows is not None and rows > 0:
-            facts['Output file'] = f'data/processed/{name}'
+            facts['Output file'] = P.repo_rel(target)
             facts['Rows'] = rows
             facts['Columns'] = cols
         else:
-            problems.append(f'{name} is empty or unreadable')
+            problems.append(f'{os.path.basename(target)} is empty or unreadable')
     elif task in ('train_rice', 'evaluate'):
         report = _load_json('evaluation_results.json')
         if report.get('pest_model', {}).get('accuracy') is None:
@@ -762,18 +764,18 @@ def task_results(task):
         out['rows_removed'] = (raw_rows - rows
                                if raw_rows is not None and rows is not None
                                else None)
-        out['output_file'] = 'data/processed/merged_data.csv'
+        out['output_file'] = P.repo_rel(P.MERGED_CSV)
         out['file'] = _file_info(merged)
 
     elif task == 'features':
-        feats = os.path.join(PROCESSED_DIR, 'features.csv')
+        feats = P.rice_table()
         rows, cols = _csv_shape(feats)
         feat_cols = _csv_columns(feats)
-        merged_cols = _csv_columns(os.path.join(PROCESSED_DIR, 'merged_data.csv'))
+        merged_cols = _csv_columns(P.MERGED_CSV)
         out['rows'] = rows
         out['columns'] = cols
         out['new_features'] = [c for c in feat_cols if c not in merged_cols]
-        out['output_file'] = 'data/processed/features.csv'
+        out['output_file'] = P.repo_rel(feats)
         out['file'] = _file_info(feats)
         out['artifacts'] = [i for i in (
             _file_info(os.path.join(MODELS_DIR, n))
@@ -783,7 +785,7 @@ def task_results(task):
     elif task in ('train_rice', 'evaluate'):
         out['report'] = _load_json('evaluation_results.json')
         out['labels'] = _rice_labels()
-        rows, _ = _csv_shape(os.path.join(PROCESSED_DIR, 'features.csv'))
+        rows, _ = _csv_shape(P.rice_table())
         out['dataset_rows'] = rows
         out['report_file'] = _file_info(
             os.path.join(MODELS_DIR, 'evaluation_results.json'))

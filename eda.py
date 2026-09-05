@@ -37,6 +37,8 @@ from datetime import datetime
 import numpy as np
 import pandas as pd
 
+from src import paths  # single source of truth for managed data locations
+
 # ── Optional plotting stack (graceful degradation if unavailable) ─────────────
 # The text report is ALWAYS produced; plots are produced only when matplotlib is
 # importable, so the script never hard-fails on a bare environment.
@@ -64,7 +66,7 @@ RAW_DIR       = os.path.join(BASE_DIR, 'data', 'raw')
 OUT_DIR       = os.path.join(BASE_DIR, 'eda_output')
 REPORT_PATH   = os.path.join(BASE_DIR, 'EDA_REPORT.md')
 
-FEATURES_CSV  = os.path.join(PROCESSED_DIR, 'features.csv')
+FEATURES_CSV  = paths.rice_table()
 PEST_RAW_CSV  = os.path.join(RAW_DIR, 'pest_data.csv')
 REAL_CSV      = os.path.join(RAW_DIR, 'Pest-and-Disease-Data_Balanga-City-Bataan.csv')
 EVAL_JSON     = os.path.join(BASE_DIR, 'models', 'evaluation_results.json')

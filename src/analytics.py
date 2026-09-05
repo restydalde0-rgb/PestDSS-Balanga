@@ -45,16 +45,26 @@ import warnings
 import numpy as np
 import pandas as pd
 
+# This module is loaded under BOTH names — 'analytics' (app/routes.py, via the
+# src/ sys.path entry) and 'src.analytics' (everywhere else); see the note in
+# app/cache_invalidation.py. Accept either import context. paths holds only
+# immutable strings and pure functions, so a duplicate module object here is
+# harmless — unlike this module's own caches.
+try:
+    from src import paths
+except ImportError:                      # loaded as a top-level module
+    import paths
+
 warnings.filterwarnings('ignore')  # silence SARIMA convergence chatter
 
 BASE_DIR      = os.path.dirname(os.path.dirname(__file__))
 PROCESSED_DIR = os.path.join(BASE_DIR, 'data', 'processed')
 RAW_DIR       = os.path.join(BASE_DIR, 'data', 'raw')
-FEATURES_CSV  = os.path.join(PROCESSED_DIR, 'features.csv')
+FEATURES_CSV  = paths.rice_table()
 # Real ground-truth pest records (Balanga City Agriculture Office) that anchor
 # the hybrid dataset, and an auxiliary weather file used for humidity fallback.
 REAL_RECORDS_CSV = os.path.join(RAW_DIR, 'Pest-and-Disease-Data_Balanga-City-Bataan.csv')
-WEATHER_FILE_CSV = os.path.join(RAW_DIR, 'Weather Data.csv')
+WEATHER_FILE_CSV = paths.WEATHER_FILE_CSV
 
 MONTH_ABBR = ['', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
               'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
@@ -203,8 +213,8 @@ def load_features() -> pd.DataFrame:
 
 CROP_TRAINING_CSV = {
     'Rice':     FEATURES_CSV,                                  # rice modelling table
-    'Mango':    os.path.join(PROCESSED_DIR, 'mango_training.csv'),
-    'Eggplant': os.path.join(PROCESSED_DIR, 'eggplant_training.csv'),
+    'Mango':    paths.crop_table('mango'),
+    'Eggplant': paths.crop_table('eggplant'),
 }
 
 _crop_records_cache = None

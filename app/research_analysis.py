@@ -260,14 +260,26 @@ def _s6_validation(profiles, preps, models, pred_conf):
             if profiles.get(k, {}).get('exists')]
     avg_val = round(sum(vals) / len(vals), 1) if vals else 0
     add('Dataset validation', 'Passed' if avg_val >= 95 else ('Warning' if avg_val >= 80 else 'Failed'),
+        f'Average validity {avg_val}% across {len(vals)} of 3 crop training tables.'
+        if len(vals) < 3 else
         f'Average validity {avg_val}% across the three crop training tables.')
 
     # Preparation quality (readiness pass ratio).
-    prep_scores = [preps[k]['sections']['readiness'].get('score_pct')
-                   for k in ('rice', 'mango', 'eggplant') if preps.get(k)]
+    #
+    # Guard on 'exists', not on the dict itself: a missing dataset makes
+    # data_preparation_analysis.get_preparation() return a TRUTHY
+    # {'exists': False, 'error': ...} dict with no 'sections' key, so
+    # `if preps.get(k)` passed and the subscript raised KeyError: 'sections',
+    # taking down the whole page and all seven exports.
+    prep_scores = [preps[k].get('sections', {}).get('readiness', {}).get('score_pct')
+                   for k in ('rice', 'mango', 'eggplant')
+                   if preps.get(k, {}).get('exists')]
     prep_scores = [s for s in prep_scores if s is not None]
     avg_prep = round(sum(prep_scores) / len(prep_scores)) if prep_scores else 0
     add('Preparation quality', 'Passed' if avg_prep >= 85 else ('Warning' if avg_prep >= 60 else 'Failed'),
+        f'Average dataset readiness {avg_prep}% over {len(prep_scores)} of 3 datasets '
+        f'(schema, target, features, leakage-safe checks); the rest could not be read.'
+        if len(prep_scores) < 3 else
         f'Average dataset readiness {avg_prep}% (schema, target, features, leakage-safe checks).')
 
     # Model quality (avg pest CV mean).
@@ -387,8 +399,12 @@ def _compute():
     profiles = {k: dp.get_profile(k) for k in DATASET_KEYS}
     preps = {k: dpa.get_preparation(k) for k in ('rice', 'mango', 'eggplant')}
     models = {k: ma.get_model_understanding(k) for k in ('rice', 'mango', 'eggplant')}
-    training_events = {t: (models['rice' if t == 'rice' else 'mango']['sections']
-                           ['training_history'].get('events', []))
+    # Same hazard as the readiness guard in _s6_validation: a track with no
+    # trained-model report yields a truthy {'exists': False, ...} dict with no
+    # 'sections' key. Chained .get() keeps the page up with an empty history.
+    training_events = {t: (models.get('rice' if t == 'rice' else 'mango', {})
+                           .get('sections', {})
+                           .get('training_history', {}).get('events', []))
                        for t in ('rice', 'crops')}
     versions = mlops.list_versions()
     pred_conf = _pred_confidence()

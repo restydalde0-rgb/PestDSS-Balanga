@@ -29,6 +29,7 @@ from app import datasets as ds
 from app import mlops
 from app.db import DB_PATH, get_db
 from app.eda_analysis import _py, MONTH_ABBR
+from src import paths as P
 
 BASE_DIR = mlops.BASE_DIR
 MODELS_DIR = mlops.MODELS_DIR
@@ -306,7 +307,7 @@ def _s3_integrity():
         checks.append(_check(f'Dataset: {meta["label"]}', meta['exists'],
                              meta['filename'] if meta['exists'] else 'missing'))
     # Prepared crop tables
-    for f in ('features.csv', 'mango_training.csv', 'eggplant_training.csv'):
+    for f in P.CROP_TABLE_FILES:
         checks.append(_check(f'Prepared: {f}', _exists('data', 'processed', f), f))
     # Model files
     for track, files in mlops.TRACK_FILES.items():
@@ -399,7 +400,7 @@ def _s5_deployment(research, db_counts):
     checks = []
     checks.append(_check('Datasets available', all(m['exists'] for m in ds.all_meta()), '4/4 managed datasets present'))
     checks.append(_check('Prepared datasets available',
-                         all(_exists('data', 'processed', f) for f in ('features.csv', 'mango_training.csv', 'eggplant_training.csv')),
+                         all(_exists('data', 'processed', f) for f in P.CROP_TABLE_FILES),
                          '3/3 prepared crop tables present'))
     active = mlops.active_versions()
     checks.append(_check('Models trained', 'rice' in active and 'crops' in active,
@@ -497,7 +498,7 @@ def _s10_release(s3, s4, s5, db_counts):
         ('Authentication', (db_counts.get('users') or 0) > 0, 'Login + sessions active; admin seeded.'),
         ('RBAC', True, 'Admin-only guard on every admin route; staff → 403.'),
         ('Dataset', s3['overall'] != 'Failed', 'Managed datasets present and validated.'),
-        ('Preparation', all(_exists('data', 'processed', f) for f in ('features.csv', 'mango_training.csv', 'eggplant_training.csv')),
+        ('Preparation', all(_exists('data', 'processed', f) for f in P.CROP_TABLE_FILES),
          'Prepared crop tables present.'),
         ('Models', 'rice' in mlops.active_versions() and 'crops' in mlops.active_versions(), 'Both model tracks trained & active.'),
         ('Prediction', (db_counts.get('predictions') or 0) > 0, 'Prediction pipeline in use (records present).'),

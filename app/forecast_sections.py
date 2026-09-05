@@ -72,6 +72,9 @@ def _s1_dataset(track, latest, active, status):
         'dataset_rows': prov.get('n_total'),
         'dataset_fingerprint': current_fp,
         'active_fingerprint': active_fp,
+        # Already tri-state (None = could not compare); routed through the
+        # shared helper so it cannot drift from the other call sites.
+        'dataset_match': F.dataset_match_state(current_fp, active_fp),
         'fingerprint_match': (None if not (current_fp and active_fp)
                               else current_fp == active_fp),
         'state': status['state'], 'state_tone': status['tone'],
@@ -92,6 +95,9 @@ def _next_action(state):
         ops.S_NEEDS_REVALIDATION: ('The dataset changed. Re-validate and re-run '
                                    'Fit & Backtest, then approve and activate the '
                                    'new candidate.'),
+        ops.S_DATASET_UNVERIFIED: ('The managed dataset could not be matched against '
+                                   'this forecast. Restore the dataset file, then '
+                                   're-validate and re-run Fit & Backtest.'),
         ops.S_AWAITING_APPROVAL: 'Review the candidate results, then Approve Recommended Model.',
         ops.S_CANDIDATE_READY: 'Approved. Use Activate Selected Model to put it live.',
         ops.S_ACTIVE: 'Nothing to do — the approved forecast is live.',
@@ -378,9 +384,10 @@ def _s12_active(track, active):
                           'projection instead.'}
     payload = ops.read_artifact_json(active, 'forecast_output.json') or {}
     fc = payload.get('forecast') or {}
+    from src import forecasting as F
     current_fp = ops.current_dataset_fingerprint(track)
-    stale = bool(current_fp and active.get('dataset_fingerprint')
-                 and current_fp != active['dataset_fingerprint'])
+    match = F.dataset_match_state(current_fp, active.get('dataset_fingerprint'))
+    stale = match != F.DATASET_MATCH_CURRENT
     return {
         'available': True,
         'version_label': active['version_label'],
@@ -393,6 +400,7 @@ def _s12_active(track, active):
         'dataset_file': active['dataset_file'],
         'dataset_fingerprint': active['dataset_fingerprint'],
         'current_fingerprint': current_fp,
+        'dataset_match': match,
         'stale': stale,
         'series_fingerprint': active['series_fingerprint'],
         'coverage': f"{active['series_start']} – {active['series_end']}",

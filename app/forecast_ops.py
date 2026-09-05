@@ -75,10 +75,12 @@ S_ACTIVATING = 'Activating'
 S_VALIDATION_FAILED = 'Validation Failed'
 S_BACKTEST_FAILED = 'Backtest Failed'
 S_ACTIVATION_FAILED = 'Activation Failed'
+S_DATASET_UNVERIFIED = 'Dataset Unverified'
 S_NONE = 'No Approved Forecast'
 
 STATE_TONE = {
     S_ACTIVE: 'success', S_NEEDS_REVALIDATION: 'warning',
+    S_DATASET_UNVERIFIED: 'warning',
     S_VALIDATING: 'info', S_BACKTESTING: 'info', S_ACTIVATING: 'info',
     S_CANDIDATE_READY: 'primary', S_AWAITING_APPROVAL: 'primary',
     S_VALIDATION_FAILED: 'danger', S_BACKTEST_FAILED: 'danger',
@@ -820,9 +822,9 @@ def forecast_status(track):
             pending = S_CANDIDATE_READY
 
     if active:
-        stale = bool(current_fp and active.get('dataset_fingerprint')
-                     and current_fp != active['dataset_fingerprint'])
-        if stale:
+        from src import forecasting as F
+        match = F.dataset_match_state(current_fp, active.get('dataset_fingerprint'))
+        if match == F.DATASET_MATCH_CHANGED:
             return {
                 'state': S_NEEDS_REVALIDATION, 'tone': STATE_TONE[S_NEEDS_REVALIDATION],
                 'detail': ('The managed dataset changed after this forecast was '
@@ -831,12 +833,30 @@ def forecast_status(track):
                            'forecast version.'),
                 'active_label': active['version_label'],
                 'active_method': active['champion_method'],
+                'dataset_match': match,
+                'stale': True, 'pending_state': pending, 'running': False}
+        if match == F.DATASET_MATCH_UNVERIFIED:
+            # An unreadable dataset (or a version with no recorded fingerprint)
+            # makes the comparison impossible. That is disclosed as unknown —
+            # it must NEVER fall through to the Active branch below.
+            return {
+                'state': S_DATASET_UNVERIFIED, 'tone': STATE_TONE[S_DATASET_UNVERIFIED],
+                'detail': (('The managed dataset for this crop could not be read, '
+                            'so it cannot be confirmed as the one this forecast '
+                            'was approved against.')
+                           if not current_fp else
+                           ('This forecast version records no dataset fingerprint, '
+                            'so it cannot be matched against the managed dataset.')),
+                'active_label': active['version_label'],
+                'active_method': active['champion_method'],
+                'dataset_match': match,
                 'stale': True, 'pending_state': pending, 'running': False}
         return {'state': S_ACTIVE, 'tone': STATE_TONE[S_ACTIVE],
                 'detail': (f'Active since {active.get("activated_at") or "—"} '
                            f'(method {active.get("champion_method")}).'),
                 'active_label': active['version_label'],
                 'active_method': active['champion_method'],
+                'dataset_match': match,
                 'stale': False, 'pending_state': pending, 'running': False}
 
     if latest and latest['activation_status'] == 'activation_failed':
