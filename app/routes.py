@@ -29,6 +29,7 @@ from predict       import predict as rice_predict, GROWTH_STAGE_ORDER, SEVERITY_
 from predict_crops  import predict_mango_ml, predict_eggplant_ml
 from pest_taxonomy  import attach_outbreak_type, crop_outbreaks  # factual Pest/Disease taxonomy (NOT prediction logic)
 import analytics  # descriptive trends + demonstration forecasting (separate module)
+from src import paths as P  # single source of truth for managed data locations
 # Optional weather PRE-FILL for the Predict form. Convenience + provenance only —
 # it fills editable inputs and never participates in the ML pipeline.
 from app import weather_service
@@ -436,7 +437,7 @@ def _load_db_chart_data(barangay_filter='All', crop_filter='All'):
 
 def _load_training_chart_data():
     """Fallback: use training CSV when the predictions DB has no records."""
-    path = os.path.join(PROCESSED_DIR, 'features.csv')
+    path = P.rice_table()
     if not os.path.exists(path):
         return {}, {}, {}
 
@@ -493,7 +494,7 @@ def pest_training_exclusions() -> dict:
     or the provenance column is absent - the template then omits the sentence
     instead of printing a stale number.
     """
-    path = os.path.join(PROCESSED_DIR, 'features.csv')
+    path = P.rice_table()
     if not os.path.exists(path):
         return {'available': False}
     try:

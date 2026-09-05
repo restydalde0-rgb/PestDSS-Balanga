@@ -25,17 +25,23 @@ import json
 import numpy as np
 import pandas as pd
 
-_SRC_DIR      = os.path.dirname(__file__)
-PROCESSED_DIR = os.path.join(_SRC_DIR, '..', 'data', 'processed')
-MODELS_DIR    = os.path.join(_SRC_DIR, '..', 'models')
+# Runnable both as `python src/build_training_ranges.py` (src/ on sys.path) and
+# as an import from the app (repo root on sys.path), so accept either context.
+try:
+    from src import paths
+except ImportError:                      # loaded as a top-level module
+    import paths
+
+PROCESSED_DIR = paths.PROCESSED_DIR
+MODELS_DIR    = paths.MODELS_DIR
 
 # User-facing environmental inputs (what the prediction form collects).
 INPUT_FEATURES = ['Month', 'temp', 'tempmax', 'tempmin', 'humidity', 'rainfall']
 
 CROP_TABLES = {
-    'Rice':     os.path.join(PROCESSED_DIR, 'features.csv'),
-    'Mango':    os.path.join(PROCESSED_DIR, 'mango_training.csv'),
-    'Eggplant': os.path.join(PROCESSED_DIR, 'eggplant_training.csv'),
+    'Rice':     paths.crop_table('rice'),
+    'Mango':    paths.crop_table('mango'),
+    'Eggplant': paths.crop_table('eggplant'),
 }
 
 
