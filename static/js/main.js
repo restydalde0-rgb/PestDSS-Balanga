@@ -84,6 +84,9 @@ var TRANSLATIONS = {
     'ds-analytics-only':'Analytics-only',
     'ds-btn-view':     'View / Edit Records',
     'ds-btn-export':   'Export CSV',
+    // ── Restore from backup (snapshots datasets.backup() already writes) ──
+    'ds-restore-title':'Restore from backup',
+    'ds-restore-btn':  'Restore',
     // ── Import Dataset (one action; the pipeline behind it is automatic) ────
     'ds-btn-import':   'Import Dataset',
     'ds-import-title': 'Import Dataset',
@@ -799,6 +802,9 @@ var TRANSLATIONS = {
     'ds-analytics-only':'Para sa analytics lamang',
     'ds-btn-view':     'Tingnan / I-edit ang mga Tala',
     'ds-btn-export':   'I-export ang CSV',
+    // ── Pagbalik mula sa backup ─────────────────────────────────────────
+    'ds-restore-title':'Ibalik mula sa backup',
+    'ds-restore-btn':  'Ibalik',
     // ── Import Dataset (isang aksyon; awtomatiko ang pipeline sa likod nito) ──
     'ds-btn-import':   'Mag-import ng Dataset',
     'ds-import-title': 'Mag-import ng Dataset',

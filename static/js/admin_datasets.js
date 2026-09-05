@@ -416,6 +416,36 @@ document.addEventListener('DOMContentLoaded', () => {
       openRowModal('edit', parseInt(btn.dataset.rowIdx, 10)));
   });
 
+  // ---- Restore from backup (dataset cards page) ----
+  // "Show all" reveals the snapshots past the first ten. Purely a display
+  // toggle: every row is already rendered server-side, so nothing is fetched.
+  document.querySelectorAll('.js-snap-more').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const wrap = document.getElementById(btn.dataset.target);
+      if (!wrap) return;
+      const extras = wrap.querySelectorAll('.ds-snap-extra');
+      const hidden = extras.length && extras[0].classList.contains('d-none');
+      extras.forEach((li) => li.classList.toggle('d-none', !hidden));
+      btn.textContent = hidden ? btn.dataset.less : btn.dataset.more;
+    });
+  });
+
+  // Confirm before restoring. The snapshot is named by DATE, SIZE and the
+  // collision marker in its filename, because several snapshots can share the
+  // same second and would otherwise be indistinguishable in this dialog.
+  document.querySelectorAll('.js-restore-form').forEach((form) => {
+    form.addEventListener('submit', (ev) => {
+      const d = form.dataset;
+      const ok = window.confirm(
+        'Restore ' + d.label + ' from the backup taken ' + d.when + '?\n\n' +
+        'Backup file: ' + d.file + '\n' +
+        'Size: ' + d.size + ' KB\n\n' +
+        'This replaces the dataset currently in use. The current file is ' +
+        'saved as a new backup first, so this can be undone.');
+      if (!ok) ev.preventDefault();
+    });
+  });
+
   document.querySelectorAll('.row-delete-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const idx = parseInt(btn.dataset.rowIdx, 10);

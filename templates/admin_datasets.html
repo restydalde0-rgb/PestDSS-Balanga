@@ -182,6 +182,88 @@
           </div>
           {% endif %}
 
+          <!-- ── Restore from backup ─────────────────────────────────────────
+               Lists the snapshots datasets.backup() already writes before every
+               mutation. Read-only until the admin submits: the POST goes to
+               admin.dataset_restore, which snapshots the CURRENT file first so a
+               restore is itself undoable. Ordering comes from the filename
+               timestamp, never the file mtime -- shutil.copy2 preserves the
+               SOURCE mtime, so mtime is the dataset's last edit time, not the
+               time the snapshot was taken. -->
+          {% set snap = d.snapshots %}
+          <div class="ds-restore mb-3">
+            <button class="btn btn-outline-secondary btn-sm w-100 d-flex justify-content-between align-items-center collapsed disclose-btn"
+                    type="button" data-bs-toggle="collapse"
+                    data-bs-target="#restore-{{ d.key }}" aria-expanded="false">
+              <span class="fw-semibold">
+                <i class="bi bi-clock-history me-1"></i><span data-i18n="ds-restore-title">Restore from backup</span>
+                <span class="fw-normal text-muted">&mdash; {{ snap.state if snap else 'No backups yet' }}</span>
+              </span>
+              <i class="bi bi-chevron-down tf-chevron"></i>
+            </button>
+
+            <div class="collapse mt-2" id="restore-{{ d.key }}">
+              {% if not snap or not snap.available %}
+              {# Mango and Eggplant have no backup folder at all -- the ordinary
+                 case, stated plainly rather than rendered as an empty list. #}
+              <div class="ds-restore-empty small text-muted p-3">
+                <i class="bi bi-inbox me-1"></i>{{ snap.reason if snap and snap.reason
+                   else 'No snapshot has been taken for this dataset yet.' }}
+              </div>
+              {% else %}
+              <p class="small text-muted mb-2">
+                Restoring replaces the dataset currently in use. The current file is
+                saved as a new backup first, so a restore can itself be undone.
+                {% if snap.status_follows_restore %}
+                The status above will change to <strong>Ready to Retrain</strong> if the
+                restored file differs from the one the model was trained on.
+                {% else %}
+                {# weather has no TRACK_OF entry, so dataset_matches_model() returns
+                   None and the badge cannot react. Never promise otherwise. #}
+                This dataset feeds analytics only, so its status badge does not change.
+                {% endif %}
+              </p>
+              <ul class="ds-snap-list list-unstyled mb-0">
+                {% for sn in snap.snapshots %}
+                <li class="ds-snap{% if loop.index > snap.default_visible %} ds-snap-extra d-none{% endif %}">
+                  <form method="POST"
+                        action="{{ url_for('admin.dataset_restore', key=d.key) }}"
+                        class="d-flex align-items-center gap-2 js-restore-form"
+                        data-label="{{ d.label }}"
+                        data-when="{{ sn.taken_at }}"
+                        data-size="{{ sn.size_kb }}"
+                        data-file="{{ sn.filename }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="snapshot" value="{{ sn.filename }}">
+                    <div class="flex-grow-1 small">
+                      <span class="ds-snap-when">{{ sn.taken_at }}</span>
+                      {# Several mutations can land in the same second; the
+                         sequence marker and the size are what tell those rows
+                         apart, here and in the confirm dialog. #}
+                      {% if sn.sequence %}<span class="badge bg-light text-dark border ms-1">#{{ sn.sequence }}</span>{% endif %}
+                      <span class="text-muted">&nbsp;&middot;&nbsp;{{ sn.size_kb }} KB</span>
+                      {% if sn.is_live_copy %}
+                      <span class="badge bg-success-subtle text-success border border-success ms-1"
+                            title="This backup is byte-identical to the dataset currently in use.">in use</span>
+                      {% endif %}
+                    </div>
+                    <button type="submit" class="btn btn-outline-warning btn-sm">
+                      <span data-i18n="ds-restore-btn">Restore</span>
+                    </button>
+                  </form>
+                </li>
+                {% endfor %}
+              </ul>
+              {% if snap.count > snap.default_visible %}
+              <button type="button" class="btn btn-link btn-sm px-0 js-snap-more"
+                      data-target="restore-{{ d.key }}"
+                      data-more="Show all {{ snap.count }}"
+                      data-less="Show fewer">Show all {{ snap.count }}</button>
+              {% endif %}
+              {% endif %}
+            </div>
+          </div>
+
           <!-- Actions: the workflow action first, then record work and export. -->
           <div class="d-flex flex-wrap gap-2">
             <button class="btn btn-warning btn-sm fw-semibold ds-import-btn"

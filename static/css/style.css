@@ -1236,6 +1236,20 @@ summary:focus-visible,
 }
 .ds-pipe-foot code { font-size: var(--fs-xs); color: var(--text-muted); }
 
+/* ---- Restore from backup (dataset card) ---- */
+.ds-restore-empty {
+  border: 1px dashed var(--border); border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+}
+.ds-snap-list {
+  max-height: 21rem; overflow-y: auto;
+  border: 1px solid var(--border); border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+}
+.ds-snap { padding: var(--space-2) var(--space-3); }
+.ds-snap:not(:last-child) { border-bottom: 1px dashed var(--border); }
+.ds-snap-when { font-variant-numeric: tabular-nums; }
+
 /* Single next-step CTA on a dataset card (reuses .next-action tokens). */
 .ds-next { display: flex; }
 a.ds-next:hover { filter: brightness(0.97); }

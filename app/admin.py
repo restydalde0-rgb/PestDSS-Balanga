@@ -16,6 +16,7 @@ from flask import (Blueprint, abort, flash, g, jsonify, redirect,
 from werkzeug.security import generate_password_hash
 from werkzeug.utils import secure_filename
 
+from app import dataset_restore as dr
 from app import datasets as ds
 from app.db import DB_PATH, get_db, log_action
 
@@ -234,10 +235,16 @@ def datasets_page():
     # (ds.pipeline_stages re-reads the stored summary; it computes nothing new
     # and writes nothing). Attached here rather than inside get_meta() so every
     # other consumer of the meta dict is untouched.
+    # `snapshots` is the per-dataset backup listing (read-only; it only reads
+    # backups/datasets/<key>/ and never writes). Keyed by dataset so a folder
+    # that cannot be read reports itself unavailable without affecting the
+    # other cards -- the shape forecast_active.comparison_summary() uses.
+    snaps = dr.all_snapshots()
     return render_template(
         'admin_datasets.html',
         datasets=[dict(m, stages=ds.pipeline_stages(m),
-                       summary_current=ds.summary_describes_current_file(m))
+                       summary_current=ds.summary_describes_current_file(m),
+                       snapshots=snaps.get(m['key']))
                   for m in ds.all_meta()])
 
 
@@ -340,6 +347,28 @@ def dataset_row_delete(key, rid):
     flash(f'Record #{rid + 1} deleted. A backup was saved ({bak}).', 'success')
     return redirect(url_for('admin.dataset_view', key=key,
                             page=request.args.get('page', 1)))
+
+
+@admin.route('/datasets/<key>/restore', methods=['POST'])
+def dataset_restore(key):
+    """Restore one snapshot over the live dataset file.
+
+    Admin-only via the blueprint's before_request guard (_require_admin), like
+    every other route here -- no decorator. The heavy lifting, including taking
+    a backup of the CURRENT file first so this is undoable, lives in
+    app/dataset_restore.py.
+    """
+    _dataset_or_404(key)
+    name = (request.form.get('snapshot') or '').strip()
+    ok, message = dr.restore(key, name)
+    if not ok:
+        log_action('Dataset Restore', target=key, status='Failed',
+                   details=f'snapshot={name or "(none)"}: {message}')
+        flash(message, 'danger')
+        return redirect(url_for('admin.datasets_page'))
+    log_action('Dataset Restore', target=key, details=f'snapshot={name}')
+    flash(message, 'success')
+    return redirect(url_for('admin.datasets_page'))
 
 
 @admin.route('/datasets/<key>/import', methods=['POST'])
