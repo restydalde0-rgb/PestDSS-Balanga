@@ -240,8 +240,20 @@ def datasets_page():
     # that cannot be read reports itself unavailable without affecting the
     # other cards -- the shape forecast_active.comparison_summary() uses.
     snaps = dr.all_snapshots()
+    # One-click-undo banner after a removal. Both values are validated before
+    # they reach the template: an unknown key or a snapshot that is not a real
+    # snapshot for that dataset renders no banner at all.
+    removed_key = request.args.get('removed')
+    removed_snap = request.args.get('snapshot')
+    if (removed_key not in ds.DATASETS
+            or dr.snapshot_path(removed_key, removed_snap) is None):
+        removed_key = removed_snap = None
     return render_template(
         'admin_datasets.html',
+        removed_key=removed_key,
+        removed_snapshot=removed_snap,
+        removed_label=(ds.DATASETS[removed_key]['label']
+                       if removed_key else None),
         datasets=[dict(m, stages=ds.pipeline_stages(m),
                        summary_current=ds.summary_describes_current_file(m),
                        snapshots=snaps.get(m['key']))
@@ -369,6 +381,38 @@ def dataset_restore(key):
     log_action('Dataset Restore', target=key, details=f'snapshot={name}')
     flash(message, 'success')
     return redirect(url_for('admin.datasets_page'))
+
+
+@admin.route('/datasets/<key>/remove', methods=['POST'])
+def dataset_remove(key):
+    """Remove the live dataset file, after snapshotting it.
+
+    Admin-only via the blueprint's before_request guard, like every other route
+    here. The typed confirmation is enforced server-side as well as in the
+    browser: a POST that does not carry the dataset's exact label is refused, so
+    the guard cannot be bypassed by replaying the request.
+    """
+    meta = _dataset_or_404(key)
+    typed = (request.form.get('confirm_name') or '').strip()
+    if typed.casefold() != meta['label'].casefold():
+        message = (f'Type the dataset name exactly ("{meta["label"]}") to '
+                   f'confirm removal. Nothing was changed.')
+        log_action('Dataset Removed', target=key, status='Failed',
+                   details=f'confirmation mismatch: {typed!r}')
+        flash(message, 'danger')
+        return redirect(url_for('admin.datasets_page'))
+
+    ok, message, snapshot = dr.remove(key)
+    if not ok:
+        log_action('Dataset Removed', target=key, status='Failed',
+                   details=message)
+        flash(message, 'danger')
+        return redirect(url_for('admin.datasets_page'))
+    log_action('Dataset Removed', target=key, details=f'snapshot={snapshot}')
+    flash(message, 'warning')
+    # The banner offers one-click restore of the snapshot just taken.
+    return redirect(url_for('admin.datasets_page',
+                            removed=key, snapshot=snapshot))
 
 
 @admin.route('/datasets/<key>/import', methods=['POST'])

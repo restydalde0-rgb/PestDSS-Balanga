@@ -19,6 +19,29 @@
 
   {{ workflow_map('data') }}
 
+  <!-- ── Post-removal undo banner ────────────────────────────────────────────
+       Rendered only when admin.datasets_page validated BOTH the dataset key and
+       that the named snapshot really is a snapshot of it, so a hand-edited query
+       string cannot make this offer to restore something else. -->
+  {% if removed_key and removed_snapshot %}
+  <div class="alert alert-warning d-flex flex-wrap align-items-center gap-2 mb-4" role="alert">
+    <i class="bi bi-trash3 me-1"></i>
+    <div class="flex-grow-1">
+      <strong>{{ removed_label }} was removed.</strong>
+      A snapshot was saved first, so nothing is lost &mdash; restore it to put the
+      dataset straight back.
+      <div class="small text-muted"><code>{{ removed_snapshot }}</code></div>
+    </div>
+    <form method="POST" action="{{ url_for('admin.dataset_restore', key=removed_key) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="snapshot" value="{{ removed_snapshot }}">
+      <button type="submit" class="btn btn-warning btn-sm fw-semibold">
+        <i class="bi bi-arrow-counterclockwise me-1"></i>Restore it now
+      </button>
+    </form>
+  </div>
+  {% endif %}
+
   <div class="dss-advisory mb-4 fade-rise-2">
     <i class="bi bi-shield-check me-2"></i>
     <span data-i18n="ds-advisory">
@@ -182,6 +205,23 @@
           </div>
           {% endif %}
 
+          <!-- ── Removed state ───────────────────────────────────────────────
+               The card stays on the page: a removed dataset is a state to act on,
+               not something to hide. dataset_status() reports 'Removed' only when
+               the file is absent AND a removal was recorded, so a file that
+               vanished some other way still reads 'Validation Failed'. -->
+          {% if d.status == 'Removed' %}
+          <div class="alert alert-danger py-2 px-3 small mb-3" role="alert">
+            <i class="bi bi-trash3 me-1"></i>
+            <strong>This dataset was removed</strong>
+            {% if d.removed_at %}<span class="text-muted">&middot; {{ d.removed_at }}</span>{% endif %}
+            <div class="mt-1">
+              A snapshot was saved first{% if d.removed_snapshot %} (<code>{{ d.removed_snapshot }}</code>){% endif %}.
+              Restore it below, or import a new CSV.
+            </div>
+          </div>
+          {% endif %}
+
           <!-- ── Restore from backup ─────────────────────────────────────────
                Lists the snapshots datasets.backup() already writes before every
                mutation. Read-only until the admin submits: the POST goes to
@@ -192,9 +232,12 @@
                time the snapshot was taken. -->
           {% set snap = d.snapshots %}
           <div class="ds-restore mb-3">
-            <button class="btn btn-outline-secondary btn-sm w-100 d-flex justify-content-between align-items-center collapsed disclose-btn"
+            {% set is_removed = d.status == 'Removed' %}
+            <button class="btn btn-sm w-100 d-flex justify-content-between align-items-center disclose-btn
+                           {{ 'btn-warning fw-semibold' if is_removed else 'btn-outline-secondary collapsed' }}"
                     type="button" data-bs-toggle="collapse"
-                    data-bs-target="#restore-{{ d.key }}" aria-expanded="false">
+                    data-bs-target="#restore-{{ d.key }}"
+                    aria-expanded="{{ 'true' if is_removed else 'false' }}">
               <span class="fw-semibold">
                 <i class="bi bi-clock-history me-1"></i><span data-i18n="ds-restore-title">Restore from backup</span>
                 <span class="fw-normal text-muted">&mdash; {{ snap.state if snap else 'No backups yet' }}</span>
@@ -202,7 +245,7 @@
               <i class="bi bi-chevron-down tf-chevron"></i>
             </button>
 
-            <div class="collapse mt-2" id="restore-{{ d.key }}">
+            <div class="collapse mt-2{{ ' show' if is_removed else '' }}" id="restore-{{ d.key }}">
               {% if not snap or not snap.available %}
               {# Mango and Eggplant have no backup folder at all -- the ordinary
                  case, stated plainly rather than rendered as an empty list. #}
@@ -212,8 +255,13 @@
               </div>
               {% else %}
               <p class="small text-muted mb-2">
+                {% if is_removed %}
+                This dataset was removed, so restoring puts a snapshot back in place
+                as the file the system reads.
+                {% else %}
                 Restoring replaces the dataset currently in use. The current file is
                 saved as a new backup first, so a restore can itself be undone.
+                {% endif %}
                 {% if snap.status_follows_restore %}
                 The status above will change to <strong>Ready to Retrain</strong> if the
                 restored file differs from the one the model was trained on.
@@ -264,7 +312,10 @@
             </div>
           </div>
 
-          <!-- Actions: the workflow action first, then record work and export. -->
+          <!-- Actions: the workflow action first, then record work and export.
+               With no file on disk there is nothing to view or export, so those
+               two are omitted rather than left to 404. Import stays available:
+               re-importing is a legitimate way back from a removal. -->
           <div class="d-flex flex-wrap gap-2">
             <button class="btn btn-warning btn-sm fw-semibold ds-import-btn"
                     data-key="{{ d.key }}" data-label="{{ d.label }}"
@@ -272,12 +323,20 @@
                     data-columns="{{ d.columns }}">
               <i class="bi bi-upload me-1"></i><span data-i18n="ds-btn-import">Import Dataset</span>
             </button>
+            {% if d.exists %}
             <a href="{{ url_for('admin.dataset_view', key=d.key) }}" class="btn btn-outline-success btn-sm">
               <i class="bi bi-table me-1"></i><span data-i18n="ds-btn-view">View / Edit Records</span>
             </a>
             <a href="{{ url_for('admin.dataset_export', key=d.key) }}" class="btn btn-outline-success btn-sm">
               <i class="bi bi-download me-1"></i><span data-i18n="ds-btn-export">Export CSV</span>
             </a>
+            <button type="button" class="btn btn-outline-danger btn-sm ms-auto ds-remove-btn"
+                    data-key="{{ d.key }}" data-label="{{ d.label }}"
+                    data-records="{{ d.records }}"
+                    data-snapshots="{{ d.snapshots.count if d.snapshots else 0 }}">
+              <i class="bi bi-trash3 me-1"></i><span data-i18n="ds-btn-remove">Remove Dataset</span>
+            </button>
+            {% endif %}
           </div>
 
           <!-- ── Cross-navigation: read-only analysis of this dataset. Kept as
@@ -297,6 +356,55 @@
       </div>
     </div>
     {% endfor %}
+  </div>
+</div>
+
+<!-- ── Remove Dataset modal (shared; context filled in by JS) ─────────────
+     Destructive, so it asks the administrator to TYPE the dataset name rather
+     than click once. The same check runs server-side in admin.dataset_remove:
+     a POST without the exact label is refused, so the guard is not merely a
+     browser-side courtesy. -->
+<div class="modal fade" id="removeModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-0 shadow">
+      <form method="POST" id="removeForm">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="modal-header">
+          <h5 class="modal-title text-danger">
+            <i class="bi bi-trash3 me-2"></i>Remove <span id="removeLabel">dataset</span>?
+          </h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body">
+          <div class="alert alert-warning py-2 px-3 small" role="alert">
+            <i class="bi bi-shield-check me-1"></i>
+            <strong>A snapshot is saved first.</strong>
+            The dataset can be restored afterwards from
+            <em>Restore from backup</em> on this card, or from the banner shown
+            right after removal.
+          </div>
+          <p class="small mb-2" id="removeContext"></p>
+          <p class="small mb-2">
+            This deletes the dataset file the system reads. Pages that use it will
+            say so plainly instead of showing figures. No model is deleted or
+            retrained, and no other dataset is affected.
+          </p>
+          <label class="form-label small fw-semibold mb-1" for="removeConfirm">
+            Type <code id="removeExpect"></code> to confirm
+          </label>
+          <input type="text" class="form-control form-control-sm" id="removeConfirm"
+                 name="confirm_name" autocomplete="off" spellcheck="false"
+                 placeholder="Dataset name">
+          <div class="form-text" id="removeHint">The name must match exactly.</div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-danger btn-sm fw-semibold" id="removeSubmit" disabled>
+            <i class="bi bi-trash3 me-1"></i>Remove dataset
+          </button>
+        </div>
+      </form>
+    </div>
   </div>
 </div>
 

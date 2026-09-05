@@ -142,6 +142,11 @@ def get_meta(key):
         'import_error': state.get('last_import_error'),
         'import_attempted_at': state.get('last_import_at'),
         'active_file_problem': _active_file_problem(key),
+        # Set only by remove_dataset(); cleared by any successful write back
+        # (restore or import), so a card can never claim to be removed while a
+        # file is present.
+        'removed_at': state.get('removed_at') if not exists else None,
+        'removed_snapshot': state.get('removed_snapshot') if not exists else None,
         'last_summary': state.get('summary'),
         'rejected_file': state.get('rejected_file'),
         'state_updated': state.get('updated_at'),
@@ -189,6 +194,10 @@ _READY_STATE = {
     'Modified':            ('current', 'Records were edited since the last '
                                        'training run.'),
     'Validating':          ('running', 'Processing…'),
+    'Removed':             ('failed',  'This dataset was removed by an '
+                                       'administrator. A snapshot was saved '
+                                       'first — restore it, or import a new '
+                                       'CSV.'),
 }
 
 
@@ -458,7 +467,10 @@ def _write_state(key, status, summary=None):
     # the latest thing that happened to this dataset — clear the banner. The
     # rejected-rows report and the audit log keep the history.
     for stale_key in ('last_import_status', 'last_import_error',
-                      'last_import_at'):
+                      'last_import_at',
+                      # A successful write means a file is present again, so a
+                      # prior removal is history, not the current state.
+                      'removed_at', 'removed_snapshot'):
         state.pop(stale_key, None)
     if summary is not None:
         state['summary'] = summary
@@ -526,9 +538,16 @@ def dataset_status(key):
         mismatch → 'Ready to Retrain'; unknown (no fingerprint recorded) → fall
         back to the recorded edit state so we never cry wolf on a fresh install.
     """
-    if _active_file_problem(key):
-        return 'Validation Failed'
     state = read_state(key)
+    if _active_file_problem(key):
+        # A file that is missing BECAUSE an administrator removed it is a
+        # different fact from one that is corrupt or off-contract. Both are
+        # unusable, but only one is a failure, and the card offers a different
+        # way back (restore the snapshot vs. import a valid CSV). A file that
+        # vanished without a recorded removal still reads 'Validation Failed'.
+        if state.get('removed_at') and not os.path.exists(DATASETS[key]['path']):
+            return 'Removed'
+        return 'Validation Failed'
     last = state.get('last_status')
     if last == 'Validation Failed':
         # Legacy state file written before the import/active split. The active

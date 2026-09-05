@@ -87,6 +87,7 @@ var TRANSLATIONS = {
     // ── Restore from backup (snapshots datasets.backup() already writes) ──
     'ds-restore-title':'Restore from backup',
     'ds-restore-btn':  'Restore',
+    'ds-btn-remove':   'Remove Dataset',
     // ── Import Dataset (one action; the pipeline behind it is automatic) ────
     'ds-btn-import':   'Import Dataset',
     'ds-import-title': 'Import Dataset',
@@ -805,6 +806,7 @@ var TRANSLATIONS = {
     // ── Pagbalik mula sa backup ─────────────────────────────────────────
     'ds-restore-title':'Ibalik mula sa backup',
     'ds-restore-btn':  'Ibalik',
+    'ds-btn-remove':   'Alisin ang Dataset',
     // ── Import Dataset (isang aksyon; awtomatiko ang pipeline sa likod nito) ──
     'ds-btn-import':   'Mag-import ng Dataset',
     'ds-import-title': 'Mag-import ng Dataset',

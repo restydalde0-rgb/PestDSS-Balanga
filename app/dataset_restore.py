@@ -42,6 +42,7 @@ weather entry, so ``dataset_matches_model('weather')`` returns None and its
 badge does NOT change. ``status_follows_restore(key)`` reports that honestly so
 the UI never promises a badge change it cannot deliver.
 """
+import json
 import os
 import re
 from datetime import datetime
@@ -253,32 +254,132 @@ def restore(key, filename):
                        'removed since the page was loaded.')
 
     live = ds.DATASETS[key]['path']
-    if not os.path.isfile(live):
-        return False, ('The dataset file currently in use is missing, so it '
-                       'cannot be backed up before restoring. Import a valid '
-                       'CSV first.')
 
     # 2. The current file becomes a snapshot of its own BEFORE anything is
     #    overwritten -- this is what makes a restore undoable.
-    try:
-        safety = ds.backup(key)
-    except OSError as exc:
-        return False, f'Could not back up the current dataset ({exc}). Nothing was changed.'
+    #
+    #    When the dataset was REMOVED there is no current file to snapshot, and
+    #    nothing would be lost by overwriting nothing. Restoring must still work
+    #    in that state: it is the documented way back from a removal, and the
+    #    removal already took its own snapshot. `safety` stays None so the
+    #    message does not promise an undo that was never created.
+    safety = None
+    if os.path.isfile(live):
+        try:
+            safety = ds.backup(key)
+        except OSError as exc:
+            return False, (f'Could not back up the current dataset ({exc}). '
+                           f'Nothing was changed.')
 
     name = os.path.basename(src)
     try:
+        os.makedirs(os.path.dirname(live), exist_ok=True)
         ds._restore_active(key, name)
         # 4. Integrity: the live file must now be byte-identical to the snapshot.
         if _sha256(live) != _sha256(src):
             raise OSError('the restored file does not match the backup')
     except OSError as exc:
+        if safety:
+            try:
+                ds._restore_active(key, safety)              # put it back
+            except OSError:
+                pass
+            return False, (f'Restore failed ({exc}). The dataset in use was put '
+                           f'back from {safety}.')
+        # Nothing was in place to put back; leave no half-written file behind.
         try:
-            ds._restore_active(key, safety)                  # put it back
+            if os.path.isfile(live):
+                os.remove(live)
         except OSError:
             pass
-        return False, (f'Restore failed ({exc}). The dataset in use was put '
-                       f'back from {safety}.')
+        return False, f'Restore failed ({exc}). The dataset is still absent.'
 
+    _clear_removed(key)
     ds._invalidate_caches()
-    return True, (f'Restored {name}. The previous dataset was saved as '
-                  f'{safety}, so this can be undone.')
+    if safety:
+        return True, (f'Restored {name}. The previous dataset was saved as '
+                      f'{safety}, so this can be undone.')
+    return True, (f'Restored {name}. The dataset is in use again.')
+
+
+# ── Removal ───────────────────────────────────────────────────────────────────
+
+def _clear_removed(key):
+    """Drop the removal record once a file is present again.
+
+    ``get_meta`` and ``dataset_status`` both re-check the file on disk, so a
+    stale record cannot make a present dataset read as removed. Clearing it
+    keeps the state file honest rather than relying on that guard.
+    """
+    state = ds.read_state(key)
+    if not (state.get('removed_at') or state.get('removed_snapshot')):
+        return
+    state.pop('removed_at', None)
+    state.pop('removed_snapshot', None)
+    try:
+        os.makedirs(ds.STATE_DIR, exist_ok=True)
+        with open(ds._state_path(key), 'w', encoding='utf-8') as f:
+            json.dump(state, f, indent=2)
+    except OSError:
+        pass                    # cosmetic only -- the on-disk check still rules
+
+
+def _mark_removed(key, snapshot):
+    """Record that this dataset was removed deliberately, and which snapshot
+    holds its contents. This is what separates 'Removed' from the
+    'Validation Failed' a corrupt or externally-deleted file produces."""
+    state = ds.read_state(key)
+    state['removed_at'] = datetime.now().strftime('%b %d, %Y %I:%M %p')
+    state['removed_snapshot'] = snapshot
+    os.makedirs(ds.STATE_DIR, exist_ok=True)
+    with open(ds._state_path(key), 'w', encoding='utf-8') as f:
+        json.dump(state, f, indent=2)
+
+
+def remove(key):
+    """Delete the live dataset file, snapshotting it first. Returns
+    (ok, message, snapshot_name).
+
+    A removal is a restore in reverse and uses the same machinery: the current
+    file is snapshotted with ``datasets.backup()`` -- the identical call the
+    four existing mutators make -- so the dataset is recoverable through the
+    Restore control that already exists. Mango and Eggplant have no snapshots
+    today, so removal creates their first one; there is deliberately no path
+    that deletes a dataset without leaving a copy behind.
+
+    Only the CSV is deleted. No model, no prepared output, no database row and
+    no other dataset is touched.
+    """
+    if key not in ds.DATASETS:
+        return False, 'Unknown dataset.', None
+
+    live = ds.DATASETS[key]['path']
+    if not os.path.isfile(live):
+        return False, 'That dataset file is already absent.', None
+
+    try:
+        snapshot = ds.backup(key)
+    except OSError as exc:
+        return False, (f'Could not snapshot the dataset before removing it '
+                       f'({exc}). Nothing was changed.'), None
+
+    # Verify the snapshot really holds the bytes BEFORE deleting the original --
+    # the same integrity check restore makes, applied in the direction where
+    # getting it wrong is unrecoverable.
+    saved = os.path.join(snapshot_dir(key), snapshot)
+    try:
+        if _sha256(saved) != _sha256(live):
+            raise OSError('the snapshot does not match the dataset')
+    except OSError as exc:
+        return False, (f'The safety snapshot could not be verified ({exc}). '
+                       f'The dataset was NOT removed.'), None
+
+    try:
+        os.remove(live)
+    except OSError as exc:
+        return False, f'Could not remove the dataset file ({exc}).', None
+
+    _mark_removed(key, snapshot)
+    ds._invalidate_caches()
+    return True, (f'{ds.DATASETS[key]["label"]} was removed. A snapshot was '
+                  f'saved as {snapshot}, so it can be restored.'), snapshot
