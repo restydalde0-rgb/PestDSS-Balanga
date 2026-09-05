@@ -106,22 +106,29 @@ def get_active_package(crop, horizon=None):
     except (OSError, ValueError):
         return None
 
+    from src import forecasting as F
     current_fp = _dataset_fingerprint(track)
-    stale = bool(current_fp and row.get('dataset_fingerprint')
-                 and current_fp != row['dataset_fingerprint'])
+    match = F.dataset_match_state(current_fp, row.get('dataset_fingerprint'))
 
-    built = _build(row, payload, current_fp, stale)
+    built = _build(row, payload, current_fp, match)
     with _lock:
         _cache[crop] = {'key': key, 'payload': built}
     return _slice(built, horizon)
 
 
-def _build(row, payload, current_fp, stale):
-    """Shape the stored artifact into what the page needs."""
+def _build(row, payload, current_fp, match):
+    """Shape the stored artifact into what the page needs.
+
+    ``match`` is a forecasting.DATASET_MATCH_* tri-state. ``stale`` stays a
+    boolean for the templates and JS that already consume it, but it is now
+    "not confirmed current" rather than "confirmed different": an unverified
+    fingerprint warns instead of silently reading as Current.
+    """
     from src import forecasting as F
     fc = payload.get('forecast') or {}
     facts = payload.get('facts') or {}
     prov = payload.get('provenance') or {}
+    stale = match != F.DATASET_MATCH_CURRENT
     return {
         'available': True,
         'source': 'approved_package',
@@ -142,13 +149,19 @@ def _build(row, payload, current_fp, stale):
         'dataset_file': row.get('dataset_file'),
         'dataset_fingerprint': row.get('dataset_fingerprint'),
         'current_fingerprint': current_fp,
-        'dataset_status': 'Stale' if stale else 'Current',
+        'dataset_match': match,
+        'dataset_status': F.DATASET_MATCH_LABEL[match],
         'stale': stale,
         'stale_notice': (
             'Dataset updated — forecast revalidation required. Historical charts '
             'use the latest dataset. The statistical projection below was '
             'generated using the previous approved forecast version.'
-            if stale else None),
+            if match == F.DATASET_MATCH_CHANGED else
+            'Dataset unavailable — the managed dataset backing this forecast '
+            'could not be read, so it cannot be confirmed as the one this '
+            'forecast was approved against. The projection below still comes '
+            'from the last approved forecast version.'
+            if match == F.DATASET_MATCH_UNVERIFIED else None),
 
         # Validation strip
         'backtest_folds': row.get('n_valid_folds'),
@@ -327,7 +340,8 @@ def comparison_summary(horizon=12):
             'crop': crop,
             'track': track,
             'available': True,
-            'state': 'Needs Revalidation' if pkg.get('stale') else 'Active',
+            'state': F.DATASET_MATCH_STATE.get(
+                pkg.get('dataset_match'), 'Dataset Unverified'),
             'method': pkg.get('method_label') or pkg.get('method'),
             'version_label': pkg.get('version_label'),
             'view_horizon': pkg.get('view_horizon'),
@@ -359,13 +373,12 @@ def active_summary():
             out[crop] = {'available': False, 'state': 'No Approved Forecast'}
             continue
         current_fp = _dataset_fingerprint(track)
+        match = F.dataset_match_state(current_fp, row.get('dataset_fingerprint'))
         out[crop] = {
             'available': True,
             'version_label': row['version_label'],
             'method': row['champion_method'],
-            'state': ('Needs Revalidation'
-                      if (current_fp and row.get('dataset_fingerprint')
-                          and current_fp != row['dataset_fingerprint'])
-                      else 'Active'),
+            'dataset_match': match,
+            'state': F.DATASET_MATCH_STATE[match],
         }
     return out

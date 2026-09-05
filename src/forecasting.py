@@ -64,6 +64,53 @@ TRACK_DATASET = {
 
 CROP_TRACK = {crop: track for track, crop in FORECAST_TRACKS.items()}
 
+#: Result of comparing the dataset fingerprint recorded on a forecast version
+#: against the managed dataset as it stands right now.
+#:
+#:   'current'    both fingerprints are known and identical
+#:   'changed'    both are known and differ
+#:   'unverified' at least one side is unknown, so NO comparison was possible
+#:
+#: 'unverified' exists because a missing or unreadable dataset makes
+#: ``app.datasets.fingerprint()`` return None. Folding that None into "matches"
+#: would let a vanished dataset relabel an archived forecast as Current/Active —
+#: missing data must never increase the confidence the system reports. The
+#: vocabulary deliberately mirrors ``app.model_restore.version_dataset_state``,
+#: which already solved this for the classifier version history.
+DATASET_MATCH_CURRENT    = 'current'
+DATASET_MATCH_CHANGED    = 'changed'
+DATASET_MATCH_UNVERIFIED = 'unverified'
+
+DATASET_MATCH_LABEL = {
+    DATASET_MATCH_CURRENT:    'Current',
+    DATASET_MATCH_CHANGED:    'Stale',
+    DATASET_MATCH_UNVERIFIED: 'Unverified',
+}
+
+#: Lifecycle state an ACTIVE forecast version reports for each match state.
+#: Shared here so app/forecast_active.py (public read path, which must not
+#: import the job machinery in app/forecast_ops.py) and app/forecast_ops.py
+#: cannot drift. Only DATASET_MATCH_CURRENT may ever yield 'Active'.
+DATASET_MATCH_STATE = {
+    DATASET_MATCH_CURRENT:    'Active',
+    DATASET_MATCH_CHANGED:    'Needs Revalidation',
+    DATASET_MATCH_UNVERIFIED: 'Dataset Unverified',
+}
+
+
+def dataset_match_state(current_fp, stored_fp):
+    """Tri-state comparison of two dataset fingerprints. Never raises.
+
+    Pure: takes the two fingerprints already in hand and returns one of the
+    DATASET_MATCH_* constants. Every forecast call site routes through this so
+    the public read path, the admin lifecycle state and the review sections
+    cannot drift apart in how they treat an unknown fingerprint.
+    """
+    if not current_fp or not stored_fp:
+        return DATASET_MATCH_UNVERIFIED
+    return (DATASET_MATCH_CURRENT if current_fp == stored_fp
+            else DATASET_MATCH_CHANGED)
+
 #: Data-composition views. 'real' exists so the UI can honestly refuse to
 #: forecast from field-confirmed anchors alone rather than pretending.
 COMPOSITIONS = ('all', 'generated', 'real')
