@@ -1183,7 +1183,6 @@ def analytics_view():
     # prediction history from predictions.db. No model is touched; nothing is
     # fabricated — barangays without records are simply absent from the history.
     crop_records      = analytics.build_crop_records()
-    crop_provenance   = analytics.crop_provenance()
     gis_barangays     = _load_gis_barangay_names()
     barangay_history  = _barangay_prediction_history()
 
@@ -1198,20 +1197,16 @@ def analytics_view():
     return render_template(
         'analytics.html',
         available=data.get('available', False),
-        cards=data.get('cards', {}),
         meta=data.get('meta', {}),
         provenance=data.get('provenance', {}),
         executive=executive,
         historical=data.get('historical', {}),
         monthly=data.get('monthly', {}),
         seasonal=data.get('seasonal', {}),
-        frequency=data.get('frequency', {}),
-        heatmap=data.get('heatmap', {}),
         lr_forecast=data.get('lr_forecast', {}),
         sarima_forecast=data.get('sarima_forecast', {}),
         dt_outlook=dt_outlook,
         crop_records=crop_records,
-        crop_provenance=crop_provenance,
         gis_barangays=gis_barangays,
         barangay_history=barangay_history,
         # Central Crop → Outbreak Type → Specific taxonomy (single source for the

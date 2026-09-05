@@ -10,6 +10,27 @@
     counts across crop datasets. A macro keeps the wording byte-identical in
     every place it appears. `scroll_to` is read by analytics_dashboard.js, which
     applies the crop filter and then smooth-scrolls back to this section. -#}
+{#- ── "Rice dataset unavailable" panel ─────────────────────────────────────────
+    Rendered IN PLACE of a section that genuinely cannot be produced without the
+    prepared Rice dataset (data/processed/features.csv). Only two panels on this
+    page are Rice-fed: the System-Wide Outlook and the Rice dataset-composition
+    panel. Everything else on the page is filled client-side per crop, so a
+    missing Rice dataset must degrade THOSE TWO PANELS ONLY — never the whole
+    page. Mirrors the per-crop shape used by
+    app/forecast_active.py::comparison_summary(), which reports one crop as
+    {'available': False, 'state': ...} instead of collapsing the structure.
+    Styling matches the page-level card this replaced. -#}
+{% macro rice_unavailable(what) -%}
+  <div class="card border-0 shadow-sm mb-4">
+    <div class="card-body text-center py-5 text-muted">
+      <i class="bi bi-inbox fs-1 opacity-25 d-block mb-2"></i>
+      {{ what }} is unavailable because the prepared Rice dataset could not be read.
+      An administrator can import it from Admin &rarr; Dataset Management.
+      <div class="small mt-2">The other crops on this page are unaffected.</div>
+    </div>
+  </div>
+{%- endmacro %}
+
 {% macro crop_required(el_id, scroll_to) -%}
   <div class="card crop-required-card shadow-sm mb-4 d-none" id="{{ el_id }}">
     <div class="card-body">
@@ -337,15 +358,15 @@
     </div>
   </div>
 
-  {% if not available %}
-  <div class="card border-0 shadow-sm">
-    <div class="card-body text-center py-5 text-muted">
-      <i class="bi bi-inbox fs-1 opacity-25 d-block mb-2"></i>
-      The prepared Rice dataset is unavailable, so there is nothing to chart yet.
-      An administrator can import it from Admin → Dataset Management.
-    </div>
-  </div>
-  {% else %}
+  {#- The page-level availability gate was REMOVED here. It tested one boolean
+      derived from the Rice dataset alone (analytics.build_all -> "available")
+      but wrapped all three crops' sections, so a missing Rice table collapsed
+      the entire page - GIS, crop filter and the Mango/Eggplant forecast cards
+      included - even though none of those reads a single Rice value. The two
+      panels that genuinely need Rice now carry their own narrow gate and render
+      rice_unavailable() in place. Everything below is filled client-side from
+      the data islands at the end of the file, which were always outside the
+      old gate. -#}
 
   <!-- ══════════════════════════════════════════════════════════════════════════
        INTERACTIVE DECISION-SUPPORT LAYER (client-side; recomputes from filtered
@@ -639,6 +660,8 @@
   </div></div>
 
   <!-- ════════ EXECUTIVE SUMMARY (forecast + dataset composition) ════════ -->
+  {#- Rice-fed: every figure here comes from the Rice modelling table. -#}
+  {% if available %}
   <div class="exec-wrap exec-compact p-3 mb-4">
     <div class="d-flex align-items-center gap-2 mb-3">
       <i class="bi bi-clipboard2-data fs-5"></i>
@@ -801,6 +824,9 @@
     </div><!-- /#annualYearStrip -->
     {% endif %}
   </div>
+  {% else %}
+  {{ rice_unavailable("The System-Wide Outlook") }}
+  {% endif %}
 
   {# ── Legacy static Rice-only (area-based) trend charts — SUPERSEDED by the
        live, all-crop interactive "Historical Patterns" charts near the top of the
@@ -937,8 +963,8 @@
         Both the approved and the exploratory projections estimate <strong>monthly observation
         frequency</strong> (how many pest and disease records tend to occur each month) using only the
         <strong>actual historical observation records</strong> for the crop — the <em>same</em>
-        metric for Rice, Mango and Eggplant. Both continue the timeline after
-        {{ meta.hist_end }} with no gap, to illustrate how the historical seasonal pattern
+        metric for Rice, Mango and Eggplant. Both continue the timeline
+        {% if meta.hist_end %}after {{ meta.hist_end }} {% endif %}with no gap, to illustrate how the historical seasonal pattern
         would repeat — the approved package over its own versioned horizon, and the
         exploratory projection over the horizon you select in that section.
         <strong>No affected-area (hectare) figures are forecast.</strong>
@@ -1346,15 +1372,22 @@
     <div class="collapse mt-3" id="methodBody">
     <div class="fw-semibold mb-2"><i class="bi bi-check2-circle text-success me-1"></i>In plain terms</div>
     <ul class="small text-muted plain-list mb-3">
+      {#- Rice-fed composition counts: gated so the list degrades to an honest
+          statement instead of rendering "  records are real". -#}
+      {% if available %}
       <li><strong>{{ executive.ground_truth_records }} records are real</strong> field observations from the Balanga City
         Agriculture Office{% if executive.real_year_range %} ({{ executive.real_year_range }}){% endif %}.</li>
       <li><strong>{{ executive.synthetic_records }} records were generated by computer</strong> to fill in missing history,
         because very few official records have been digitised so far. They follow realistic Philippine farming seasons and
         never overwrite or contradict the real records.</li>
+      {% else %}
+      <li><strong>The Rice record counts are unavailable</strong> because the prepared Rice dataset could not be read.
+        The Mango and Eggplant sections above are unaffected.</li>
+      {% endif %}
       <li><strong>The weather data is real</strong> — NASA POWER historical observations (2014–2024) for Balanga City
         (temperature, humidity and rainfall), validated against the official PAGASA normals with sub-degree agreement.</li>
-      <li><strong>The two forecasts (through {{ meta.fcast_end_year }}) are demonstration examples.</strong> They continue
-        the timeline after {{ meta.hist_end }} to show what the system can do — not guaranteed predictions.</li>
+      <li><strong>The two forecasts{% if meta.fcast_end_year %} (through {{ meta.fcast_end_year }}){% endif %} are demonstration examples.</strong>
+        {% if meta.hist_end %}They continue the timeline after {{ meta.hist_end }} to show what the system can do{% else %}They show what the system can do{% endif %} — not guaranteed predictions.</li>
       <li><strong>The risk-prediction models were retrained to cover both pests and diseases.</strong> Every outbreak class
         shown (e.g. Rice Bacterial Leaf Blight; Mango Powdery Mildew &amp; Sooty Mold; Eggplant Aphids, Bacterial Wilt,
         Phomopsis Blight &amp; Cercospora Leaf Spot) is a class the models can actually predict — no display-only labels.
@@ -1388,7 +1421,8 @@
         classification model (Decision Tree) is used <strong>exactly as trained — never modified or retrained.</strong>
       </p>
 
-      {% if provenance.has_real %}
+      {#- Rice-fed: composition of the Rice modelling table. -#}
+      {% if available and provenance.has_real %}
       <div class="prov-card mt-3"><div class="p-3">
         <div class="d-flex align-items-center gap-2 mb-2">
           <i class="bi bi-database-check text-primary fs-5"></i>
@@ -1424,12 +1458,12 @@
           the synthetic augmentation ({{ provenance.synth_year_range }}) extends these anchors to enable the charts above.
         </div>
       </div></div>
+      {% elif not available %}
+      {{ rice_unavailable("The Rice dataset-composition panel") }}
       {% endif %}
     </div>
     </div><!-- /#methodBody -->
   </div></div>
-
-  {% endif %}
 </div>
 {% endblock %}
 
