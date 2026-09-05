@@ -18,10 +18,14 @@ IMPORTANT — this is NOT prediction logic.
 
 Why it exists
     The trained schema already contains BOTH pests and diseases:
-      * Rice  — Rice Blast (fungal disease) and Rice Tungro (viral disease)
-                alongside Brown Planthopper / Stem Borer / Leaf Folder (insects).
-      * Mango — Anthracnose (fungal disease) alongside Fruit Fly / Mealybugs.
-      * Eggplant — Fruit Borer (insect; single-class by domain).
+      * Rice  — Rice Blast (fungal disease), Rice Tungro (viral disease) and
+                Bacterial Leaf Blight (bacterial disease) alongside Brown
+                Planthopper / Stem Borer / Leaf Folder (insects).
+      * Mango — Anthracnose, Powdery Mildew and Sooty Mold (fungal diseases)
+                alongside Fruit Fly / Mealybugs (insects).
+      * Eggplant — Bacterial Wilt (bacterial disease), Phomopsis Blight and
+                   Cercospora Leaf Spot (fungal diseases) alongside Fruit
+                   Borer / Aphids (insects).
     The UI previously labelled every output generically as "Pest / Disease"
     without telling the user which it was. This module makes that explicit using
     standard entomology / plant-pathology references (IRRI Rice Knowledge Bank;
@@ -32,8 +36,8 @@ References (organism category — well-established, not project-specific):
     - Rice Tungro : Rice tungro bacilliform + spherical viruses, vectored by the
                     green leafhopper (Nephotettix spp.) — viral disease complex.
     - Anthracnose : Colletotrichum gloeosporioides — fungal disease of mango.
-    - BPH / Stem Borer / Leaf Folder / Fruit Fly / Mealybugs / Fruit Borer —
-      arthropod insect pests.
+    - BPH / Stem Borer / Leaf Folder / Fruit Fly / Mealybugs / Fruit Borer /
+      Aphids — arthropod insect pests.
 """
 
 # Category constants

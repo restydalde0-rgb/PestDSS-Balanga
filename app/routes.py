@@ -373,14 +373,7 @@ def _save_prediction(crop_type, barangay, month, temp, tempmax, tempmin,
 def _load_db_chart_data(barangay_filter='All', crop_filter='All'):
     conn = _get_db()
 
-    clauses, params = [], []
-    if barangay_filter and barangay_filter != 'All':
-        clauses.append('barangay = ?')
-        params.append(barangay_filter)
-    if crop_filter and crop_filter != 'All':
-        clauses.append('crop_type = ?')
-        params.append(crop_filter)
-    where = ('WHERE ' + ' AND '.join(clauses)) if clauses else ''
+    where, params = _dashboard_filter_sql(barangay_filter, crop_filter)
 
     monthly_rows = conn.execute(
         f'SELECT month, COUNT(*) as cnt FROM predictions {where} '
@@ -482,6 +475,61 @@ def load_evaluation():
     return {}
 
 
+_PEST_EXCLUDED_CACHE = {}
+
+
+def pest_training_exclusions() -> dict:
+    """How many prepared Rice rows the PEST model deliberately does not see.
+
+    train_model.train_pest_model() drops every `synthetic_reason ==
+    'climate_coverage'` row: those rows exist to teach the weather->SEVERITY
+    relationship over a wider environmental envelope, and their widened
+    within-month variance would dilute the pest<->season signal. That is the real
+    reason the pest hold-out is smaller than the severity hold-out, and the
+    dashboard states it rather than guessing.
+
+    Read from the prepared dataset and memoised on (mtime, size) so a dashboard
+    render never re-parses an unchanged CSV. Returns empty values if the dataset
+    or the provenance column is absent - the template then omits the sentence
+    instead of printing a stale number.
+    """
+    path = os.path.join(PROCESSED_DIR, 'features.csv')
+    if not os.path.exists(path):
+        return {'available': False}
+    try:
+        st = os.stat(path)
+        key = (st.st_mtime_ns, st.st_size)
+        if _PEST_EXCLUDED_CACHE.get('key') == key:
+            return _PEST_EXCLUDED_CACHE['value']
+        df = pd.read_csv(path, usecols=['synthetic_reason'])
+        excluded = int((df['synthetic_reason'] == 'climate_coverage').sum())
+        value = {'available': excluded > 0,
+                 'excluded_rows': excluded,
+                 'total_rows': int(len(df)),
+                 'pest_rows': int(len(df)) - excluded}
+        _PEST_EXCLUDED_CACHE.update(key=key, value=value)
+        return value
+    except Exception:
+        return {'available': False}
+
+
+def _report_generated_at(filename: str):
+    """Last-modified timestamp of a metric report in models/, or None.
+
+    The reports carry no self-declared generation time, so the file mtime is the
+    only honest render-time answer for "when was this measured". Used to disclose
+    that the Rice and the Mango/Eggplant feature-importance figures come from two
+    separately-generated reports rather than one run.
+    """
+    path = os.path.join(MODELS_DIR, filename)
+    if not os.path.exists(path):
+        return None
+    try:
+        return datetime.fromtimestamp(os.path.getmtime(path))
+    except Exception:
+        return None
+
+
 def load_crop_models():
     """Compact Mango/Eggplant Random Forest metrics for the dashboard, read from
     the evaluation report written by train_crop_rf.py. Returns {} if absent."""
@@ -531,24 +579,70 @@ def _build_pagasa_chart_data() -> dict:
             'max_temp': max_temps, 'min_temp': min_temps}
 
 
-def _barangay_risk_summary() -> dict:
-    """Return the most recent prediction per barangay for risk visualization."""
+def _dashboard_filter_sql(barangay_filter='All', crop_filter='All'):
+    """Build the WHERE fragment + params shared by every dashboard query.
+
+    Single source of truth for the dashboard filter so the tiles, the charts and
+    the Barangay Risk Overview can never disagree about which rows they describe
+    (they previously did: three tiles were filtered, one was global, and the
+    overview ignored the filter entirely)."""
+    clauses, params = [], []
+    if barangay_filter and barangay_filter != 'All':
+        clauses.append('barangay = ?')
+        params.append(barangay_filter)
+    if crop_filter and crop_filter != 'All':
+        clauses.append('crop_type = ?')
+        params.append(crop_filter)
+    where = ('WHERE ' + ' AND '.join(clauses)) if clauses else ''
+    return where, params
+
+
+def _barangay_risk_summary(barangay_filter='All', crop_filter='All') -> dict:
+    """Most recent prediction per barangay WITHIN the active dashboard filter.
+
+    The filter is applied inside the "latest per barangay" subquery, so `latest`
+    means "the latest record that matches the filter" — not the latest overall
+    record, which could belong to another crop and would silently contradict the
+    page header."""
+    where, params = _dashboard_filter_sql(barangay_filter, crop_filter)
     conn = _get_db()
-    rows = conn.execute("""
+    rows = conn.execute(f"""
         SELECT p.barangay, p.crop_type, p.predicted_pest, p.severity, p.created_at
         FROM predictions p
         INNER JOIN (
             SELECT barangay, MAX(id) as max_id
             FROM predictions
+            {where}
             GROUP BY barangay
         ) latest ON p.id = latest.max_id
         ORDER BY p.barangay
-    """).fetchall()
+    """, params).fetchall()
     conn.close()
     result = {}
     for row in rows:
         result[row['barangay']] = dict(row)
     return result
+
+
+def _crop_risk_summary(barangay_filter='All', crop_filter='All') -> dict:
+    """Risk score per crop over the WHOLE filtered set (High=3/Moderate=2/Low=1).
+
+    Previously the Highest-Risk Crop tile was derived from the 10 rows of the
+    `recent` list, so it described the last ten predictions rather than the
+    records the rest of the page is describing."""
+    where, params = _dashboard_filter_sql(barangay_filter, crop_filter)
+    conn = _get_db()
+    rows = conn.execute(
+        f'SELECT crop_type, severity, COUNT(*) AS cnt FROM predictions {where} '
+        f'GROUP BY crop_type, severity', params
+    ).fetchall()
+    conn.close()
+    rank = {'High': 3, 'Moderate': 2, 'Low': 1}
+    scores = {}
+    for row in rows:
+        crop = row['crop_type']
+        scores[crop] = scores.get(crop, 0) + rank.get(row['severity'], 0) * row['cnt']
+    return scores
 
 
 def _norm_bgy(name: str) -> str:
@@ -665,11 +759,18 @@ def _build_outbreak_summary() -> dict:
 
 
 def _build_dashboard_insights(pest_data, sev_data, barangay_risk, recent,
-                              using_training_data) -> dict:
+                              using_training_data, crop_risk=None,
+                              crop_filter='All') -> dict:
     """Compose farmer-oriented, decision-support insights for the dashboard from
     data already loaded by the route (no model calls, no extra DB hits beyond
     what the dashboard view already performs). Everything degrades gracefully
-    when the prediction log is empty (training-data view)."""
+    when the prediction log is empty (training-data view).
+
+    EVERY tile describes the SAME filtered set as the rest of the page:
+    `pest_data`/`sev_data` come from the filtered chart query, `barangay_risk`
+    from the filtered per-barangay query, and `crop_risk` from the filtered
+    per-crop query. Nothing is computed over the whole table, and nothing is
+    computed over the 10-row `recent` preview."""
     # Most active pest = top of the (count-desc) pest distribution.
     pest_labels = (pest_data or {}).get('labels', [])
     most_active_pest = pest_labels[0] if pest_labels else '—'
@@ -691,11 +792,12 @@ def _build_dashboard_insights(pest_data, sev_data, barangay_risk, recent,
             best, hi_bgy, hi_bgy_sev, hi_bgy_pest = (
                 rank.get(sev, 0), bgy, sev, row.get('predicted_pest'))
 
-    # Highest-risk crop = crop with the most High/Moderate recent predictions.
-    crop_score = {}
-    for row in (recent or []):
-        crop_score[row.get('crop_type')] = crop_score.get(row.get('crop_type'), 0) + \
-            rank.get(row.get('severity'), 0)
+    # Highest-risk crop = crop with the highest total risk score across the FULL
+    # filtered set (not the 10-row `recent` preview). When the user has already
+    # pinned a single crop the tile can only echo the filter, so it is suppressed
+    # rather than presented as a finding the page did not establish.
+    crop_score  = dict(crop_risk or {})
+    single_crop = bool(crop_filter and crop_filter != 'All')
     hi_crop = max(crop_score, key=crop_score.get) if crop_score else '—'
 
     if high_n:
@@ -718,6 +820,9 @@ def _build_dashboard_insights(pest_data, sev_data, barangay_risk, recent,
         'highest_risk_bgy_sev':  hi_bgy_sev,
         'highest_risk_bgy_pest': hi_bgy_pest,
         'highest_risk_crop':  hi_crop,
+        # False when a single crop is selected: the tile could only restate
+        # the filter, so the template hides it instead.
+        'show_highest_risk_crop': not single_crop,
         # Executive metrics for the slimmed dashboard (KPI cards replace the
         # standalone severity chart; the high-alert count drives a live KPI).
         'severity_counts':    {'Low': low_n, 'Moderate': mod_n, 'High': high_n},
@@ -1258,6 +1363,20 @@ def dashboard():
 
     eval_data  = load_evaluation()
     crop_models = load_crop_models()
+    # Rows the PEST model is deliberately not trained on (see the "Why Rice
+    # scores lower" note). Derived from the dataset, never hardcoded.
+    pest_exclusions = pest_training_exclusions()
+
+    # Provenance of the metric/feature-importance figures. These are READ from two
+    # separately-generated JSON reports, not recomputed from the live estimators,
+    # so the page discloses which report each crop comes from and when each was
+    # written (mtime - the reports carry no self-declared timestamp).
+    fi_reports = {
+        'Rice': {'file': 'evaluation_results.json',
+                 'generated_at': _report_generated_at('evaluation_results.json')},
+        'crops': {'file': 'crop_models_report.json',
+                  'generated_at': _report_generated_at('crop_models_report.json')},
+    }
     monthly_data, pest_data, sev_data, recent, total_count = _load_db_chart_data(
         barangay_filter, crop_filter
     )
@@ -1295,17 +1414,32 @@ def dashboard():
 
     pagasa_chart_data  = _build_pagasa_chart_data()
     outbreak_summary   = _build_outbreak_summary()
-    barangay_risk      = _barangay_risk_summary()
+    # Every panel below reads the SAME filtered set as the charts above. The
+    # Barangay Risk Overview and the Highest-Risk Barangay / Highest-Risk Crop
+    # tiles used to bypass the filter, so the page could name a barangay or crop
+    # that the header said was not being viewed.
+    barangay_risk      = _barangay_risk_summary(barangay_filter, crop_filter)
+    crop_risk          = _crop_risk_summary(barangay_filter, crop_filter)
     insights           = _build_dashboard_insights(
-        pest_data, sev_data, barangay_risk, recent, using_training_data
+        pest_data, sev_data, barangay_risk, recent, using_training_data,
+        crop_risk=crop_risk, crop_filter=crop_filter
     )
 
     # Barangays that currently have a logged prediction, ordered by risk
     # (High → Moderate → Low) so the worst-affected appears first. Empty
     # barangays are rendered behind a "Show all" toggle in the template.
     barangays_all = get_barangays()
+    # Barangays IN SCOPE for the active filter. A barangay filter narrows the
+    # scope to that one barangay, so the "N of M monitored" badge and the
+    # "not yet monitored" list count against the filtered scope instead of
+    # subtracting a filtered numerator from an unfiltered denominator.
+    if barangay_filter != 'All':
+        barangay_scope = ([b for b in barangays_all if b == barangay_filter]
+                          or [barangay_filter])
+    else:
+        barangay_scope = barangays_all
     _sev_rank = {'High': 3, 'Moderate': 2, 'Low': 1}
-    _with_data = [(b, barangay_risk[b]) for b in barangays_all if b in barangay_risk]
+    _with_data = [(b, barangay_risk[b]) for b in barangay_scope if b in barangay_risk]
     _with_data.sort(key=lambda t: _sev_rank.get(t[1].get('severity'), 0), reverse=True)
     barangay_risk_sorted = [{**risk, 'barangay': b} for b, risk in _with_data]
 
@@ -1313,6 +1447,8 @@ def dashboard():
         'dashboard.html',
         eval_data=eval_data,
         crop_models=crop_models,
+        pest_exclusions=pest_exclusions,
+        fi_reports=fi_reports,
         algo_labels=algo_labels,
         insights=insights,
         monthly_data=json.dumps(monthly_data),
@@ -1323,7 +1459,8 @@ def dashboard():
         recent=recent,
         barangay_filter=barangay_filter,
         crop_filter=crop_filter,
-        barangays=barangays_all,
+        barangays=barangays_all,          # filter dropdown: always the full list
+        barangay_scope=barangay_scope,    # panels: only what the filter covers
         crop_types=CROP_TYPES,
         total_count=total_count,
         using_training_data=using_training_data,
@@ -1331,7 +1468,7 @@ def dashboard():
         outbreak_summary=outbreak_summary,
         barangay_risk=barangay_risk,
         barangay_risk_sorted=barangay_risk_sorted,
-        total_barangays=len(barangays_all),
+        total_barangays=len(barangay_scope),
         outbreak_records_json=json.dumps({
             k: {**v, 'records': v['records']}
             for k, v in OUTBREAK_RECORDS.items()

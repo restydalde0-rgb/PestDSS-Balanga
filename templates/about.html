@@ -185,7 +185,9 @@
                 re-labelling of area.</p>
               <p><strong>Models.</strong> Rice uses a Decision Tree for pest type and a Random Forest for severity. Mango and
                 Eggplant use Random Forests trained on transparent hybrid tables (real weather + expert-rule labels +
-                real anchors); Eggplant pest is single-class (Fruit Borer), so its Random Forest predicts severity.
+                real anchors); Eggplant is multi-class — a pest Random Forest chooses between Fruit Borer,
+                Aphids, Bacterial Wilt, Phomopsis Blight and Cercospora Leaf Spot, and a second Random Forest
+                predicts severity.
                 Mango/Eggplant automatically fall back to a validated rule-based expert system if a model cannot load.</p>
               <p><strong>Trend &amp; Seasonal Pattern Projection.</strong> The Linear-Regression and SARIMA modules on the
                 Analytics page forecast a single, unified metric for every crop — <strong>monthly observation frequency
@@ -251,8 +253,9 @@
                   <strong>Mango</strong> and <strong>Eggplant</strong> Random Forest training sets as real
                   ground-truth rows (<code>is_real=1</code>), alongside expert-rule-labelled rows over real NASA
                   POWER weather. The same records also power the historical <strong>Crop Intelligence</strong>
-                  page. Eggplant pest is single-class (Fruit Borer) by domain, so its Random Forest predicts
-                  <em>severity</em>; the pest label is fixed.
+                  page. Eggplant is multi-class (Fruit Borer, Aphids, Bacterial Wilt, Phomopsis Blight and
+                  Cercospora Leaf Spot), so one Random Forest predicts <em>which</em> outbreak and a second
+                  predicts <em>severity</em>; no label is fixed.
                 </p>
               </div>
             </div>

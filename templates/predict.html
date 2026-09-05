@@ -376,8 +376,11 @@
                       <i class="bi bi-check2-circle me-1"></i><span data-i18n="result-model-confidence">Model confidence</span><span class="help-dot" data-help="model_confidence" aria-label="What is model confidence?">&#9432;</span>:
                       <strong>{{ result.pest_confidence }}%</strong>
                     </div>
-                    {% elif is_eggplant %}
-                    <div class="small text-muted mt-2" data-i18n="result-single-class-note">Single documented class for this crop — the model predicts the risk level.</div>
+                    {% elif result.pest_confidence is none %}
+                    {# Reached only on the rule-based fallback path, which returns no probability.
+                       It is NOT a statement about the number of classes: every crop’s pest model
+                       (Eggplant included) is multi-class. #}
+                    <div class="small text-muted mt-2" data-i18n="result-single-class-note">Produced by the rule-based fallback, which does not report a probability.</div>
                     {% endif %}
                   </div>
                 </div>
