@@ -251,7 +251,7 @@
     var datasets = series.map(function (s, i) {
       var c = crop.govType === 'line' ? palette[i % palette.length] : govColor;
       return {
-        label: (s.pest || 'Area') + ' (HAS)',
+        label: (s.pest || 'Area') + ' (ha)',
         data: (s.records || []).map(function (r) { return r.area_has; }),
         backgroundColor: crop.govType === 'line' ? 'transparent' : c,
         borderColor: c,
@@ -271,11 +271,11 @@
         responsive: true, maintainAspectRatio: false,
         plugins: {
           legend: { display: datasets.length > 1, position: 'top', labels: { boxWidth: 12, font: { size: 11 } } },
-          tooltip: { callbacks: { label: function (c) { return c.dataset.label + ': ' + c.parsed.y + ' HAS'; } } }
+          tooltip: { callbacks: { label: function (c) { return c.dataset.label + ': ' + c.parsed.y + ' ha'; } } }
         },
         scales: {
           x: { grid: { display: false } },
-          y: { beginAtZero: true, title: { display: true, text: 'Hectares affected (HAS)' } }
+          y: { beginAtZero: true, title: { display: true, text: 'Hectares affected (ha)' } }
         }
       }
     });

@@ -3966,3 +3966,148 @@ count meaningless). It self-tests against six fixtures first, and that self-test
 caught a real bug in its own `_CLOSE` table before it was trusted on any file.
 It is a scratchpad tool, not committed. If it should live in the repo, that is a
 separate, deliberate addition.
+
+---
+
+## 35. Dashboard honesty, crop pills, product name, hectares unit (2026-09-07)
+
+## 35.1 Why §34's dashboard disclosure did not fire
+
+§34 added a "some models are not deployed" note to the dashboard's Model
+Performance card. It was placed INSIDE the card, and the card is wrapped in
+`{% if eval_data or crop_models %}`. Removing BOTH tracks deletes both metric
+reports, so the condition went false and the whole card -- note included --
+stopped rendering. The note therefore only ever appeared when exactly ONE track
+was removed.
+
+Confirmed by rendering: with both tracks gone the note was absent and the card
+was absent, which is worse than the shrinking table it was meant to explain. The
+guard is now `eval_data or crop_models or absent_tracks`: the card renders
+whenever there is something to SHOW **or** something to SAY.
+
+## 35.2 Stored predictions are history; the page now says so
+
+At a Glance and the recommendation banner are computed from the stored
+predictions, which are real and stay on the page. What was missing was the
+tense. Three claims asserted currency that the system could no longer support:
+
+* "Most frequent in **current** records"
+* "**Active** High-Risk Alerts"
+* "**Immediate recommendation:** High-risk predictions are present — scout the
+  affected fields now..."
+
+The last is the serious one: it instructs someone to act in the field on model
+output when no model exists. It is not suppressed -- dropping the only line that
+says what to do would leave tiles and no guidance -- it is REPLACED by "No
+current recommendation", which states what the stored records showed, that this
+is history rather than a live assessment, and what to restore.
+
+A single `absent_tracks` / `absent_datasets` pair is computed once above At a
+Glance and reused by the banner, the tiles and the Model Performance card, so
+the page cannot make one surface honest and leave another asserting.
+
+## 35.3 The dataset side
+
+With all four datasets removed the dashboard said nothing at all, while Crop
+Intelligence declared it. New `routes._dataset_removal_states()` uses the same
+`datasets.dataset_status` probe every other surface uses, and the same banner now
+names the removed datasets and states that training and dataset analysis are
+unavailable -- while making clear stored predictions are unaffected, because they
+were produced before the removal.
+
+## 35.4 The invisible crop pills
+
+`templates/dashboard.html` built the badge class by splicing the colour into the
+middle of a utility name::
+
+    bg-{% if Rice %}success{% else %}info text-dark{% endif %}-subtle
+
+For a non-Rice crop that emits `bg-info` and `text-dark-subtle` -- NOT
+`bg-info-subtle` and `text-dark` -- and a later `text-info` then put blue text on
+a solid blue pill. Every crop name except Rice was invisible. The colour is now
+chosen once and each class is built whole (`.crop-pill-*` in style.css), so no
+token can be split again; Mango and Eggplant take the amber and purple already
+used elsewhere on the page.
+
+## 35.5 Product name: PestDSS Balanga
+
+Fifteen occurrences, all of them the PRODUCT name. Genuine geography was left
+alone -- "Balanga City, Bataan" is where the city is, and the thesis title, the
+footer, the study-area row and "common rice pests in Bataan province" all keep
+it.
+
+* Navbar wordmark and onboarding heading -- `templates/base.html`
+* Sign-in wordmark and page title -- `templates/login.html`
+* Page titles -- about, analytics, crop_intelligence, dashboard, eggplant,
+  history, index, predict
+* `static/js/main.js` -- file header, plus `onboarding-title` in BOTH locales
+* `static/js/analytics_dashboard.js` -- file header
+
+Admin page titles read "— Pest DSS" with no place name and were untouched.
+
+## 35.6 Hectares unit: HAS -> ha
+
+No prior catalogue of these locations exists in either document, so the list was
+re-derived rather than trusted. A word-boundary scan (`\bHAS\b`, which cannot
+match the English "has") found 64 occurrences across seven files, all of them the
+unit:
+
+| File | count |
+|---|---|
+| `static/js/main.js` (both locales) | 23 |
+| `templates/eggplant.html` | 16 |
+| `templates/crop_intelligence.html` | 11 |
+| `src/rule_based.py` | 6 |
+| `static/js/crop_intelligence.js` | 3 |
+| `templates/dashboard.html` | 3 |
+| `src/predict.py` | 2 |
+
+All replaced with `ha`. **No data changed** -- these are labels, axis titles and
+advice strings; the government outbreak records themselves are untouched.
+
+## 35.7 Verification
+
+Sandboxed four-state harness (baseline / datasets removed / models removed /
+both), with the 224 stored predictions copied read-only into a throw-away
+database so the tiles and banner carry the same history the browser session
+showed.
+
+| | baseline | datasets only | models only | both |
+|---|---|---|---|---|
+| system-state banner | absent | datasets named | models named | both named |
+| Immediate recommendation | shown | shown | **replaced** | **replaced** |
+| "Active High-Risk Alerts" | shown | shown | "High-Risk Records (stored)" | same |
+| "current records" subtitle | shown | shown | "the stored records" | same |
+| Model Performance card | renders | renders | renders + explains | renders + explains |
+| metrics note | absent | absent | "No model metrics can be shown" | same |
+
+No sentence in any state asserts a current finding the system cannot support.
+Live `models/` and `data/` byte-identical throughout (30 files).
+
+## 35.8 The JS checker, and two false positives it had
+
+The character-walking checker (§34.8, scratchpad only) reported three problems on
+files `node --check` accepts. Two were real bugs IN THE CHECKER and are fixed:
+
+1. **No regex-literal handling.** `.replace(/"/g, ...)` made it enter a phantom
+   double-quoted string. It now recognises regex literals using the standard
+   preceding-token heuristic, tracks `[...]` character classes (an unescaped `/`
+   inside one does not end the regex), and reports an unterminated regex in the
+   same severity class as an unterminated string.
+2. **`prev` was not updated when a string closed**, so a `/` after a closing
+   quote was read as a regex start.
+3. **Jinja/HTML comments were scanned for `<script>` tags.** This project's own
+   comments discuss `<script>`, so a mention inside `{# ... #}` opened a phantom
+   block that swallowed the surrounding HTML -- which is why `base.html` was
+   flagged. Comments are now blanked (newlines preserved, so line numbers hold)
+   before script extraction.
+
+Four new self-tests cover the regex class. The self-test suite is run before the
+checker is trusted on any file, and it caught the original `_CLOSE` typo the same
+way.
+
+**One false positive remains**, at `static/js/analytics_dashboard.js:1859`, on a
+`//` comment containing quoted words. It is present on the committed HEAD version
+of that file, so it is not caused by this work (the only change to that file is
+one word in a header comment), and `node --check` validates the file. Recorded
+here rather than left to be rediscovered.

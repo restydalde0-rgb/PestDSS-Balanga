@@ -1467,3 +1467,15 @@ a.ds-next:hover { filter: brightness(0.97); }
 .fm-checks { margin: 0; }
 .fm-check { padding: .35rem 0; border-bottom: 1px solid rgba(0, 0, 0, .05); }
 .fm-check:last-child { border-bottom: 0; }
+
+/* ---- Crop pill (Recent Predictions) ------------------------------------
+   One class per crop rather than Bootstrap utilities assembled in the
+   template. The previous markup spliced the colour into the middle of a
+   utility name and emitted `bg-info` + `text-dark-subtle`, which combined
+   with a later `text-info` to render blue text on a solid blue pill: the
+   crop name was invisible for every crop except Rice. Defining the pair
+   here makes the foreground and background impossible to separate. */
+.crop-pill { font-weight: 600; border: 1px solid; }
+.crop-pill-success { background: #e6f6ec; color: #0f7a3d; border-color: #bfe6cd; }
+.crop-pill-warning { background: #fff4e2; color: #b5560a; border-color: #ffe2bd; }
+.crop-pill-purple  { background: #f1eafd; color: #6d28d9; border-color: #ddd0f7; }

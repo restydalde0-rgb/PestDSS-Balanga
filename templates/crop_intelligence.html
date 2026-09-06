@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Crop Intelligence — Pest DSS Bataan{% endblock %}
+{% block title %}Crop Intelligence — Pest DSS Balanga{% endblock %}
 
 {% block content %}
 <style>
@@ -124,7 +124,7 @@
     </div>
     <div class="col-6 col-md-3 col-xl">
       <div class="ci-ans-tile text-center"><div class="ci-ans-l">Peak Single Outbreak</div>
-        <div class="ci-ans-v text-warning" style="font-size:1.05rem">51 HAS</div><div class="ci-ans-s">Rice Bug, WS-2023 (gov record)</div></div>
+        <div class="ci-ans-v text-warning" style="font-size:1.05rem">51 ha</div><div class="ci-ans-s">Rice Bug, WS-2023 (gov record)</div></div>
     </div>
     <div class="col-6 col-md-3 col-xl">
       <div class="ci-ans-tile text-center"><div class="ci-ans-l">Peak Monthly Rainfall</div>
@@ -222,7 +222,7 @@
               <span class="ci-block-h"><i class="bi bi-building text-success me-1"></i>Official Outbreak Records</span>
               <span class="ci-src ci-src-gov"><i class="bi bi-patch-check"></i>Official Government Records</span>
             </div>
-            <div class="chart-sub">Area affected (HAS) per wet season — Stem Borer &amp; Rice Bug, Balanga City Agriculture Office.</div>
+            <div class="chart-sub">Area affected (ha) per wet season — Stem Borer &amp; Rice Bug, Balanga City Agriculture Office.</div>
             <div class="chart-box" style="height:200px"><canvas id="ci-govchart-rice"></canvas></div>
             <button class="btn btn-sm btn-link ci-records-btn text-success mt-1 collapsed p-0" type="button"
                     data-bs-toggle="collapse" data-bs-target="#riceRecords" aria-expanded="false">
@@ -234,7 +234,7 @@
                   <div class="ci-mini-h mb-1"><i class="bi bi-slash-circle me-1"></i>Stem Borer
                     <span class="fw-normal text-muted">· {{ outbreak_records.rice_stem_borer.population_threshold }}</span></div>
                   <table class="table table-sm small mb-0">
-                    <thead class="table-light"><tr><th>Season</th><th class="text-end">HAS</th></tr></thead>
+                    <thead class="table-light"><tr><th>Season</th><th class="text-end">ha</th></tr></thead>
                     <tbody>
                       {% for rec in outbreak_records.rice_stem_borer.records %}
                       <tr><td>{{ rec.period }}</td><td class="text-end fw-semibold">{{ rec.area_has }}</td></tr>
@@ -246,7 +246,7 @@
                   <div class="ci-mini-h mb-1"><i class="bi bi-bug-fill me-1"></i>Rice Bug
                     <span class="fw-normal text-muted">· {{ outbreak_records.rice_bug.population_threshold }}</span></div>
                   <table class="table table-sm small mb-0">
-                    <thead class="table-light"><tr><th>Season</th><th class="text-end">HAS</th></tr></thead>
+                    <thead class="table-light"><tr><th>Season</th><th class="text-end">ha</th></tr></thead>
                     <tbody>
                       {% for rec in outbreak_records.rice_bug.records %}
                       <tr><td>{{ rec.period }}</td><td class="text-end fw-semibold">{{ rec.area_has }}</td></tr>
@@ -261,7 +261,7 @@
               {# The peak figures are government records and always stand. The
                  second sentence compares them against the Rice training set,
                  so it may only be made while that dataset exists. #}
-              <div><strong>Key finding:</strong> Rice Bug peaked at 51 HAS in WS-2023 (vs 26 HAS Stem Borer that year).
+              <div><strong>Key finding:</strong> Rice Bug peaked at 51 ha in WS-2023 (vs 26 ha Stem Borer that year).
                 {% if observation['Rice'].available %}Rice Bug is not in the ML training set — a documented gap between local field records and the model.{% else %}The Rice training dataset {{ observation['Rice'].phrase }}, so this record cannot currently be compared against it.{% endif %}</div>
             </div>
           </div>
@@ -362,7 +362,7 @@
               <span class="ci-block-h"><i class="bi bi-building text-warning me-1"></i>Official Outbreak Records — Mango Hoppers</span>
               <span class="ci-src ci-src-gov"><i class="bi bi-patch-check"></i>Official Government Records</span>
             </div>
-            <div class="chart-sub">Area affected (HAS) during the flowering/early-fruiting window · threshold {{ outbreak_records.mango_hoppers.population_threshold }}.</div>
+            <div class="chart-sub">Area affected (ha) during the flowering/early-fruiting window · threshold {{ outbreak_records.mango_hoppers.population_threshold }}.</div>
             <div class="chart-box" style="height:200px"><canvas id="ci-govchart-mango"></canvas></div>
             <button class="btn btn-sm btn-link ci-records-btn text-warning mt-1 collapsed p-0" type="button"
                     data-bs-toggle="collapse" data-bs-target="#mangoRecords" aria-expanded="false">
@@ -370,7 +370,7 @@
             </button>
             <div class="collapse" id="mangoRecords">
               <table class="table table-sm small mb-0 mt-1">
-                <thead class="table-light"><tr><th>Occurrence Period</th><th class="text-end">Area (HAS)</th></tr></thead>
+                <thead class="table-light"><tr><th>Occurrence Period</th><th class="text-end">Area (ha)</th></tr></thead>
                 <tbody>
                   {% for rec in outbreak_records.mango_hoppers.records %}
                   <tr><td>{{ rec.period }}</td><td class="text-end fw-semibold">{{ rec.area_has }}</td></tr>
@@ -481,7 +481,7 @@
               <span class="ci-block-h"><i class="bi bi-building text-purple me-1"></i>Official Outbreak Records — Fruit Borer</span>
               <span class="ci-src ci-src-gov"><i class="bi bi-patch-check"></i>Official Government Records</span>
             </div>
-            <div class="chart-sub">Area affected (HAS) per dry-season window · threshold {{ outbreak_records.eggplant_fruit_borer.population_threshold }}.</div>
+            <div class="chart-sub">Area affected (ha) per dry-season window · threshold {{ outbreak_records.eggplant_fruit_borer.population_threshold }}.</div>
             <div class="chart-box" style="height:200px"><canvas id="ci-govchart-eggplant"></canvas></div>
             <button class="btn btn-sm btn-link ci-records-btn text-purple mt-1 collapsed p-0" type="button"
                     data-bs-toggle="collapse" data-bs-target="#eggplantRecords" aria-expanded="false">
@@ -489,7 +489,7 @@
             </button>
             <div class="collapse" id="eggplantRecords">
               <table class="table table-sm small mb-0 mt-1">
-                <thead class="table-light"><tr><th>Occurrence Period</th><th class="text-end">Area (HAS)</th><th>Season</th></tr></thead>
+                <thead class="table-light"><tr><th>Occurrence Period</th><th class="text-end">Area (ha)</th><th>Season</th></tr></thead>
                 <tbody>
                   {% for rec in outbreak_records.eggplant_fruit_borer.records %}
                   <tr><td><i class="bi bi-calendar3 text-muted me-1"></i>{{ rec.period }}</td>
@@ -498,7 +498,7 @@
                   {% endfor %}
                 </tbody>
                 <tfoot class="table-light"><tr><td class="fw-semibold">Total</td>
-                  <td class="text-end fw-bold text-danger">{{ outbreak_records.eggplant_fruit_borer.records | map(attribute='area_has') | sum }} HAS</td><td></td></tr></tfoot>
+                  <td class="text-end fw-bold text-danger">{{ outbreak_records.eggplant_fruit_borer.records | map(attribute='area_has') | sum }} ha</td><td></td></tr></tfoot>
               </table>
             </div>
             <div class="p-2 bg-light rounded small text-muted mt-2">

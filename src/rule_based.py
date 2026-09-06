@@ -143,7 +143,7 @@ _MANGO_SEASONAL_CONTEXT = {
     'Mealybugs': (
         'Mango Hoppers (mealybugs) are documented in Balanga City official records '
         'from November to February, coinciding with the dry season mango flowering period. '
-        'Official records show 14–21 HAS affected per occurrence from 2021–2023.'
+        'Official records show 14–21 ha affected per occurrence from 2021–2023.'
     ),
     'Powdery Mildew': (
         'Powdery Mildew (Oidium mangiferae) is a dry-season flowering disease. '
@@ -242,7 +242,7 @@ def _build_mango_explanation(month: int, temp: float, humidity: float,
     if pest == 'Mealybugs':
         bullets.append(
             'Balanga City Agriculture Office records show Mango Hoppers caused '
-            '14–21 HAS damage per occurrence from 2021–2023 (five documented outbreaks). '
+            '14–21 ha damage per occurrence from 2021–2023 (five documented outbreaks). '
             'Seasonal pattern: consistently November–February during the flowering period.'
         )
 
@@ -338,7 +338,7 @@ _EGGPLANT_PEST_ADVICE = {
         'High': (
             'URGENT — Fruit Borer outbreak risk is HIGH. '
             'Conditions closely match Balanga City dry-season outbreak periods '
-            '(Jan–May 2022, Jan–Apr 2024 — up to 6 HAS affected). '
+            '(Jan–May 2022, Jan–Apr 2024 — up to 6 ha affected). '
             'Action threshold: 6 larvae/plant — treat immediately if reached. '
             'Apply chlorantraniliprole at 7–10-day intervals; rotate with spinosad '
             'to prevent resistance. Collect and destroy ALL infested fruits. '
@@ -430,7 +430,7 @@ _EGGPLANT_SEASONAL_CONTEXT = {
     'Fruit Borer': (
         'Eggplant Fruit Borer (Leucinodes orbonalis) is a documented dry-season pest '
         'in Balanga City official records (2022–2025). '
-        'Outbreaks occur from October through May, with 3–6 HAS affected per occurrence. '
+        'Outbreaks occur from October through May, with 3–6 ha affected per occurrence. '
         'Peak risk: January–April, when warm temperatures (≥30°C) and low humidity '
         'coincide with fruiting. No wet-season (June–September) outbreaks have been '
         'recorded in the Balanga City Agriculture Office data.'
@@ -557,12 +557,12 @@ def _build_eggplant_explanation(month: int, temp: float, humidity: float,
 
     if severity == 'High':
         bullets.append(
-            'Current conditions mirror the January–April 2024 outbreak (6 HAS affected — '
+            'Current conditions mirror the January–April 2024 outbreak (6 ha affected — '
             'peak on record). Highest vigilance and immediate scouting are recommended.'
         )
     elif severity == 'Moderate':
         bullets.append(
-            'Conditions resemble October–November transition outbreaks (3–5 HAS documented '
+            'Conditions resemble October–November transition outbreaks (3–5 ha documented '
             'in 2022–2025 records). Preventive treatment is recommended before threshold is reached.'
         )
 

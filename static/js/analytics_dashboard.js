@@ -1,4 +1,4 @@
-/* PestDSS Bataan — Interactive Analytics Decision-Support engine.
+/* PestDSS Balanga — Interactive Analytics Decision-Support engine.
  *
  * Pure client-side. Reads JSON data islands embedded by analytics.html and
  * recomputes every HISTORICAL chart/insight from the FILTERED records (never

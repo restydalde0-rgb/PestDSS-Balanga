@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "partials/ui.html" import page_header, next_action with context %}
-{% block title %}Dashboard — Pest DSS Bataan{% endblock %}
+{% block title %}Dashboard — Pest DSS Balanga{% endblock %}
 
 {% block content %}
 <div class="container-fluid py-4 px-4">
@@ -97,8 +97,51 @@
        1. AT A GLANCE — what needs attention (operational, above the fold)
        ════════════════════════════════════════════════════════════════════════ -->
   {% if insights %}
+  {#- ── System-state declaration ──────────────────────────────────────────────
+      Computed ONCE here and reused by the recommendation banner and the Model
+      Performance card below, so the page cannot make one of those honest and
+      leave another asserting.
+
+      Everything in At a Glance is computed from the STORED PREDICTIONS, which
+      are real history and stay on the page. What changes is the tense: with the
+      models removed these are past results, not current findings, and the page
+      has to say which. -#}
+  {% set absent_tracks = (model_removal.values() | rejectattr('available') | list)
+                         if model_removal else [] %}
+  {% set absent_datasets = (dataset_removal.values() | rejectattr('available') | list)
+                           if dataset_removal else [] %}
+
+  {% if absent_tracks or absent_datasets %}
+  <div class="alert alert-warning d-flex gap-2 py-2 px-3 small mb-3" id="dashSystemState">
+    <i class="bi bi-exclamation-triangle-fill flex-shrink-0 mt-1"></i>
+    <div>
+      {% if absent_tracks %}
+      <strong>{{ 'No prediction model is deployed.' if absent_tracks | length > 1
+                 else 'A prediction model is not deployed.' }}</strong>
+      {% for t in absent_tracks %}<div class="mt-1">{{ t.note }}</div>{% endfor %}
+      <div class="mt-1">The figures below are <strong>stored results from earlier
+        predictions</strong> — real history, kept on the page — but they are not
+        current findings, and no new prediction can be produced for
+        {{ absent_tracks | map(attribute='label') | join(' or ') }} until the
+        models are restored.</div>
+      {% endif %}
+      {% if absent_datasets %}
+      <div class="{{ 'mt-2' if absent_tracks else '' }}">
+        <strong>{{ absent_datasets | map(attribute='label') | join(', ') }}
+        {{ 'are' if absent_datasets | length > 1 else 'is' }} removed.</strong>
+        Training and dataset analysis are unavailable until
+        {{ 'they are' if absent_datasets | length > 1 else 'it is' }} restored from
+        Dataset Management. Stored predictions are unaffected — they were made
+        before the removal.
+      </div>
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
+
   <h6 class="fw-semibold text-muted mb-2 mt-2 section-title" data-i18n="dash-insights-actionable">
-    <i class="bi bi-compass me-1 text-success"></i>At a Glance — What Needs Attention
+    <i class="bi bi-compass me-1 text-success"></i>At a Glance —
+    {% if absent_tracks %}What the Stored Records Show{% else %}What Needs Attention{% endif %}
   </h6>
   {# Explicit scope line: every tile and every panel below is computed over the
      records the filter selects, never over the whole prediction log. #}
@@ -134,7 +177,11 @@
         <div class="insight-icon bg-warning-subtle text-warning mb-2"><i class="bi bi-bug-fill"></i></div>
         <div class="insight-value">{{ insights.most_active_pest }}</div>
         <div class="insight-label" data-i18n="dash-insight-pest">Most Active Pest</div>
-        <div class="small text-muted mt-1" data-i18n="dash-insight-pest-sub">Most frequent in current records</div>
+        {#- "current" is the word that turns stored history into a live finding.
+            With no model deployed these rows cannot be current, so the subtitle
+            says which. The VALUE is unchanged -- the count is real either way. -#}
+        <div class="small text-muted mt-1"{% if not absent_tracks %} data-i18n="dash-insight-pest-sub"{% endif %}>
+          {%- if absent_tracks %}Most frequent in the stored records{% else %}Most frequent in current records{% endif %}</div>
       </div>
     </div>
     {# Suppressed when the crop filter already pins a single crop: with one crop
@@ -146,7 +193,8 @@
         <div class="insight-icon bg-success-subtle text-success mb-2"><i class="bi bi-flower1"></i></div>
         <div class="insight-value">{{ insights.highest_risk_crop }}</div>
         <div class="insight-label" data-i18n="dash-insight-crop">Highest-Risk Crop</div>
-        <div class="small text-muted mt-1" data-i18n="dash-insight-crop-sub">Highest total risk across the records shown</div>
+        <div class="small text-muted mt-1"{% if not absent_tracks %} data-i18n="dash-insight-crop-sub"{% endif %}>
+          {%- if absent_tracks %}Highest total risk in the stored records{% else %}Highest total risk across the records shown{% endif %}</div>
       </div>
     </div>
     {% endif %}
@@ -156,12 +204,37 @@
           <i class="bi bi-exclamation-octagon-fill"></i>
         </div>
         <div class="insight-value {% if insights.active_high_alerts %}text-danger{% endif %}">{{ insights.active_high_alerts }}</div>
-        <div class="insight-label" data-i18n="dash-insight-alerts">Active High-Risk Alerts</div>
-        <div class="small text-muted mt-1" data-i18n="dash-insight-alerts-sub">High-severity predictions on record</div>
+        {#- "Active" is a claim about now. A stored high-severity prediction
+            whose model has been removed is a record, not an alert. -#}
+        <div class="insight-label"{% if not absent_tracks %} data-i18n="dash-insight-alerts"{% endif %}>
+          {%- if absent_tracks %}High-Risk Records (stored){% else %}Active High-Risk Alerts{% endif %}</div>
+        <div class="small text-muted mt-1"{% if not absent_tracks %} data-i18n="dash-insight-alerts-sub"{% endif %}>
+          {%- if absent_tracks %}High-severity results from earlier predictions{% else %}High-severity predictions on record{% endif %}</div>
       </div>
     </div>
   </div>
 
+  {#- The recommendation tells someone to go and act on model output. With no
+      model deployed there is nothing current to act on, so it is NOT shown as an
+      immediate instruction: it is restated as what the stored records used to
+      say, with the reason it cannot be acted on now. The wording is replaced
+      rather than the banner suppressed — silently dropping the one line that
+      says what to do would leave the reader with tiles and no guidance. -#}
+  {% if absent_tracks %}
+  <div class="alert alert-secondary d-flex gap-2 align-items-start mb-2 py-2" id="dashRecSuspended">
+    <i class="bi bi-pause-circle-fill flex-shrink-0 mt-1"></i>
+    <div class="small">
+      <strong>No current recommendation.</strong>
+      The last stored records showed
+      {{ 'high-risk predictions' if insights.recommendation_level == 'danger'
+         else ('moderate risk' if insights.recommendation_level == 'warning'
+               else 'no elevated risk') }}, but that is history, not a live
+      assessment — the prediction model that produced it is not deployed. Restore
+      it from ML Management to resume live risk guidance before acting in the
+      field.
+    </div>
+  </div>
+  {% else %}
   <div class="alert alert-{{ insights.recommendation_level }} d-flex gap-2 align-items-start mb-2 py-2">
     <i class="bi bi-clipboard-check-fill flex-shrink-0 mt-1"></i>
     <div class="small">
@@ -169,6 +242,7 @@
       <span>{{ insights.recommendation }}</span>
     </div>
   </div>
+  {% endif %}
   <div class="dss-advisory p-2 px-3 mb-4 small d-flex gap-2 align-items-start">
     <i class="bi bi-info-circle-fill text-success mt-1"></i>
     <span data-i18n="dash-wet-advisory">{{ insights.wet_season_advisory }}</span>
@@ -325,11 +399,17 @@
               <td class="text-muted">{{ row.created_at_fmt }}</td>
               <td><i class="bi bi-geo-alt-fill text-danger me-1"></i>{{ row.barangay }}</td>
               <td>
-                <span class="badge bg-{% if row.crop_type == 'Rice' %}success{% else %}info text-dark{% endif %}-subtle
-                                    border border-{% if row.crop_type == 'Rice' %}success{% else %}info{% endif %}
-                                    text-{% if row.crop_type == 'Rice' %}success{% else %}info{% endif %}">
-                  {{ row.crop_type }}
-                </span>
+                {#- The colour was previously spliced into the class string as
+                    `bg-{...}info text-dark{...}-subtle`, which emitted `bg-info`
+                    plus `text-dark-subtle` instead of `bg-info-subtle` plus
+                    `text-dark` -- and the later `text-info` then put blue text on
+                    a solid blue pill, so every non-Rice crop name was invisible.
+                    The colour is chosen once and each utility class is built from
+                    it whole, so no token can be split again. Mango and Eggplant
+                    get the amber/purple they already use elsewhere on this page. -#}
+                {% set cc = 'success' if row.crop_type == 'Rice'
+                            else ('warning' if row.crop_type == 'Mango' else 'purple') %}
+                <span class="badge crop-pill crop-pill-{{ cc }}">{{ row.crop_type }}</span>
               </td>
               <td>{{ row.month }}</td>
               <td>{{ row.temp }}</td>
@@ -479,15 +559,15 @@
                 <div class="row g-1 text-center mt-1">
                   <div class="col-4">
                     <div class="fw-bold" style="font-size:1.1rem;">{{ summary.total_area }}</div>
-                    <div class="text-muted" style="font-size:0.65rem;" data-i18n="dash-outbreak-total">Total HAS</div>
+                    <div class="text-muted" style="font-size:0.65rem;" data-i18n="dash-outbreak-total">Total ha</div>
                   </div>
                   <div class="col-4">
                     <div class="fw-bold" style="font-size:1.1rem;">{{ summary.peak_area }}</div>
-                    <div class="text-muted" style="font-size:0.65rem;" data-i18n="dash-outbreak-peak">Peak HAS</div>
+                    <div class="text-muted" style="font-size:0.65rem;" data-i18n="dash-outbreak-peak">Peak ha</div>
                   </div>
                   <div class="col-4">
                     <div class="fw-bold" style="font-size:1.1rem;">{{ summary.avg_area }}</div>
-                    <div class="text-muted" style="font-size:0.65rem;" data-i18n="dash-outbreak-avg">Avg HAS</div>
+                    <div class="text-muted" style="font-size:0.65rem;" data-i18n="dash-outbreak-avg">Avg ha</div>
                   </div>
                 </div>
               </div>
@@ -505,7 +585,12 @@
           Progressive disclosure: all ML metrics + feature importance in one place,
           available to researchers/panelists but hidden from the decision view.
        ════════════════════════════════════════════════════════════════════════ -->
-  {% if eval_data or crop_models %}
+  {#- The guard used to be `eval_data or crop_models`, so removing BOTH tracks
+      deleted both metric reports and took the whole card away -- along with the
+      note explaining why the rows were missing. A card that disappears is worse
+      than a table that shrinks: the reader is not told anything at all. It now
+      also renders when there is an absence to declare. -#}
+  {% if eval_data or crop_models or absent_tracks %}
   <div class="card border-0 shadow-sm mb-4">
     <div class="card-header bg-white border-bottom py-0">
       <button class="btn btn-link text-decoration-none w-100 text-start py-3 px-0 d-flex align-items-center justify-content-between collapsed"
@@ -526,17 +611,27 @@
         {#- Absent tracks, named. The metric table and the feature-importance
             panel below are both built from the per-track metric reports, which
             a removal deletes along with the models. Without this the table just
-            renders fewer rows and the reader cannot tell a removed model from a
-            crop the project never covered. -#}
-        {% set absent_tracks = model_removal.values() | rejectattr('available') | list %}
+            renders fewer rows -- or, with every track gone, nothing renders at
+            all -- and the reader cannot tell a removed model from a crop the
+            project never covered. `absent_tracks` is set once near At a Glance. -#}
+        {% set any_metrics = eval_data or crop_models %}
         {% if absent_tracks %}
         <div class="alert alert-warning py-2 px-3 small d-flex gap-2 mb-3" id="dashModelsAbsent">
           <i class="bi bi-exclamation-triangle-fill flex-shrink-0 mt-1"></i>
           <div>
-            <strong>Some models are not deployed, so their rows are missing below.</strong>
+            <strong>{% if any_metrics %}Some models are not deployed, so their rows are
+              missing below.{% else %}No model metrics can be shown: every model is
+              removed.{% endif %}</strong>
             {% for t in absent_tracks %}<div class="mt-1">{{ t.note }}</div>{% endfor %}
-            <div class="mt-1">The figures shown are for the models still deployed;
-              nothing here is a stale score for a model that is gone.</div>
+            <div class="mt-1">
+              {%- if any_metrics %}The figures shown are for the models still deployed;
+              nothing here is a stale score for a model that is gone.
+              {%- else %}Accuracy, precision, recall, F1 and cross-validation scores are
+              read from each track's stored metric report, which is removed together with
+              its models. Nothing below is hidden — there is no longer a report to read.
+              Restore a version from ML Management to bring these figures back.
+              {%- endif %}
+            </div>
           </div>
         </div>
         {% endif %}

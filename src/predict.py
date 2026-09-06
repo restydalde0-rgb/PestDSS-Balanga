@@ -91,7 +91,7 @@ PEST_SPECIFIC_ADVICE = {
         'High': (
             'URGENT — Stem Borer outbreak risk is HIGH. '
             'Local records show stem borer is the most documented outbreak in Balanga City, '
-            'causing 15–42 HAS damage per wet season from 2021–2025 (Balanga City Agri Office). '
+            'causing 15–42 ha damage per wet season from 2021–2025 (Balanga City Agri Office). '
             'Apply cartap or chlorantraniliprole immediately and coordinate with the DA extension office.'
         ),
     },
@@ -150,7 +150,7 @@ PEST_SEASONAL_CONTEXT = {
     'Stem Borer': (
         'Stem Borer is the most documented outbreak pest in Balanga City. '
         'Official Agriculture Office records show wet season (WS) outbreaks every year from '
-        '2021–2025, with WS-2022 recording the highest area affected (42 HAS).'
+        '2021–2025, with WS-2022 recording the highest area affected (42 ha).'
     ),
     'Rice Tungro': (
         'Rice Tungro peaks March–May when green leafhopper populations surge during '

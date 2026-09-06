@@ -661,6 +661,34 @@ def _model_removal_states() -> dict:
         return {}
 
 
+def _dataset_removal_states() -> dict:
+    """Which managed datasets are absent, and how to describe them.
+
+    The dashboard needs this for the same reason the model states are needed:
+    Crop Intelligence already declares a removed dataset and the dashboard did
+    not, so the two pages disagreed about the same fact. Uses the same
+    ``datasets.dataset_status`` probe every other surface uses, and never
+    raises — a status probe must not be what takes the landing page down.
+    """
+    out = {}
+    try:
+        from app import datasets as ds_mod
+        for key, meta in ds_mod.DATASETS.items():
+            status = ds_mod.dataset_status(key)
+            state = ds_mod.read_state(key)
+            out[key] = {
+                'key': key,
+                'label': meta['label'],
+                'available': status not in ('Removed', 'Validation Failed'),
+                'status': status,
+                'removed': status == 'Removed',
+                'removed_at': state.get('removed_at'),
+            }
+    except Exception:                                           # noqa: BLE001
+        return {}
+    return out
+
+
 def _crop_year_coverage(observation=None) -> dict:
     """Which years each crop's records actually cover, read from the datasets.
 
@@ -1743,6 +1771,10 @@ def dashboard():
         # the table silently shrinks from six rows to four and says nothing —
         # the reader cannot tell a removed model from one that never existed.
         model_removal=_model_removal_states(),
+        # Same question for the training datasets. Crop Intelligence already
+        # declares a removed dataset; without this the dashboard stayed silent
+        # about the same fact, and the two pages disagreed.
+        dataset_removal=_dataset_removal_states(),
     )
 
 

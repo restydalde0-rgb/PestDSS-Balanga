@@ -2049,3 +2049,67 @@ passed**; `models/` byte-identical to its pre-task state.
 exist in this repository; one was written in the session scratchpad, self-tested
 against six fixtures (which caught a real bug in it before use), and is not
 committed.
+
+---
+
+## 40. Dashboard Honesty After Removal, and Three Labelling Fixes (2026-09-07)
+
+**What was wrong.** With every dataset and both model tracks removed, Crop
+Intelligence degraded correctly and the Dashboard did not. It still presented
+"Fruit Fly — Most Active Pest", "Rice — Highest-Risk Crop" and "36 Active
+High-Risk Alerts" as current findings, told the reader to "scout the affected
+fields now", and dropped the Model Performance table with no note at all.
+
+**Why §39's dashboard disclosure did not fire.** It was placed inside the Model
+Performance card, and that card is wrapped in `{% if eval_data or crop_models %}`.
+Removing both tracks deletes both metric reports, so the card and the note
+disappeared together; the note only ever showed when exactly one track was gone.
+The guard now also fires on an absence, so the card renders whenever there is
+something to show **or** something to say.
+
+**What changed.**
+
+* A system-state banner above At a Glance names the removed models and datasets
+  and states that the figures below are stored results from earlier predictions
+  — real history, kept on the page — not current findings.
+* The "Immediate recommendation" banner is **replaced**, not suppressed, when no
+  model is deployed: it now reads "No current recommendation", says what the
+  stored records showed, and says what to restore. Suppressing it would have left
+  tiles with no guidance at all.
+* The tile labels that asserted currency were reworded for the removed state:
+  "current records" → "the stored records", and "Active High-Risk Alerts" →
+  "High-Risk Records (stored)".
+* The Model Performance card explains missing rows in both cases — some rows
+  missing, or no metrics at all — and the same applies to feature importance.
+* The dataset side now matches Crop Intelligence: a new
+  `routes._dataset_removal_states()` feeds the same banner.
+
+**Three labelling fixes.**
+
+* **Invisible crop pills.** The badge class spliced the colour into the middle of
+  a Bootstrap utility name, emitting `bg-info` + `text-dark-subtle` instead of
+  `bg-info-subtle` + `text-dark`; a later `text-info` then put blue text on a
+  solid blue pill, so every crop name except Rice was unreadable. Replaced with
+  one `.crop-pill-*` class per crop.
+* **PestDSS Balanga.** Fifteen product-name occurrences changed across templates,
+  page titles and both JS locales. Genuine geography ("Balanga City, Bataan", the
+  thesis title, "pests in Bataan province") deliberately kept.
+* **HAS → ha.** 64 occurrences across seven files. No prior catalogue existed, so
+  the list was re-derived with a word-boundary scan. Labels only — the government
+  outbreak data is untouched.
+
+**Not changed.** No retraining, no pipeline run, no dataset or model content
+changed, no existing test edited.
+
+**Verified.** Four-state sandboxed harness (baseline / datasets removed / models
+removed / both), with the 224 stored predictions copied read-only into a
+throw-away database so the tiles carry real history. In every state no sentence
+asserts a current finding the system cannot support. Full suite **311 passed**;
+live `models/` and `data/` byte-identical (30 files) and identical to the
+committed HEAD.
+
+**Note on the working tree.** The datasets and models had been removed through
+the browser before this task; the suite cannot pass in that state (50 failed, 38
+errors, all pre-existing tests that need real artifacts). Everything was restored
+through the application's own restore paths — which also exercised the §39
+feature end-to-end — and verified byte-identical against the committed blobs.

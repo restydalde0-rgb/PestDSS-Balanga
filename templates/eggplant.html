@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Eggplant Outbreak Intelligence — Pest DSS Bataan{% endblock %}
+{% block title %}Eggplant Outbreak Intelligence — Pest DSS Balanga{% endblock %}
 
 {% block content %}
 <div class="container-fluid py-4 px-4">
@@ -50,7 +50,7 @@
     <div class="col-6 col-md-3">
       <div class="card border-0 shadow-sm metric-card text-center h-100">
         <div class="card-body py-3">
-          <div class="metric-value text-warning">51 HAS</div>
+          <div class="metric-value text-warning">51 ha</div>
           <div class="metric-label">Peak Single Outbreak</div>
           <div class="text-muted" style="font-size:0.7rem;">Rice Bug, WS-2023</div>
         </div>
@@ -90,7 +90,7 @@
               <thead class="table-light">
                 <tr>
                   <th>Occurrence Period</th>
-                  <th class="text-end">Area Affected (HAS)</th>
+                  <th class="text-end">Area Affected (ha)</th>
                   <th>Season</th>
                 </tr>
               </thead>
@@ -107,7 +107,7 @@
                 <tr>
                   <td class="fw-semibold">Total</td>
                   <td class="text-end fw-bold text-danger">
-                    {{ outbreak_records.eggplant_fruit_borer.records | map(attribute='area_has') | sum }} HAS
+                    {{ outbreak_records.eggplant_fruit_borer.records | map(attribute='area_has') | sum }} ha
                   </td>
                   <td></td>
                 </tr>
@@ -121,7 +121,7 @@
         </div>
         <!-- Area Chart -->
         <div class="col-lg-7">
-          <h6 class="fw-semibold text-muted mb-3"><i class="bi bi-bar-chart me-1"></i>Area Affected per Outbreak Period (HAS)</h6>
+          <h6 class="fw-semibold text-muted mb-3"><i class="bi bi-bar-chart me-1"></i>Area Affected per Outbreak Period (ha)</h6>
           <canvas id="eggplantChart" height="160"></canvas>
           <p class="text-muted mt-2 small">
             <i class="bi bi-info-circle me-1"></i>
@@ -202,7 +202,7 @@
           <canvas id="stemBorerChart" height="140"></canvas>
           <div class="table-responsive mt-2">
             <table class="table table-sm small mb-0">
-              <thead class="table-light"><tr><th>Season</th><th class="text-end">Area (HAS)</th></tr></thead>
+              <thead class="table-light"><tr><th>Season</th><th class="text-end">Area (ha)</th></tr></thead>
               <tbody>
                 {% for rec in outbreak_records.rice_stem_borer.records %}
                 <tr>
@@ -223,7 +223,7 @@
           <canvas id="riceBugChart" height="140"></canvas>
           <div class="table-responsive mt-2">
             <table class="table table-sm small mb-0">
-              <thead class="table-light"><tr><th>Season</th><th class="text-end">Area (HAS)</th></tr></thead>
+              <thead class="table-light"><tr><th>Season</th><th class="text-end">Area (ha)</th></tr></thead>
               <tbody>
                 {% for rec in outbreak_records.rice_bug.records %}
                 <tr>
@@ -241,8 +241,8 @@
       <div class="alert alert-warning mt-3 d-flex gap-2 py-2 small mb-0">
         <i class="bi bi-lightbulb-fill flex-shrink-0 mt-1 text-warning"></i>
         <div>
-          <strong>Key Finding:</strong> Rice Bug reached its highest recorded area (51 HAS) in WS-2023 —
-          significantly higher than Stem Borer for the same year (26 HAS). Rice Bug is not currently included
+          <strong>Key Finding:</strong> Rice Bug reached its highest recorded area (51 ha) in WS-2023 —
+          significantly higher than Stem Borer for the same year (26 ha). Rice Bug is not currently included
           in the ML training dataset, representing a gap between the ML training dataset and real local field records.
         </div>
       </div>
@@ -270,7 +270,7 @@
           <div class="table-responsive">
             <table class="table table-hover small mb-3">
               <thead class="table-light">
-                <tr><th>Occurrence Period</th><th class="text-end">Area (HAS)</th></tr>
+                <tr><th>Occurrence Period</th><th class="text-end">Area (ha)</th></tr>
               </thead>
               <tbody>
                 {% for rec in outbreak_records.mango_hoppers.records %}
@@ -328,7 +328,7 @@
             </p>
             <ul class="small text-muted mb-0 ps-3">
               <li><strong>Rice Stem Borer</strong> — peak wet season occurrence (WS-2021 to WS-2025)</li>
-              <li><strong>Rice Bug</strong> — WS-2023 recorded highest damage (51 HAS)</li>
+              <li><strong>Rice Bug</strong> — WS-2023 recorded highest damage (51 ha)</li>
               <li><strong>Brown Planthopper</strong> — July–September peak (ML model trained data)</li>
               <li><strong>Anthracnose (Mango)</strong> — Fungal pressure under sustained rainfall</li>
             </ul>
@@ -396,7 +396,7 @@ new Chart(document.getElementById('eggplantChart'), {
   data: {
     labels: eg.records.map(r => r.period),
     datasets: [{
-      label: 'Area Affected (HAS)',
+      label: 'Area Affected (ha)',
       data: eg.records.map(r => r.area_has),
       backgroundColor: DRY_COLOR,
       borderColor: '#ffc107',
@@ -418,7 +418,7 @@ new Chart(document.getElementById('stemBorerChart'), {
   data: {
     labels: sb.records.map(r => r.period),
     datasets: [{
-      label: 'Area (HAS)',
+      label: 'Area (ha)',
       data: sb.records.map(r => r.area_has),
       backgroundColor: RICE_COLOR,
       borderColor: '#198754',
@@ -427,7 +427,7 @@ new Chart(document.getElementById('stemBorerChart'), {
   },
   options: {
     plugins: { legend: { display: false } },
-    scales: { y: { beginAtZero: true, title: { display: true, text: 'HAS' } } }
+    scales: { y: { beginAtZero: true, title: { display: true, text: 'ha' } } }
   }
 });
 
@@ -438,7 +438,7 @@ new Chart(document.getElementById('riceBugChart'), {
   data: {
     labels: rb.records.map(r => r.period),
     datasets: [{
-      label: 'Area (HAS)',
+      label: 'Area (ha)',
       data: rb.records.map(r => r.area_has),
       backgroundColor: RICE2_COLOR,
       borderColor: '#dc3545',
@@ -447,7 +447,7 @@ new Chart(document.getElementById('riceBugChart'), {
   },
   options: {
     plugins: { legend: { display: false } },
-    scales: { y: { beginAtZero: true, title: { display: true, text: 'HAS' } } }
+    scales: { y: { beginAtZero: true, title: { display: true, text: 'ha' } } }
   }
 });
 
@@ -458,7 +458,7 @@ new Chart(document.getElementById('mangoHoppersChart'), {
   data: {
     labels: mh.records.map(r => r.period),
     datasets: [{
-      label: 'Area Affected (HAS)',
+      label: 'Area Affected (ha)',
       data: mh.records.map(r => r.area_has),
       backgroundColor: MANGO_COLOR,
       borderColor: '#fd7e14',
