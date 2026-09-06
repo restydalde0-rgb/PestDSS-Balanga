@@ -2,7 +2,24 @@
 // - admin_datasets.html: wires the shared Import CSV modal (data-* attrs).
 // - dataset_view.html: builds the Add/Edit record modal dynamically from the
 //   column list JSON island, so one generic template serves every dataset.
-document.addEventListener('DOMContentLoaded', () => {
+
+// ── Page sections ───────────────────────────────────────────────────────────
+// This ONE file serves two templates, so it is split into two functions rather
+// than one flat listener.
+//
+// It used to be flat, with `if (!colsEl) return;` in the middle to skip the
+// record-table code on the cards page. That return exited the DOMContentLoaded
+// callback itself, so every handler written BELOW it silently never registered
+// on the cards page — Remove Dataset, the snapshot "Show all" toggle and the
+// restore confirmation were all dead, with an empty console, because a plain
+// return throws nothing. Which page a handler belongs to must not depend on
+// where it happens to sit in a shared callback.
+//
+// So: put a cards-page handler in wireDatasetCards, a record-page handler in
+// wireRecordTable, and do NOT reintroduce a top-level return in the listener.
+
+// ---- Dataset cards page (admin_datasets.html) ------------------------------
+function wireDatasetCards() {
   // ---- Import modal (dataset cards page) ----
   // Display only: the POST target and payload are unchanged. The wording adapts
   // to what the card already knows — whether this dataset currently holds
@@ -41,7 +58,94 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   });
 
-  // ---- Record table (dataset view page) ----
+  // ---- Restore from backup (dataset cards page) ----
+  // "Show all" reveals the snapshots past the first ten. Purely a display
+  // toggle: every row is already rendered server-side, so nothing is fetched.
+  document.querySelectorAll('.js-snap-more').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const wrap = document.getElementById(btn.dataset.target);
+      if (!wrap) return;
+      const extras = wrap.querySelectorAll('.ds-snap-extra');
+      const hidden = extras.length && extras[0].classList.contains('d-none');
+      extras.forEach((li) => li.classList.toggle('d-none', !hidden));
+      btn.textContent = hidden ? btn.dataset.less : btn.dataset.more;
+    });
+  });
+
+  // ---- Remove dataset (typed confirmation) ----
+  // The Remove button is destructive, so the modal requires the dataset's name
+  // to be typed before the submit button enables. The same comparison runs
+  // server-side in admin.dataset_remove, so this is a usability guard, not the
+  // security boundary.
+  const removeModalEl = document.getElementById('removeModal');
+  if (removeModalEl) {
+    const removeForm = document.getElementById('removeForm');
+    const confirmInput = document.getElementById('removeConfirm');
+    const submitBtn = document.getElementById('removeSubmit');
+    const hint = document.getElementById('removeHint');
+    let expected = '';
+
+    const syncSubmit = () => {
+      const typed = confirmInput.value.trim();
+      const ok = typed.toLowerCase() === expected.toLowerCase();
+      submitBtn.disabled = !ok;
+      if (!typed) {
+        hint.textContent = 'The name must match exactly.';
+        hint.className = 'form-text';
+      } else if (ok) {
+        hint.textContent = 'Name matches.';
+        hint.className = 'form-text text-success';
+      } else {
+        hint.textContent = 'That does not match the dataset name yet.';
+        hint.className = 'form-text text-danger';
+      }
+    };
+
+    confirmInput.addEventListener('input', syncSubmit);
+
+    document.querySelectorAll('.ds-remove-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const { key, label, records, snapshots } = btn.dataset;
+        expected = label;
+        removeForm.action = '/admin/datasets/' + key + '/remove';
+        document.getElementById('removeLabel').textContent = label;
+        document.getElementById('removeExpect').textContent = label;
+        const n = parseInt(snapshots, 10) || 0;
+        document.getElementById('removeContext').textContent =
+          label + ' currently holds ' + records + ' records. ' +
+          (n
+            ? 'It already has ' + n + ' backup' + (n === 1 ? '' : 's') +
+              '; one more is taken now, of the file as it stands.'
+            : 'It has no backups yet, so the snapshot taken now will be its first.');
+        confirmInput.value = '';
+        syncSubmit();
+        new bootstrap.Modal(removeModalEl).show();
+      });
+    });
+  }
+
+  // Confirm before restoring. The snapshot is named by DATE, SIZE and the
+  // collision marker in its filename, because several snapshots can share the
+  // same second and would otherwise be indistinguishable in this dialog.
+  document.querySelectorAll('.js-restore-form').forEach((form) => {
+    form.addEventListener('submit', (ev) => {
+      const d = form.dataset;
+      const ok = window.confirm(
+        'Restore ' + d.label + ' from the backup taken ' + d.when + '?\n\n' +
+        'Backup file: ' + d.file + '\n' +
+        'Size: ' + d.size + ' KB\n\n' +
+        'This replaces the dataset currently in use. The current file is ' +
+        'saved as a new backup first, so this can be undone.');
+      if (!ok) ev.preventDefault();
+    });
+  });
+}
+
+// ---- Record table (dataset_view.html) --------------------------------------
+function wireRecordTable() {
+  // Local guard, and it must STAY local: returning here skips this page section
+  // only. The cards page has no #dataset-columns island, so this is the normal
+  // path there, not an error.
   const colsEl = document.getElementById('dataset-columns');
   if (!colsEl) return;
 
@@ -416,88 +520,6 @@ document.addEventListener('DOMContentLoaded', () => {
       openRowModal('edit', parseInt(btn.dataset.rowIdx, 10)));
   });
 
-  // ---- Restore from backup (dataset cards page) ----
-  // "Show all" reveals the snapshots past the first ten. Purely a display
-  // toggle: every row is already rendered server-side, so nothing is fetched.
-  document.querySelectorAll('.js-snap-more').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const wrap = document.getElementById(btn.dataset.target);
-      if (!wrap) return;
-      const extras = wrap.querySelectorAll('.ds-snap-extra');
-      const hidden = extras.length && extras[0].classList.contains('d-none');
-      extras.forEach((li) => li.classList.toggle('d-none', !hidden));
-      btn.textContent = hidden ? btn.dataset.less : btn.dataset.more;
-    });
-  });
-
-  // ---- Remove dataset (typed confirmation) ----
-  // The Remove button is destructive, so the modal requires the dataset's name
-  // to be typed before the submit button enables. The same comparison runs
-  // server-side in admin.dataset_remove, so this is a usability guard, not the
-  // security boundary.
-  const removeModalEl = document.getElementById('removeModal');
-  if (removeModalEl) {
-    const removeForm = document.getElementById('removeForm');
-    const confirmInput = document.getElementById('removeConfirm');
-    const submitBtn = document.getElementById('removeSubmit');
-    const hint = document.getElementById('removeHint');
-    let expected = '';
-
-    const syncSubmit = () => {
-      const typed = confirmInput.value.trim();
-      const ok = typed.toLowerCase() === expected.toLowerCase();
-      submitBtn.disabled = !ok;
-      if (!typed) {
-        hint.textContent = 'The name must match exactly.';
-        hint.className = 'form-text';
-      } else if (ok) {
-        hint.textContent = 'Name matches.';
-        hint.className = 'form-text text-success';
-      } else {
-        hint.textContent = 'That does not match the dataset name yet.';
-        hint.className = 'form-text text-danger';
-      }
-    };
-
-    confirmInput.addEventListener('input', syncSubmit);
-
-    document.querySelectorAll('.ds-remove-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const { key, label, records, snapshots } = btn.dataset;
-        expected = label;
-        removeForm.action = '/admin/datasets/' + key + '/remove';
-        document.getElementById('removeLabel').textContent = label;
-        document.getElementById('removeExpect').textContent = label;
-        const n = parseInt(snapshots, 10) || 0;
-        document.getElementById('removeContext').textContent =
-          label + ' currently holds ' + records + ' records. ' +
-          (n
-            ? 'It already has ' + n + ' backup' + (n === 1 ? '' : 's') +
-              '; one more is taken now, of the file as it stands.'
-            : 'It has no backups yet, so the snapshot taken now will be its first.');
-        confirmInput.value = '';
-        syncSubmit();
-        new bootstrap.Modal(removeModalEl).show();
-      });
-    });
-  }
-
-  // Confirm before restoring. The snapshot is named by DATE, SIZE and the
-  // collision marker in its filename, because several snapshots can share the
-  // same second and would otherwise be indistinguishable in this dialog.
-  document.querySelectorAll('.js-restore-form').forEach((form) => {
-    form.addEventListener('submit', (ev) => {
-      const d = form.dataset;
-      const ok = window.confirm(
-        'Restore ' + d.label + ' from the backup taken ' + d.when + '?\n\n' +
-        'Backup file: ' + d.file + '\n' +
-        'Size: ' + d.size + ' KB\n\n' +
-        'This replaces the dataset currently in use. The current file is ' +
-        'saved as a new backup first, so this can be undone.');
-      if (!ok) ev.preventDefault();
-    });
-  });
-
   document.querySelectorAll('.row-delete-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const idx = parseInt(btn.dataset.rowIdx, 10);
@@ -507,4 +529,9 @@ document.addEventListener('DOMContentLoaded', () => {
       new bootstrap.Modal(document.getElementById('deleteRowModal')).show();
     });
   });
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  wireDatasetCards();
+  wireRecordTable();
 });
