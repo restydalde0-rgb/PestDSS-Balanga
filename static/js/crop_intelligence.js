@@ -39,6 +39,27 @@
   var TAX    = readJSON('ci-taxonomy-data')    || {};
   var PROV   = readJSON('ci-provenance-data')  || {};
   var PAGASA = readJSON('ci-pagasa-data')      || {};
+  // Per-crop observation-dataset availability, written by the route. Without it
+  // an absent dataset and a genuinely empty one are indistinguishable here:
+  // both arrive as zero records, and every "—" below would be a shrug rather
+  // than a statement. Default to available so a missing island degrades to the
+  // page's normal wording instead of inventing a removal.
+  var AVAIL  = readJSON('ci-availability-data') || {};
+
+  // Is this crop's observation dataset on disk? Unknown crop -> assume yes.
+  function absent(crop) {
+    var a = AVAIL[crop];
+    return !!(a && a.available === false);
+  }
+  // "Dataset removed" / "Dataset unavailable" — the route picks the wording.
+  function absentLabel(crop) {
+    var a = AVAIL[crop];
+    return (a && a.label) || 'Dataset unavailable';
+  }
+  function absentSub(crop) {
+    var a = AVAIL[crop];
+    return (a && a.sub) || 'Observation dataset unavailable';
+  }
 
   var MONTHS      = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   var MONTHS_FULL = ['January', 'February', 'March', 'April', 'May', 'June',
@@ -51,6 +72,19 @@
 
   // ── Small stats helpers (same spirit as analytics_dashboard.js) ────────────
   function setText(id, v) { var el = $(id); if (el) el.textContent = v; }
+
+  // Write a tile's value AND its subtitle. The subtitle is the sibling
+  // .ci-ans-s, so a tile can say WHY it is blank instead of only showing "—".
+  function setTile(id, value, sub, isAbsent) {
+    var el = $(id);
+    if (!el) return;
+    el.textContent = value;
+    el.classList.toggle('is-absent', !!isAbsent);
+    if (sub) {
+      var s = el.parentElement && el.parentElement.querySelector('.ci-ans-s');
+      if (s) s.textContent = sub;
+    }
+  }
   function mean(arr) {
     var v = arr.filter(function (x) { return x != null && !isNaN(x); });
     return v.length ? v.reduce(function (a, b) { return a + b; }, 0) / v.length : null;
@@ -75,11 +109,16 @@
   }
 
   // ── Ranking / share bars (Trends pest-damage bar styling) ──────────────────
-  function renderShareBars(containerId, ranked, total, kind) {
+  function renderShareBars(containerId, ranked, total, kind, crop) {
     var box = $(containerId);
     if (!box) return;
     if (!ranked.length) {
-      box.innerHTML = '<div class="ci-ans-s fst-italic">No documented ' + kind + ' records.</div>';
+      // "No documented pest records." is a claim that none were ever recorded.
+      // When the dataset is simply gone that claim is false, so say which it is.
+      box.innerHTML = '<div class="ci-ans-s fst-italic">' +
+        (absent(crop) ? absentLabel(crop) + ' — no ' + kind +
+                        ' records can be shown.'
+                      : 'No documented ' + kind + ' records.') + '</div>';
       return;
     }
     var maxN = ranked[0].n;
@@ -101,7 +140,7 @@
   }
 
   // ── Month × class occurrence heatmap (port of analytics renderHeatmap) ─────
-  function renderHeatmap(containerId, maxId, recs) {
+  function renderHeatmap(containerId, maxId, recs, crop) {
     var box = $(containerId);
     if (!box) return;
     var classes = rankCounts(recs.map(function (r) { return r.pest; })).map(function (x) { return x.key; });
@@ -121,7 +160,9 @@
     MONTHS.forEach(function (m) { html += '<th>' + m + '</th>'; });
     html += '<th class="text-end">Total</th></tr></thead><tbody>';
     if (!classes.length) {
-      html += '<tr><td colspan="14" class="text-muted text-center py-3">No documented occurrences.</td></tr>';
+      html += '<tr><td colspan="14" class="text-muted text-center py-3">' +
+        (absent(crop) ? absentLabel(crop) + ' — no occurrences can be shown.'
+                      : 'No documented occurrences.') + '</td></tr>';
     }
     classes.forEach(function (p) {
       var rowTotal = grid[p].reduce(function (a, b) { return a + b; }, 0);
@@ -142,11 +183,20 @@
     });
     html += '</tbody></table>';
     box.innerHTML = html;
-    setText(maxId, maxV + ' obs');
+    setText(maxId, absent(crop) ? '—' : maxV + ' obs');
   }
 
   // ── DSS answer strip (the six questions, answered from observation data) ───
   function renderAnswerStrip(crop, slug, recs, catOf) {
+    // No dataset means these four questions have no answer to compute — which
+    // is a different thing from "nothing was active", and the tile must say so.
+    if (absent(crop)) {
+      var lbl = absentLabel(crop), sb = absentSub(crop);
+      ['pest', 'disease', 'months', 'season'].forEach(function (k) {
+        setTile('ci-ans-' + k + '-' + slug, lbl, sb, true);
+      });
+      return;
+    }
     var pests    = recs.filter(function (r) { return catOf[r.pest] === 'Pest'; });
     var diseases = recs.filter(function (r) { return catOf[r.pest] === 'Disease'; });
     var topPest    = rankCounts(pests.map(function (r) { return r.pest; }))[0];
@@ -172,13 +222,19 @@
 
   // ── Source provenance label (real / synthetic / total + year range) ────────
   function renderProvenance(crop, slug) {
+    var el = $('ci-prov-' + slug);
+    if (!el) return;
+    // An absent dataset leaves no provenance row, and the template's default
+    // badge text ("Project Observation Dataset") would then sit above an empty
+    // panel implying the dataset is behind it. Label the state instead.
+    if (absent(crop)) {
+      el.textContent = 'Project Observation Dataset · ' + absentLabel(crop).toLowerCase();
+      return;
+    }
     var p = PROV[crop];
     if (!p) return;
-    var el = $('ci-prov-' + slug);
-    if (el) {
-      el.textContent = 'Project Observation Dataset · ' + p.n_total + ' obs' +
-        (p.year_range ? ' (' + p.year_range + ')' : '');
-    }
+    el.textContent = 'Project Observation Dataset · ' + p.n_total + ' obs' +
+      (p.year_range ? ' (' + p.year_range + ')' : '');
   }
 
   // ── Official government outbreak records (compact, primary evidence) ───────
@@ -281,9 +337,32 @@
     renderClimate();
 
     // Header stat: total documented pest+disease classes across all crops.
+    // The subtitle said "Across all 3 crops" unconditionally, which stops being
+    // true the moment one dataset is absent — the count is then over the crops
+    // that are left, and a bare "—" looks like a broken number rather than a
+    // removal. Both halves are now derived from what is actually on disk.
     var allClasses = {};
     RECS.forEach(function (r) { if (r.pest && r.pest !== '—') allClasses[r.pest] = 1; });
-    setText('ci-stat-classes', Object.keys(allClasses).length || '—');
+    var gone    = CROPS.filter(function (c) { return absent(c.name); });
+    var nClass  = Object.keys(allClasses).length;
+    var present = CROPS.length - gone.length;
+    if (!present) {
+      // A page-wide statement, so it must not borrow one crop's wording: say
+      // "removed" only when every absent dataset was actually removed.
+      var allRemoved = gone.every(function (c) {
+        return (AVAIL[c.name] || {}).state === 'removed';
+      });
+      setTile('ci-stat-classes',
+              allRemoved ? 'Datasets removed' : 'Datasets unavailable',
+              'No observation dataset remains', true);
+    } else if (gone.length) {
+      setTile('ci-stat-classes', nClass,
+              'Across ' + present + ' of 3 crops · ' +
+              gone.map(function (c) { return c.name; }).join(', ') + ' absent',
+              false);
+    } else {
+      setTile('ci-stat-classes', nClass, 'Across all 3 crops', false);
+    }
 
     CROPS.forEach(function (crop) {
       var recs  = RECS.filter(function (r) { return r.crop === crop.name; });
@@ -295,9 +374,9 @@
       var diseaseRank = rankCounts(recs.filter(function (r) { return catOf[r.pest] === 'Disease'; })
                           .map(function (r) { return r.pest; }));
 
-      renderShareBars('ci-pests-'    + crop.slug, pestRank,    total, 'pest');
-      renderShareBars('ci-diseases-' + crop.slug, diseaseRank, total, 'disease');
-      renderHeatmap('ci-heatmap-' + crop.slug, 'ci-heatmap-max-' + crop.slug, recs);
+      renderShareBars('ci-pests-'    + crop.slug, pestRank,    total, 'pest',    crop.name);
+      renderShareBars('ci-diseases-' + crop.slug, diseaseRank, total, 'disease', crop.name);
+      renderHeatmap('ci-heatmap-' + crop.slug, 'ci-heatmap-max-' + crop.slug, recs, crop.name);
       renderAnswerStrip(crop.name, crop.slug, recs, catOf);
       renderProvenance(crop.name, crop.slug);
       renderGovRecords(crop);

@@ -1789,3 +1789,52 @@ legacy `crops` rows have no stored dataset fingerprint and therefore remain
 **Unverified**, never a confirmed dataset match. Current counts and architecture
 belong to `CURRENT_PROJECT_MANIFEST.md`; historical metrics and implementation
 evidence above remain unchanged.
+
+---
+
+## 36. Crop Intelligence — Dataset-Absence Honesty (2026-09-06)
+
+**What was wrong.** Removing a managed dataset left `/crop-intelligence`
+structurally sound — HTTP 200, no crash — but factually wrong. Computed values
+degrade on their own, because `analytics.build_crop_records()` skips a CSV path
+that does not exist. The prose around those values was hardcoded and degraded
+with it. A reader saw "—" in every *Most Active Pest*, *Most Active Disease*,
+*Peak Months* and *Dominant Season* tile with the subtitle "Observation
+dataset", and could not tell whether that meant no data ever existed, the
+dataset was removed, or nothing was active. Worse, §05 Data Transparency — the
+page's own honesty section — still said the Project Observation Dataset
+"**Drives** Most Active Pests/Diseases, the monthly occurrence calendar, and the
+answer strips", in the present tense, about files that were gone.
+
+**What changed.** Presentation only. The route now computes, per crop, whether
+that crop's observation dataset is actually on disk, and both the Jinja prose
+and the client-side tiles are driven from that one fact — so the sentences and
+the numbers cannot disagree. Presence is read through `mlops.dataset_state`,
+the same probe ML Management and Predict use; the removed-vs-unavailable
+distinction is read through `datasets.dataset_status`, reusing the `Removed`
+state rather than inventing a second vocabulary. Tiles now read
+"Dataset removed", the header stat counts only surviving crops and names the
+absent ones, each section description drops the clauses that depend on the
+missing dataset, and §05 replaces its present-tense bullets with an absence
+alert plus a past-tense restatement.
+
+**Weather.** This page does not read the weather dataset at all. §01 Shared
+Climate Intelligence is built from `PAGASA_MONTHLY`, a hardcoded literal of
+PAGASA CLIMAP normals; the government outbreak records are a literal too.
+Confirmed by rendering with the weather dataset absent — that section is
+byte-identical. Nothing was changed, because nothing on the page depends on it.
+
+**Not changed.** No forecast maths, no retraining, no pipeline run, no model or
+dataset touched, no route contract or schema change, no existing test edited.
+With all four datasets present the page is **identical** to before.
+
+**Verified.** Three states rendered in a real browser against a fully sandboxed
+app (dataset paths, state directory, backup root and database all redirected to
+temp copies; removals recorded the way the admin UI records them; only GETs, and
+mutating URLs aborted at the network layer): all present, Rice only removed, all
+removed. Baseline unchanged; Rice-only removal leaves Mango and Eggplant intact;
+no sentence in the all-removed render asserts data that is absent. Full suite
+**311 passed**; live CSVs byte-identical before and after.
+
+Details, including the survey of the same problem on other pages, are in
+`AUTH_RBAC_DEVELOPER_AUDIT.md` SECTION 31.

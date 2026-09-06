@@ -3438,3 +3438,117 @@ NULL fingerprint and are correctly displayed as **Unverified**. These facts are
 a current-state clarification, not a rewrite of the Phase 2 implementation
 evidence above. See `CURRENT_PROJECT_MANIFEST.md` for the complete current
 snapshot.
+
+---
+
+## 31. Crop Intelligence — Dataset-Absence Honesty (2026-09-06)
+
+**Problem.** With a managed dataset removed, `/crop-intelligence` returned 200
+and every computed value degraded correctly — but the page's *hardcoded prose*
+did not. Computed halves go blank (`analytics.build_crop_records` skips a path
+that does not exist); the sentences around them kept asserting what the blanks
+used to hold. The page's own Data Transparency section stated, in the present
+tense, that the Project Observation Dataset "Drives Most Active
+Pests/Diseases…" about files that were no longer on disk.
+
+This is presentation only. No forecast maths, no retraining, no pipeline run,
+no schema or route contract change, and no dataset was read, written or moved.
+
+## 31.1 New helper — `app.routes._observation_availability()`
+
+Returns `{crop: {available, state, label, sub, phrase, note}}` for Rice, Mango
+and Eggplant.
+
+* **Presence** comes from `mlops.dataset_state(key) == DATASET_STATE_MISSING` —
+  the same probe ML Management and the Predict page use, so this page cannot
+  disagree with them about whether a file exists.
+* **Removed vs unavailable** comes from `datasets.dataset_status(key)`. A
+  deliberate removal is recoverable from a snapshot and a vanished file is not,
+  so the two are never described with the same words. This reuses the
+  `'Removed'` state added in the dataset-removal work, rather than inventing a
+  second vocabulary.
+* A probe that raises is reported as **available**, so a status failure degrades
+  to the page's normal wording instead of inventing a removal.
+
+The route also passes `obs_any`, `obs_absent` and `obs_removed`, derived in
+Python rather than in Jinja so the Data Transparency section can name exactly
+which crops are missing and offer the restore hint only when a snapshot exists.
+
+## 31.2 What now reacts to absence
+
+| Region | Before | After |
+|---|---|---|
+| Answer-strip tiles (4 × 3 crops) | `—` / "Observation dataset" | "Dataset removed" / "Observation dataset removed" |
+| Header stat *Documented Pest/Disease Classes* | `—` / "Across all 3 crops" | count over surviving crops / "Across 2 of 3 crops · Rice absent"; all gone → "Dataset removed" |
+| §02 Rice description | "The richest documented crop — full … catalog" | official-records-only wording |
+| §03 Mango description | "…with Anthracnose as the key wet-season disease" | Anthracnose clause dropped (observation-only class) |
+| §04 Eggplant description | "the observation dataset adds the documented disease catalog" | catalog clause dropped |
+| §02 Key finding | "Rice Bug is not in the ML training set" | comparison withdrawn while the dataset is absent |
+| §05 gov bullet | "…but is not in the ML training dataset" | same |
+| §05 observation panel | present-tense "Drives / Surfaces / Weather is real" | absence alert + past-tense restatement |
+| Share bars | "No documented pest records." | "Dataset removed — no pest records can be shown." |
+| Heatmap empty row / legend max | "No documented occurrences." / `N obs` | absence wording / `—` |
+| Provenance badge | "Project Observation Dataset" | "… · dataset removed" |
+| Source badges (page + 3 sections) | "Observation Dataset" | "Observation Dataset · absent", greyed via `.ci-src-obs.is-off` |
+
+`"No documented pest records."` was cited as the pattern to follow. It was kept
+as the voice model but its wording was also corrected: it asserts that nothing
+was ever recorded, which is false when the file is merely gone.
+
+## 31.3 Weather
+
+`/crop-intelligence` does **not** read the weather dataset. §01 Shared Climate
+Intelligence is built entirely from `routes.PAGASA_MONTHLY`, a hardcoded literal
+of PAGASA CLIMAP normals, via `_build_pagasa_chart_data()`. `OUTBREAK_RECORDS`
+is likewise a literal. Verified by rendering with `Weather Data.csv` absent: the
+climate section is byte-identical. **No change was made, and none is owed.** The
+§05 line "Weather is real NASA POWER (2014–2024)" describes the weather
+*columns inside the crop training CSVs*, so it is conditioned on those crop
+datasets, not on the weather dataset.
+
+## 31.4 Conventions honoured
+
+Jinja stays out of every editor-validated region: the `<style>` block gained
+only plain CSS (`.ci-ans-v.is-absent`, `.ci-src-obs.is-off`), availability
+reaches the client through a `ci-availability-data` JSON island, and the
+executable `<script>` is untouched. Absence is styled by class, never by an
+interpolated inline `style`.
+
+## 31.5 Verification
+
+Sandboxed harness only: every managed dataset path, plus `datasets.STATE_DIR`
+and `BACKUP_ROOT`, was redirected into a temp copy, and removals were recorded
+through `dataset_restore._mark_removed` so the app saw a real administrator
+removal (`Removed`) rather than a file that merely vanished
+(`Validation Failed`). The database was redirected to a throw-away file. Pages
+were driven in a real Chromium via Playwright so `crop_intelligence.js` actually
+ran; only GETs were issued and every mutating URL was aborted at the network
+layer.
+
+* Three states rendered — all four present, Rice only removed, all four removed.
+* **Baseline is unchanged**: the all-present page text is identical before and
+  after this work.
+* Rice-only removal leaves the Mango and Eggplant sections untouched.
+* Honesty sweep over the all-removed render: the only surviving present-tense
+  claims are about the PAGASA normals, the government records, and a column
+  heading sitting directly above the absence alert — all three true.
+* `node --check static/js/crop_intelligence.js`, `py_compile app/routes.py`,
+  Jinja parse of the template: clean.
+* Full suite **311 passed**. Live CSVs hashed before and after: byte-identical.
+
+## 31.6 Same class of problem elsewhere (reported, NOT fixed)
+
+Surveyed `/dashboard`, `/analytics`, `/predict` and all eight admin analysis
+modules by rendering each in both states and diffing the visible text.
+
+* `/analytics` — filter note hardcodes "Crops span different years (Rice
+  2019–2023; Mango/Eggplant 2014–2024)"; the exploratory-projection explainer
+  still describes "past records" beside an empty chart; the tech-notes badge
+  "Weather · Real NASA POWER, PAGASA-Validated". All minor; its major panels
+  already degrade honestly.
+* `/dashboard` — the one flagged sentence describes the *models*, which still
+  exist. Not a defect.
+* `/predict` and every admin module — already covered by the Dataset Removed
+  work; `/admin/datasets` correctly shows **Removed** plus the snapshot offer.
+
+Left untouched pending a scope decision.

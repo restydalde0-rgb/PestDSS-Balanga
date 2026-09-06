@@ -580,6 +580,70 @@ def _build_pagasa_chart_data() -> dict:
             'max_temp': max_temps, 'min_temp': min_temps}
 
 
+#: Which managed dataset backs each crop's observation layer on Crop Intelligence.
+#: Rice reads the prepared feature table; Mango/Eggplant read their training tables.
+_CROP_DATASET_KEY = {'Rice': 'rice', 'Mango': 'mango', 'Eggplant': 'eggplant'}
+
+
+def _observation_availability() -> dict:
+    """Is each crop's Project Observation Dataset actually on disk right now?
+
+    Crop Intelligence describes the observation layer in prose — "the richest
+    documented crop", "drives Most Active Pests/Diseases". Every one of those
+    sentences is a claim ABOUT A FILE, so the page must be able to tell whether
+    that file is still there. The computed halves of the page already degrade on
+    their own (``analytics.build_crop_records`` skips a path that does not
+    exist), which is exactly what made the prose dangerous: the numbers went
+    blank while the sentences kept asserting.
+
+    Presence comes from ``mlops.dataset_state``, the same probe the ML
+    Management and Prediction pages use, so this page cannot disagree with them
+    about whether a dataset exists. The removed/unavailable distinction comes
+    from ``datasets.dataset_status``: an administrator's deliberate removal is
+    recoverable from a snapshot, a file that merely vanished is not, and the two
+    must not be described with the same words.
+
+    Returns ``{crop: {'available', 'state', 'label', 'sub', 'phrase',
+    'note'}}`` — the wording variants are built here rather than in the
+    template so 'removed' and 'unavailable' are phrased in one place.
+    """
+    from app import datasets as ds_mod, mlops
+
+    out = {}
+    for crop, key in _CROP_DATASET_KEY.items():
+        try:
+            missing = mlops.dataset_state(key) == mlops.DATASET_STATE_MISSING
+            status = ds_mod.dataset_status(key) if missing else None
+        except Exception:                                       # noqa: BLE001
+            # Never let a status probe break a read-only reference page. An
+            # unknown state is reported as available so the page keeps its
+            # normal wording rather than inventing a removal.
+            missing, status = False, None
+        if not missing:
+            out[crop] = {'available': True, 'state': 'present',
+                         'label': '', 'sub': '', 'phrase': '', 'note': ''}
+            continue
+        removed = (status == 'Removed')
+        out[crop] = {
+            'available': False,
+            'state':  'removed' if removed else 'unavailable',
+            # Tile value + tile subtitle, so a blank figure reads as a state
+            # rather than as a missing number.
+            'label':  'Dataset removed' if removed else 'Dataset unavailable',
+            'sub':    'Observation dataset removed' if removed
+                      else 'Observation dataset unavailable',
+            # Drops into the middle of a sentence: "the Rice observation
+            # dataset <phrase>, so ...".
+            'phrase': 'was removed' if removed else 'could not be read',
+            'note':   ('The %s observation dataset was removed by an administrator. '
+                       'A snapshot was saved first — it can be restored from '
+                       'Dataset Management.' % crop) if removed else
+                      ('The %s observation dataset could not be read, so nothing '
+                       'on this page is computed from it.' % crop),
+        }
+    return out
+
+
 def _dashboard_filter_sql(barangay_filter='All', crop_filter='All'):
     """Build the WHERE fragment + params shared by every dashboard query.
 
@@ -1489,6 +1553,7 @@ def crop_intelligence():
     descriptive reuse of data the DSS already holds, with provenance disclosed in
     the page via per-visualization source badges."""
     outbreak_summary = _build_outbreak_summary()
+    observation = _observation_availability()
     return render_template(
         'crop_intelligence.html',
         outbreak_records=OUTBREAK_RECORDS,
@@ -1500,6 +1565,19 @@ def crop_intelligence():
         crop_provenance=analytics.crop_provenance(),   # per-crop real/synth/total + years
         crop_outbreaks=crop_outbreaks(),               # Crop → {Pest:[...], Disease:[...]}
         pagasa_chart_data=_build_pagasa_chart_data(),
+        # Which observation datasets still exist. Drives both the Jinja prose
+        # and (via a JSON island) the client-side tiles, so the sentences and
+        # the numbers can never disagree about what is on disk.
+        observation=observation,
+        # Derived here rather than in the template: whether ANY observation
+        # layer is left (the Data Transparency section describes the layer as a
+        # whole) and which crops are missing (named in that section's note).
+        obs_any=any(v['available'] for v in observation.values()),
+        obs_absent=[c for c, v in observation.items() if not v['available']],
+        # Only a deliberate removal has a snapshot to offer back, so the
+        # restore hint is gated on this rather than on absence in general.
+        obs_removed=[c for c, v in observation.items()
+                     if v['state'] == 'removed'],
     )
 
 

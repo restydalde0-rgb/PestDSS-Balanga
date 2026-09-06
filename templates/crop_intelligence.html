@@ -20,6 +20,10 @@
   .ci-src i         { font-size:.8rem; }
   .ci-src-gov       { background:#e6f6ec; color:#0f7a3d; border:1px solid #bfe6cd; }
   .ci-src-obs       { background:#eef5ff; color:#0a58ca; border:1px solid #d2e3ff; }
+  /* A source badge names a layer this section draws on. When that layer's file
+     is gone the badge would still advertise it, so the absent variant is greyed
+     and says so outright rather than being silently dropped. */
+  .ci-src-obs.is-off { background:#f3f4f6; color:#8a929b; border-color:#e3e5e8; }
 
   /* ── DSS answer strip (the six questions, answered at a glance) ───────────── */
   .ci-answer-strip  { }
@@ -32,6 +36,9 @@
   .ci-ans-l         { font-size:.66rem; text-transform:uppercase; letter-spacing:.05em; color:#8a929b; }
   .ci-ans-v         { font-size:1.02rem; font-weight:700; color:#1f2933; line-height:1.18; }
   .ci-ans-s         { font-size:.7rem; color:#9aa1a9; }
+  /* An absent dataset is a STATE, not a value: lighter and italic so it never
+     reads as the name of a pest or a season. Applied by crop_intelligence.js. */
+  .ci-ans-v.is-absent { font-size:.82rem; font-weight:600; font-style:italic; color:#98a1aa; }
 
   /* ── Primary (government) vs enrichment (observation) blocks ──────────────── */
   .ci-primary       { background:#fff; border:1px solid #cfe9d8; border-left:5px solid #198754;
@@ -86,7 +93,7 @@
       <p class="text-muted mb-1 small">
         <span data-i18n="ci-subtitle">Historical pest &amp; disease intelligence — reference dashboard</span> &nbsp;|&nbsp;
         <span class="ci-src ci-src-gov"><i class="bi bi-building"></i>Official Government Records</span>
-        <span class="ci-src ci-src-obs ms-1"><i class="bi bi-database"></i>Project Observation Dataset</span>
+        <span class="ci-src ci-src-obs ms-1{% if not obs_any %} is-off{% endif %}"><i class="bi bi-database"></i>Project Observation Dataset{% if not obs_any %} · absent{% endif %}</span>
       </p>
       <p class="section-sub mb-0">
         <i class="bi bi-info-circle me-1"></i>
@@ -109,7 +116,7 @@
     </div>
     <div class="col-6 col-md-3 col-xl">
       <div class="ci-ans-tile text-center"><div class="ci-ans-l">Documented Pest/Disease Classes</div>
-        <div class="ci-ans-v text-primary" id="ci-stat-classes">—</div><div class="ci-ans-s">Across all 3 crops</div></div>
+        <div class="ci-ans-v text-primary" id="ci-stat-classes">—</div><div class="ci-ans-s" id="ci-stat-classes-sub">Across all 3 crops</div></div>
     </div>
     <div class="col-6 col-md-3 col-xl">
       <div class="ci-ans-tile text-center"><div class="ci-ans-l">Peak Outbreak Window</div>
@@ -185,9 +192,12 @@
     <span class="badge bg-success text-white ci-section-badge">02</span>
     <h5 class="fw-bold mb-0 text-dark">Rice — Historical Intelligence</h5>
     <span class="ci-src ci-src-gov"><i class="bi bi-building"></i>Gov Records</span>
-    <span class="ci-src ci-src-obs"><i class="bi bi-database"></i>Observation Dataset</span>
+    <span class="ci-src ci-src-obs{% if not observation['Rice'].available %} is-off{% endif %}"><i class="bi bi-database"></i>Observation Dataset{% if not observation['Rice'].available %} · absent{% endif %}</span>
   </div>
-  <div class="section-sub mb-2">The richest documented crop — full insect-pest <em>and</em> disease catalog, with official wet-season outbreak records.</div>
+  {# The first half of this sentence describes the observation dataset; the
+     second half describes the government records, which are hard-coded in
+     routes.py and survive a dataset removal. Only the first half is dropped. #}
+  <div class="section-sub mb-2">{% if observation['Rice'].available %}The richest documented crop — full insect-pest <em>and</em> disease catalog, with official wet-season outbreak records.{% else %}Official wet-season outbreak records only — the Rice observation dataset {{ observation['Rice'].phrase }}, so the documented pest and disease catalog is not shown below.{% endif %}</div>
 
   <div class="card chart-card shadow-sm mb-4 border-start border-success border-4">
     <div class="card-body">
@@ -248,8 +258,11 @@
             </div>
             <div class="alert alert-warning d-flex gap-2 py-2 px-2 small mt-2 mb-0">
               <i class="bi bi-lightbulb-fill flex-shrink-0 mt-1 text-warning"></i>
+              {# The peak figures are government records and always stand. The
+                 second sentence compares them against the Rice training set,
+                 so it may only be made while that dataset exists. #}
               <div><strong>Key finding:</strong> Rice Bug peaked at 51 HAS in WS-2023 (vs 26 HAS Stem Borer that year).
-                Rice Bug is not in the ML training set — a documented gap between local field records and the model.</div>
+                {% if observation['Rice'].available %}Rice Bug is not in the ML training set — a documented gap between local field records and the model.{% else %}The Rice training dataset {{ observation['Rice'].phrase }}, so this record cannot currently be compared against it.{% endif %}</div>
             </div>
           </div>
         </div>
@@ -321,9 +334,11 @@
     <span class="badge bg-warning text-dark ci-section-badge">03</span>
     <h5 class="fw-bold mb-0 text-dark">Mango — Historical Intelligence</h5>
     <span class="ci-src ci-src-gov"><i class="bi bi-building"></i>Gov Records</span>
-    <span class="ci-src ci-src-obs"><i class="bi bi-database"></i>Observation Dataset</span>
+    <span class="ci-src ci-src-obs{% if not observation['Mango'].available %} is-off{% endif %}"><i class="bi bi-database"></i>Observation Dataset{% if not observation['Mango'].available %} · absent{% endif %}</span>
   </div>
-  <div class="section-sub mb-2">Dry-season flowering crop — Mango Hopper pressure peaks Nov–Feb, with Anthracnose as the key wet-season disease.</div>
+  {# Mango Hopper pressure is an official record; Anthracnose is only in the
+     observation dataset, so that clause goes when the dataset does. #}
+  <div class="section-sub mb-2">{% if observation['Mango'].available %}Dry-season flowering crop — Mango Hopper pressure peaks Nov–Feb, with Anthracnose as the key wet-season disease.{% else %}Dry-season flowering crop — Mango Hopper pressure peaks Nov–Feb in the official records. The Mango observation dataset {{ observation['Mango'].phrase }}, so the documented disease catalog is not shown below.{% endif %}</div>
 
   <div class="card chart-card shadow-sm mb-4 border-start border-warning border-4">
     <div class="card-body">
@@ -438,9 +453,11 @@
     <span class="badge text-white ci-section-badge" style="background:#6f42c1;">04</span>
     <h5 class="fw-bold mb-0 text-dark">Eggplant — Historical Intelligence</h5>
     <span class="ci-src ci-src-gov"><i class="bi bi-building"></i>Gov Records</span>
-    <span class="ci-src ci-src-obs"><i class="bi bi-database"></i>Observation Dataset</span>
+    <span class="ci-src ci-src-obs{% if not observation['Eggplant'].available %} is-off{% endif %}"><i class="bi bi-database"></i>Observation Dataset{% if not observation['Eggplant'].available %} · absent{% endif %}</span>
   </div>
-  <div class="section-sub mb-2">Fruit Borer recurs in two windows a year (Jan–May, Oct–Jan); the observation dataset adds the documented disease catalog.</div>
+  {# Fruit Borer is an official record; the disease catalog is the observation
+     dataset's contribution, so the second clause is conditional. #}
+  <div class="section-sub mb-2">{% if observation['Eggplant'].available %}Fruit Borer recurs in two windows a year (Jan–May, Oct–Jan); the observation dataset adds the documented disease catalog.{% else %}Fruit Borer recurs in two windows a year (Jan–May, Oct–Jan) in the official records. The Eggplant observation dataset {{ observation['Eggplant'].phrase }}, so the documented disease catalog is not shown below.{% endif %}</div>
 
   <div class="card chart-card shadow-sm mb-4 border-start border-purple border-4">
     <div class="card-body">
@@ -558,7 +575,7 @@
     <span class="badge bg-secondary text-white ci-section-badge">05</span>
     <h5 class="fw-bold mb-0 text-dark">Data Transparency &amp; Scope</h5>
   </div>
-  <div class="section-sub mb-2">Two clearly-labelled layers — official government evidence, and the project's documented observation dataset.</div>
+  <div class="section-sub mb-2">{% if obs_any %}Two clearly-labelled layers — official government evidence, and the project's documented observation dataset.{% else %}Official government evidence only — every observation dataset behind this page is currently absent.{% endif %}</div>
 
   <div class="card chart-card shadow-sm border-start border-secondary border-3 mb-3">
     <div class="card-body">
@@ -569,16 +586,44 @@
             <li>Source: Balanga City Agriculture Office documentation (real field outbreak records)</li>
             <li>Drives every <strong>Official Outbreak Records</strong> chart, table and threshold on this page</li>
             <li>Coverage: WS-2021–WS-2025 (Rice); 2022–2025 (Eggplant); 2021–2024 (Mango)</li>
-            <li>Rice Bug is documented here but is not in the ML training dataset</li>
+            {# A comparison against the Rice training dataset, so it belongs to
+               the observation layer's lifetime even though the bullet sits in
+               the government-records column. #}
+            <li>Rice Bug is documented here{% if observation['Rice'].available %} but is not in the ML training dataset{% else %}; the Rice training dataset {{ observation['Rice'].phrase }}, so no comparison against it can be made{% endif %}</li>
           </ul>
         </div>
+        {# This is the page's own honesty section, so it is the one place that
+           must never describe the observation layer in the present tense while
+           the files are gone. `drives`, `surfaces` and the weather provenance
+           are all claims about CSVs on disk; when those are absent the bullets
+           are restated in the past tense and the absence is named outright. #}
         <div class="col-md-6">
           <h6 class="fw-semibold mb-2"><span class="ci-src ci-src-obs"><i class="bi bi-database"></i>Project Observation Dataset</span></h6>
+          {% if obs_absent %}
+          <div class="alert alert-warning py-2 px-2 small d-flex gap-2 mb-2">
+            <i class="bi bi-exclamation-triangle-fill flex-shrink-0 mt-1"></i>
+            <div>{% if obs_any %}The <strong>{{ obs_absent | join(', ') }}</strong> observation
+              {{ 'datasets are' if obs_absent | length > 1 else 'dataset is' }} absent.
+              Nothing on this page is computed from
+              {{ 'them' if obs_absent | length > 1 else 'it' }} — the sections
+              above show official records only.{% else %}<strong>Every observation dataset behind this page is absent.</strong>
+              Nothing on this page is computed from the observation layer; only the
+              official government records and the PAGASA normals below are still in use.{% endif %}
+              {% if obs_removed %}A snapshot was saved before removal — an
+              administrator can restore it from Dataset Management.{% endif %}</div>
+          </div>
+          {% endif %}
           <ul class="small text-muted mb-0 ps-3">
-            <li>The same documented hybrid dataset used by <a href="{{ url_for('main.analytics_view') }}" class="text-decoration-none">Trends &amp; Forecast</a> (real Balanga records anchored, with rule-labelled augmentation where field history is missing)</li>
-            <li>Drives <strong>Most Active Pests/Diseases</strong>, the <strong>monthly occurrence calendar</strong>, and the answer strips</li>
+            <li>The same documented hybrid dataset {{ 'used' if obs_any else 'that was used' }} by <a href="{{ url_for('main.analytics_view') }}" class="text-decoration-none">Trends &amp; Forecast</a> (real Balanga records anchored, with rule-labelled augmentation where field history is missing)</li>
+            {% if obs_any %}
+            <li>Drives <strong>Most Active Pests/Diseases</strong>, the <strong>monthly occurrence calendar</strong>, and the answer strips{% if obs_absent %} — for {{ (observation.keys() | reject('in', obs_absent) | list) | join(' and ') }} only{% endif %}</li>
             <li>Surfaces the complete documented pest <em>and</em> disease catalog per crop — not just the official-record pests</li>
             <li>Weather is real NASA POWER (2014–2024), validated vs PAGASA CLIMAP</li>
+            {% else %}
+            <li><strong>Drove</strong> Most Active Pests/Diseases, the monthly occurrence calendar and the answer strips — those are empty on this page while the datasets are absent</li>
+            <li>Surfaced the complete documented pest <em>and</em> disease catalog per crop; no catalog can be shown from an absent dataset</li>
+            <li>Its weather columns were real NASA POWER (2014–2024), validated vs PAGASA CLIMAP</li>
+            {% endif %}
           </ul>
         </div>
         <div class="col-md-6">
@@ -612,6 +657,7 @@
 <script type="application/json" id="ci-records-data">{{ crop_records | tojson }}</script>
 <script type="application/json" id="ci-taxonomy-data">{{ crop_outbreaks | tojson }}</script>
 <script type="application/json" id="ci-provenance-data">{{ crop_provenance | tojson }}</script>
+<script type="application/json" id="ci-availability-data">{{ observation | tojson }}</script>
 <script type="application/json" id="ci-pagasa-data">{{ pagasa_chart_data | tojson }}</script>
 <script src="{{ url_for('static', filename='js/crop_intelligence.js') }}"></script>
 {% endblock %}
