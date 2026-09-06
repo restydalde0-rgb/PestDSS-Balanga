@@ -271,8 +271,11 @@ def build_crop_records() -> list:
     only the fields the charts/insights need. Cached per-process so the CSVs are
     parsed once (performance requirement), not on every request.
 
-    Note the crops cover different year ranges (Rice 2019–2023; Mango/Eggplant
-    2014–2024) — surfaced honestly in the UI rather than silently aligned.
+    Note the crops cover different year ranges (as of 2026-09: Rice 2014–2026;
+    Mango/Eggplant 2014–2024) — surfaced honestly in the UI rather than silently
+    aligned. The UI does NOT copy those figures: ``crop_provenance()`` below
+    returns each crop's real ``year_range`` and every page that states the
+    coverage reads it from there, so only this comment can go stale.
     """
     global _crop_records_cache
     if _crop_records_cache is not None:
@@ -531,9 +534,13 @@ def _forecast_window(s: pd.Series,
 
         end_year = max(min_end_year, first_forecast_year + horizon_years - 1)
 
-    For the bundled 2019–2023 data the calendar mode yields Jan 2024 → Dec 2028
-    (60 months): a continuous, mathematically correct chronological continuation
-    with no gap, reaching the professor's years of interest (2026–2028)."""
+    Worked example, for the data bundled as of 2026-09 (Rice runs to Dec 2026):
+    calendar mode yields Jan 2027 → Dec 2031 (60 months), since
+    ``end_year = max(2028, 2027 + 5 - 1) = 2031``. A continuous, mathematically
+    correct chronological continuation with no gap. The dates move with the
+    data — they are computed from ``s``, never hardcoded — so this example is
+    an illustration of the arithmetic, not a promise about any particular
+    year."""
     last = s.index[-1]
     start = last + pd.offsets.MonthBegin(1)
     if horizon_months:

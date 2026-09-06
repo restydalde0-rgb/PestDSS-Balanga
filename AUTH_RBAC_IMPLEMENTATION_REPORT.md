@@ -1838,3 +1838,137 @@ no sentence in the all-removed render asserts data that is absent. Full suite
 
 Details, including the survey of the same problem on other pages, are in
 `AUTH_RBAC_DEVELOPER_AUDIT.md` SECTION 31.
+
+---
+
+## 37. Trends & Forecast — Dataset-Absence & Stale-Figure Fixes (2026-09-06)
+
+**What was wrong.** Three claims on `/analytics`, reported but not fixed by §36's
+scope check.
+
+1. *The date-range note.* The filter note stated "Crops span different years
+   (Rice 2019–2023; Mango/Eggplant 2014–2024)". Rice is **2014–2026** with 2,153
+   rows — wrong for weeks, and wrong with every dataset present, so no removal
+   was needed to expose it. The Mango/Eggplant half was correct.
+2. *The exploratory-projection explainer.* Two sentences in the Exploratory
+   Filtered Projection card describe past records — "averages the whole 13-year
+   record", "It repeats the recorded yearly rhythm forward" — and sit outside the
+   client-side availability gate, so they stayed on screen beside an empty chart
+   after a dataset was removed.
+3. *The "Weather · Real NASA POWER, PAGASA-Validated" badge.* Advertised a
+   property of files on disk unconditionally.
+
+**What changed.**
+
+*The date range is computed, not corrected.* Re-typing the right numbers would
+have set up the same failure again, so the sentence is now built from the data by
+`app.routes._crop_year_coverage()`, reading `analytics.crop_provenance()` — the
+same cached per-crop summary Crop Intelligence renders, so the two pages cannot
+disagree. It is not a per-request read: that summary is cached per process and
+the route already parses the same tables. Crops sharing a range are grouped, the
+"different years" framing is used only when the ranges genuinely differ, and a
+crop with no readable table is named as absent rather than dropped. The same
+helper supplies the span that replaced the hardcoded "13-year".
+
+*The explainers are gated on `_observation_availability()`*, the helper built for
+Crop Intelligence in §36 and reused unchanged. Because the crop filter is
+client-side, absence is stated once per crop in a new alert at the top of the
+card rather than guessed at in each sentence. The `graph-help` paragraphs inside
+the availability gate were deliberately left alone — the JS already handles them
+per selection, and gating them server-side would hide text that is still true for
+a crop whose dataset survives.
+
+*The weather badge was traced before being changed.* It describes the **weather
+columns inside the crop tables**, not the managed Weather Dataset — the same
+answer found for Crop Intelligence §05. `data/raw/weather_data.csv` (NASA POWER)
+is a pipeline input merged into the crop tables; the managed `weather` key points
+at `data/raw/Weather Data.csv`, the auxiliary °F file that analytics reads only as
+a humidity fallback, which is neither NASA POWER nor PAGASA-validated. The badge
+is therefore gated on the crop datasets. Removing the Weather Dataset does not
+falsify it and does not grey it out.
+
+**Not changed.** No forecast maths, no retraining, no pipeline run, no model or
+dataset touched, no route contract or schema change, no existing test edited, and
+no JavaScript file modified.
+
+**Baseline.** Verified by diffing the full rendered `/analytics` HTML against
+`HEAD` with all four datasets present: the only visible-text change is the
+corrected date range. This is why the weather sentences keep their existing
+wording in the present state — their scope is named only in the branches where a
+crop table is actually missing.
+
+**Verified.** Sandboxed harness only: the managed CSVs and dataset-state JSONs
+were moved to a scratch vault, removal was recorded as a real administrator
+removal so the app saw `Removed` rather than `Validation Failed`, each state was
+rendered in a fresh subprocess so no cache could leak, and everything was
+restored. Three states rendered at HTTP 200 — all present, Rice only removed, all
+removed. Corrected range confirmed against live data: **Rice 2014–2026**. Full
+suite **311 passed**; live CSVs and state JSONs byte-identical before and after;
+zero editor diagnostics on both changed files.
+
+**Still stale elsewhere (reported, NOT fixed — outside this page's scope).** The
+same "Rice 2019–2023" figure survives in `templates/dashboard.html`,
+`templates/about.html`, `templates/index.html`, `static/js/main.js` (both
+locales) and the `src/analytics.py` docstrings at lines 274 and 534. Those are
+separate pages and comments, not `/analytics`, and were left for a scoped pass.
+
+---
+
+## 38. The Stale Year Figure, Everywhere Else (2026-09-07)
+
+**Scope.** §37 fixed "Rice 2019–2023" on `/analytics`. It survived in five more
+places, listed at the end of §37; this closes all of them.
+
+**What changed.** The computed coverage from §37 is now published once and read
+everywhere. `_crop_year_coverage()` gained `span_paren` (the span pre-wrapped as
+" (2014–2026)", or empty when nothing is readable), a lazy app-wide context
+processor makes `coverage` available to every template at no cost to templates
+that ignore it, and `base.html` publishes the value as a `data-year-span` meta
+tag beside the existing CSRF meta.
+
+* **`index.html`** (CRISP-DM phase 2) and **`dashboard.html`** (training-data
+  banner) now compose the sentence from `coverage`, never a literal.
+* **`static/js/main.js`** is a static file with no Jinja, so both the English and
+  Tagalog copies carry a `{yearspan}` placeholder that `applyLanguage()` fills
+  from the meta tag. This is the important one: the old literal was stale in
+  BOTH locales at once, because a figure typed into a translation string has to
+  be maintained by a translator.
+* **`src/analytics.py`** — corrected literals, since these are docstrings. Both
+  now point at the computed source, and the `_forecast_window` worked example was
+  recomputed for current data (Jan 2027 to Dec 2031).
+
+**Where computing was the wrong answer — about.html.** This one could not be
+mechanically fixed. The figure sat inside "Bacterial Leaf Blight ... outside the
+2019–2023 modelling window", and Rice now runs 2014–2026, so computing it would
+have asserted that a Feb 2025 record falls outside a window that contains it.
+Checking why turned up two claims the pest-and-disease expansion had already
+overturned: Bacterial Leaf Blight IS a modelled Rice class (119 rows), and three
+eggplant disease classes DO exist (Bacterial Wilt, Phomopsis Blight, Cercospora
+Leaf Spot) and are entirely generated — `is_real = 0` on every row. The page
+asserted the opposite of both. All three copies (template, en, fil) were
+corrected, and the corrected text now discloses the eggplant classes' synthetic
+provenance, which is the more important fact and was absent. The year figure
+needed no computing because the exclusion-window claim it supported no longer
+exists.
+
+**Not changed.** No forecast maths, no retraining, no pipeline run, no model or
+dataset touched, no route contract or schema change, no existing test edited.
+
+**Verified.** Same sandboxed harness as §37, extended to `/`, `/dashboard`,
+`/about` and `/analytics` across three dataset states — HTTP 200 throughout, and
+a visible-text diff against `HEAD` showing only the corrected figures and the
+`about.html` correction. Because the Tagalog string only reaches the DOM through
+JavaScript, the language toggle was additionally driven in real Chromium: both
+locales render the computed span, both close cleanly when the span is empty, and
+no `{yearspan}` literal leaks into the DOM. `node --check` clean, zero editor
+diagnostics on all eight changed files, full suite **311 passed**, live CSVs and
+dataset-state JSONs byte-identical.
+
+**Reported, NOT fixed.** `app/routes.py:_get_db()` connects to a module-level
+`DB_PATH` literal and ignores `PESTDSS_DB_PATH`, so dashboard and history queries
+read the live `predictions.db` even under a redirected test environment — which
+weakens the isolation guarantee `tests/conftest.py` documents. Found because the
+`/dashboard` no-records banner never appeared in the sandbox. Only GETs were
+issued and nothing was written; the harness worked around it in-process. Fixing
+it changes database access for every page that uses `_get_db()`, so it belongs in
+its own scoped change.

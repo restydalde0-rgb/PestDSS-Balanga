@@ -183,12 +183,17 @@
     <h2 class="text-center fw-bold mb-2" data-i18n="crisp-title">CRISP-DM Methodology</h2>
     <p class="text-center text-muted mb-5" data-i18n="crisp-sub">The six-phase data science lifecycle applied in this project</p>
     <div class="row g-3 justify-content-center">
+      {#- Phase 2's year span is COMPUTED (coverage.span_paren), never typed: the
+          "2019-2023" literal that used to sit here was stale for weeks. The
+          Tagalog and English copies of the same sentence live in
+          static/js/main.js and carry a {yearspan} placeholder that base.html's
+          data-year-span meta tag fills, so all three stay in step. -#}
       {% set phases = [
         ('1', 'Business Understanding', 'bi-briefcase', 'success',
          'Define DSS goals: predict pest outbreaks and risk levels for Balanga City farmers.',
          'crisp-phase-1', 'crisp-desc-1'),
         ('2', 'Data Understanding', 'bi-database', 'primary',
-         'Explore pest records (2019–2023) and local weather data; identify patterns and quality issues.',
+         'Explore pest records' ~ coverage.span_paren ~ ' and local weather data; identify patterns and quality issues.',
          'crisp-phase-2', 'crisp-desc-2'),
         ('3', 'Data Preparation', 'bi-tools', 'warning',
          'Merge datasets, encode months, engineer features: temp range, humidity risk, season, severity.',

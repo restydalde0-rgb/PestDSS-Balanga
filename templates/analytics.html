@@ -182,6 +182,10 @@
   .mb-cyan          { background:#e0f6fb; color:#0a7d92; border:1px solid #c2ecf3; }
   .mb-green         { background:#e6f6ec; color:#0f7a3d; border:1px solid #cdebd6; }
   .mb-amber         { background:#fff4e2; color:#b5560a; border:1px solid #ffe2bd; }
+  /* A method badge advertises a property of a file on disk. When that file is
+     gone the badge must not keep advertising it, so the absent variant is
+     greyed out and says so in its own label. */
+  .method-badge.is-off { background:#f3f4f6; color:#8a929b; border:1px solid #e3e5e8; }
   .plain-list       { line-height:1.65; }
 
   /* ── Single forecasting disclaimer (before forecasting modules) ─────────── */
@@ -411,7 +415,11 @@
     <div class="small text-muted mt-2"><i class="bi bi-info-circle me-1"></i>Lists follow a central
       <strong>Crop → Type → Specific</strong> taxonomy (invalid combos never appear). The <strong>Barangay</strong>
       filter drives the GIS map / prediction history only — pest and disease records aren't geo-tagged per barangay, so charts
-      aren't split by barangay (nothing fabricated). Crops span different years (Rice 2019–2023; Mango/Eggplant 2014–2024).</div>
+      aren't split by barangay (nothing fabricated).
+      {# Computed by routes._crop_year_coverage from the prepared tables. This
+         sentence used to be a literal ("Rice 2019-2023") and was wrong for
+         weeks after the Rice table was rebuilt; a figure that describes a file
+         the pipeline rewrites must be read from that file. #}{{ coverage.note }}</div>
   </div>
 
   <!-- ── STEP 10: Dynamic Executive Summary (recomputed from filtered data) ── -->
@@ -1181,6 +1189,31 @@
 
   <div class="card chart-card shadow-sm mb-4" id="exploratory-card"><div class="card-body">
 
+    {#- Both projections in this card are built from the crop observation
+        datasets, and every explainer below describes "the record" / "past
+        records" in the present tense. Those are claims about files, so the
+        absence is stated ONCE here rather than repeated in each explainer.
+        Absence is per-crop and the crop filter is client-side, so this names
+        the crops instead of guessing which one is selected. -#}
+    {% if obs_absent %}
+    <div class="alert alert-warning d-flex gap-2 py-2 px-3 small mb-3" id="exp-dataset-absent">
+      <i class="bi bi-exclamation-triangle-fill flex-shrink-0 mt-1"></i>
+      <div>{% if obs_any %}The <strong>{{ obs_absent | join(', ') }}</strong> observation
+        {{ 'datasets are' if obs_absent | length > 1 else 'dataset is' }} absent, so no
+        projection can be built for
+        {{ 'those crops' if obs_absent | length > 1 else obs_absent[0] }} — selecting
+        {{ 'them' if obs_absent | length > 1 else 'it' }} will show no records. The
+        explanations below describe the crops whose datasets are still
+        readable.{% else %}<strong>Every crop observation dataset behind this panel is
+        absent.</strong> Neither projection can be built, and the explanations below
+        describe how the methods work rather than any record this system currently
+        holds.{% endif %}
+        {% if obs_removed %}A snapshot was saved before removal — an administrator can
+        restore {{ 'them' if obs_removed | length > 1 else 'it' }} from Dataset
+        Management.{% endif %}</div>
+    </div>
+    {% endif %}
+
     <!-- ════════ EXPLORATORY FORECAST HORIZON ════════
          Governs BOTH tabs (Trend Direction and Seasonal Projection) so the two
          always describe the same window, and switching tabs cannot change it.
@@ -1207,11 +1240,19 @@
         This horizon applies only to the exploratory filtered projection. The
         administrator-approved forecast above uses its own versioned forecast package.
       </div>
+      {#- The span was hardcoded as "13-year" beside a filter-driven panel. It is
+          now read from the same computed coverage the filter note uses, and the
+          whole comparison is dropped when no dataset is left to compare over:
+          "has run above that average" is a claim about records on disk. -#}
       <div class="small text-muted mt-2 border-top pt-2">
-        <i class="bi bi-info-circle me-1"></i>These are two different methods. The trend
-        projection averages the whole 13-year record; the seasonal projection follows the most
+        <i class="bi bi-info-circle me-1"></i>{% if obs_any %}These are two different methods. The trend
+        projection averages the whole{% if coverage.span_years %} {{ coverage.span_years }}-year{% endif %}
+        record; the seasonal projection follows the most
         recent years, which have run above that average. Neither is wrong. The approved
-        forecast above uses the trend method.
+        forecast above uses the trend method.{% else %}These are two different methods: the trend
+        projection averages the whole record, and the seasonal projection follows the most recent
+        years. Neither can be run right now — there is no recorded history left to average or to
+        project forward. The approved forecast above uses the trend method.{% endif %}
       </div>
       <div class="small text-warning-emphasis mt-2 d-none" id="exp-horizon-caution">
         <i class="bi bi-exclamation-triangle me-1"></i>Longer projections carry greater
@@ -1273,9 +1314,15 @@
       <div class="tab-pane fade" id="pane-sa" role="tabpanel" aria-labelledby="tab-sa">
 
   <!-- ════════ FORECAST 2: SEASONAL OBSERVATION PROJECTION (SARIMA) ════════ -->
+        {#- "It repeats the recorded yearly rhythm forward" sits OUTSIDE the
+            client-side #sa-available gate, so it stayed on screen beside an empty
+            chart once the datasets went. There is no rhythm to repeat when none
+            of them are readable. -#}
         <div class="section-sub mb-2">A seasonal (SARIMA) projection of the <strong>monthly observation frequency</strong> (records/month) for
-          <strong id="sa-crop-label">the selected crop</strong>. It repeats the recorded yearly rhythm forward as
-          <strong>decision support, not a guaranteed outcome</strong> — future conditions may differ. No hectare figures are projected.</div>
+          <strong id="sa-crop-label">the selected crop</strong>. {% if obs_any %}It repeats the recorded yearly rhythm forward as
+          <strong>decision support, not a guaranteed outcome</strong> — future conditions may differ. No hectare figures are projected.{% else %}It works by repeating a recorded yearly
+          rhythm forward, so it cannot be produced while every crop observation dataset is absent —
+          there is no recorded rhythm to repeat.{% endif %}</div>
         <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-2">
           <h6 class="chart-title mb-0"><i class="bi bi-graph-up-arrow text-danger me-1"></i>Projected Monthly Observation Frequency <span id="sa-title-range"></span></h6>
         </div>
@@ -1357,7 +1404,16 @@
   <div class="card method-card shadow-sm mb-4"><div class="card-body p-3 p-lg-4">
     <div class="d-flex flex-wrap gap-2 mb-3">
       <span class="method-badge mb-blue"><i class="bi bi-database-fill-gear me-1"></i>Hybrid Dataset · Real + Synthetic Augmentation</span>
-      <span class="method-badge mb-cyan"><i class="bi bi-cloud-drizzle-fill me-1"></i>Weather · Real NASA POWER, PAGASA-Validated</span>
+      {#- SCOPE OF THIS BADGE: it describes the weather FEATURE COLUMNS baked into
+          the three crop tables (temp/tempmax/tempmin/humidity/rainfall), not the
+          managed Weather Dataset. Those columns were merged in from
+          data/raw/weather_data.csv (NASA POWER, src/build_weather_dataset.py) by
+          the pipeline; the managed 'weather' key points at data/raw/Weather
+          Data.csv (src/paths.WEATHER_FILE_CSV), the auxiliary °F file that
+          analytics uses only as a humidity fallback and that is NOT NASA POWER.
+          So this is gated on the CROP datasets, exactly as Crop Intelligence §05
+          is — removing the Weather Dataset does not falsify it. -#}
+      <span class="method-badge mb-cyan{% if not obs_any %} is-off{% endif %}"><i class="bi bi-cloud-drizzle-fill me-1"></i>Weather · Real NASA POWER, PAGASA-Validated{% if not obs_any %} · crop tables absent{% endif %}</span>
       <span class="method-badge mb-green"><i class="bi bi-shield-check me-1"></i>Models Unchanged · No Retraining</span>
       <span class="method-badge mb-amber"><i class="bi bi-graph-up-arrow me-1"></i>Forecasts · Demonstration Only</span>
       <span class="method-badge mb-cyan"><i class="bi bi-geo-alt-fill me-1"></i>GIS · Official Boundaries + DENR Flood Maps</span>
@@ -1384,8 +1440,21 @@
       <li><strong>The Rice record counts are unavailable</strong> because the prepared Rice dataset could not be read.
         The Mango and Eggplant sections above are unaffected.</li>
       {% endif %}
+      {#- Same scope as the badge above: these are the crop tables' weather
+          columns, so the claim stands or falls with those tables. -#}
+      {% if obs_any %}
       <li><strong>The weather data is real</strong> — NASA POWER historical observations (2014–2024) for Balanga City
-        (temperature, humidity and rainfall), validated against the official PAGASA normals with sub-degree agreement.</li>
+        (temperature, humidity and rainfall), validated against the official PAGASA normals with sub-degree agreement.{% if obs_absent %}
+        These are the weather columns inside the crop tables; the {{ obs_absent | join(', ') }}
+        {{ 'tables are' if obs_absent | length > 1 else 'table is' }} absent, so this describes the remaining
+        {{ (observation.keys() | reject('in', obs_absent) | list) | join(' and ') }}
+        {{ 'tables' if (observation | length) - (obs_absent | length) > 1 else 'table' }}.{% endif %}</li>
+      {% else %}
+      <li><strong>The weather data was real</strong> — NASA POWER historical observations (2014–2024) for Balanga City
+        (temperature, humidity and rainfall), validated against the official PAGASA normals with sub-degree agreement.
+        Those are the weather columns inside the crop tables, and every crop table is absent, so no weather column is
+        in use on this page.</li>
+      {% endif %}
       <li><strong>The two forecasts{% if meta.fcast_end_year %} (through {{ meta.fcast_end_year }}){% endif %} are demonstration examples.</strong>
         {% if meta.hist_end %}They continue the timeline after {{ meta.hist_end }} to show what the system can do{% else %}They show what the system can do{% endif %} — not guaranteed predictions.</li>
       <li><strong>The risk-prediction models were retrained to cover both pests and diseases.</strong> Every outbreak class
@@ -1410,10 +1479,12 @@
         This dashboard uses a <strong>hybrid dataset</strong> — available historical pest and disease records from the
         Balanga City Agriculture Office{% if provenance.real_year_range %} ({{ provenance.real_year_range }}){% endif %}
         <strong>supplemented with synthetic data augmentation</strong> to address data scarcity, preserving realistic
-        seasonality and pest-occurrence patterns without contradicting the real observations. Weather features come from
+        seasonality and pest-occurrence patterns without contradicting the real observations. Weather
+        features {{ 'come' if obs_any else 'came' }} from
         <strong>real NASA POWER historical observations (2014&ndash;2024)</strong> for Balanga City &mdash; temperature,
         humidity and rainfall &mdash; validated against the official <strong>PAGASA CLIMAP</strong> monthly normals
-        (sub-degree agreement, so no bias correction was applied). The trend &amp; pattern charts are honest
+        (sub-degree agreement, so no bias correction was applied){% if not obs_any %}. Those features are columns
+        inside the crop tables, and every crop table is absent, so none of them is currently in use{% endif %}. The trend &amp; pattern charts are honest
         <em>summaries of the actual recorded history</em>; the
         forecasting modules (Linear Regression and SARIMA) are <strong>demonstration-only</strong> illustrations of
         system capability — not validated real-world forecasts — continuing chronologically{% if meta.hist_end %}

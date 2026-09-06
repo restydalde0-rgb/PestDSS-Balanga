@@ -315,11 +315,16 @@
                 <p class="text-muted mb-0" style="font-size:0.8rem;" data-i18n="about-trans-datasrc-body">
                   Public Philippine/Southeast-Asian surveillance programmes (DA-BPI, PhilRice, IRRI <strong>PRIME/PRISM</strong>)
                   were reviewed; none publish an integratable <em>row-level</em> pest×weather×month dataset for this locality,
-                  so no incompatible foreign data was imported. The one real local disease record not yet modelled —
-                  <strong>Bacterial Leaf Blight</strong> (2 reports, Feb 2025, outside the 2019–2023 modelling window) — was
-                  intentionally <em>not</em> added as a class: too few, out-of-window records would form a weak,
-                  near-fully-synthetic class. No eggplant disease class was fabricated, as no local occurrence data exists.
-                  See <code>DATA_EXPANSION_REPORT.md</code>.
+                  so no incompatible foreign data was imported. The one real local disease record left unmodelled at the time —
+                  <strong>Bacterial Leaf Blight</strong> (2 reports, Feb 2025) — was initially <em>not</em> added as a class,
+                  being too few to form anything but a near-fully-synthetic one. It was <strong>subsequently added</strong> in
+                  the pest-and-disease expansion and the Rice model predicts it today. The three eggplant disease classes
+                  (Bacterial Wilt, Phomopsis Blight, Cercospora Leaf Spot) were added in the same expansion and carry
+                  {# "Trends & Forecast" below is deliberately plain text, not a link: this
+                     element is data-i18n, so a language toggle replaces its innerHTML with
+                     the string from main.js and a link would silently disappear. #}
+                  <strong>no real local occurrence records at all</strong> — every row is generated. The per-crop
+                  real-vs-generated split is disclosed on the Trends &amp; Forecast page. See <code>DATA_EXPANSION_REPORT.md</code> and <code>MODEL_RETRAIN_REPORT.md</code>.
                 </p>
               </div>
             </div>

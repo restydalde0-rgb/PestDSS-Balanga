@@ -580,21 +580,23 @@ def _build_pagasa_chart_data() -> dict:
             'max_temp': max_temps, 'min_temp': min_temps}
 
 
-#: Which managed dataset backs each crop's observation layer on Crop Intelligence.
-#: Rice reads the prepared feature table; Mango/Eggplant read their training tables.
+#: Which managed dataset backs each crop's observation layer. Rice reads the
+#: prepared feature table; Mango/Eggplant read their training tables. Shared by
+#: Crop Intelligence and Trends & Forecast, which describe the same three files.
 _CROP_DATASET_KEY = {'Rice': 'rice', 'Mango': 'mango', 'Eggplant': 'eggplant'}
 
 
 def _observation_availability() -> dict:
     """Is each crop's Project Observation Dataset actually on disk right now?
 
-    Crop Intelligence describes the observation layer in prose — "the richest
-    documented crop", "drives Most Active Pests/Diseases". Every one of those
-    sentences is a claim ABOUT A FILE, so the page must be able to tell whether
-    that file is still there. The computed halves of the page already degrade on
-    their own (``analytics.build_crop_records`` skips a path that does not
-    exist), which is exactly what made the prose dangerous: the numbers went
-    blank while the sentences kept asserting.
+    Crop Intelligence and Trends & Forecast both describe the observation layer
+    in prose — "the richest documented crop", "the yearly rhythm seen in past
+    records". Every one of those sentences is a claim ABOUT A FILE, so a page
+    that makes them has to be able to tell whether that file is still there. The
+    computed halves of both pages already degrade on their own
+    (``analytics.build_crop_records`` skips a path that does not exist), which is
+    exactly what made the prose dangerous: the numbers went blank while the
+    sentences kept asserting.
 
     Presence comes from ``mlops.dataset_state``, the same probe the ML
     Management and Prediction pages use, so this page cannot disagree with them
@@ -642,6 +644,171 @@ def _observation_availability() -> dict:
                        'on this page is computed from it.' % crop),
         }
     return out
+
+
+def _crop_year_coverage(observation=None) -> dict:
+    """Which years each crop's records actually cover, read from the datasets.
+
+    Trends & Forecast used to state this as a literal — "Rice 2019–2023;
+    Mango/Eggplant 2014–2024" — and the Rice half had been wrong for weeks: the
+    prepared Rice table now runs 2014–2026. A hand-maintained figure describing
+    a file that a pipeline rewrites is a figure that goes stale silently, so the
+    sentence is built here from the data instead.
+
+    The ranges come from ``analytics.crop_provenance()``, which is the same
+    cached per-crop summary Crop Intelligence renders, so the two pages cannot
+    disagree about coverage. Cost is one cached parse of the three prepared
+    tables per process — the page already parses them for
+    ``build_crop_records()`` — so this is not a per-request read.
+
+    A crop whose dataset is absent has no coverage to report; rather than
+    quietly dropping it (which would leave a sentence that reads as complete),
+    it is named as absent. Crops that share a range are grouped so the sentence
+    stays short, and the "different years" framing is only used when the ranges
+    genuinely differ.
+
+    Returns ``{'note', 'ranges', 'span', 'span_years', 'span_paren'}``.
+    ``span`` / ``span_years`` describe the union of the readable crops and back
+    the exploratory panel's "the whole N-year record" phrasing. ``span_paren``
+    is that span pre-wrapped as `` (2014–2026)`` — or the empty string when
+    nothing is readable — so a sentence that merely mentions the coverage in
+    passing can drop it cleanly instead of rendering an empty bracket.
+
+    ``observation`` is optional. Without it the absent-crop wording falls back to
+    "could not be read", which is why the app-wide context processor omits it:
+    that keeps the global cheap (one cached provenance read, no per-request
+    dataset probe). A page that needs the removed-vs-unavailable distinction
+    passes its own, and the explicit value wins over the global.
+    """
+    observation = observation or {}
+    try:
+        prov = analytics.crop_provenance()
+    except Exception:                                           # noqa: BLE001
+        # A coverage note is a nicety; it must never take the page down.
+        prov = {}
+
+    ranges, absent, years = {}, [], []
+    for crop in _CROP_DATASET_KEY:
+        rng = (prov.get(crop) or {}).get('year_range') or ''
+        if rng:
+            ranges[crop] = rng
+            for part in rng.split('–'):
+                try:
+                    years.append(int(part))
+                except ValueError:
+                    pass
+        else:
+            absent.append(crop)
+
+    # Group crops that share a range, in the fixed Rice/Mango/Eggplant order.
+    groups = []
+    for crop, rng in ranges.items():
+        for g in groups:
+            if g['range'] == rng:
+                g['crops'].append(crop)
+                break
+        else:
+            groups.append({'range': rng, 'crops': [crop]})
+
+    def _join(items):
+        items = list(items)
+        if len(items) <= 1:
+            return items[0] if items else ''
+        return '%s and %s' % (', '.join(items[:-1]), items[-1])
+
+    if not groups:
+        note = 'Recorded year coverage is unavailable.'
+    elif len(groups) == 1:
+        note = '%s %s %s.' % (
+            _join(groups[0]['crops']),
+            'span' if len(groups[0]['crops']) > 1 else 'spans',
+            groups[0]['range'])
+    else:
+        note = 'Crops span different years (%s).' % '; '.join(
+            '%s %s' % (_join(g['crops']), g['range']) for g in groups)
+
+    if absent:
+        # Absent crops are grouped by STATE, not listed one sentence each: an
+        # administrator who removed all three should read "the Rice, Mango and
+        # Eggplant datasets were removed", not the same clause three times. The
+        # two states keep the wording _observation_availability already settled
+        # on, so "removed" and "unavailable" are never conflated.
+        wording = {'removed':     ('was removed', 'were removed'),
+                   'unavailable': ('could not be read', 'could not be read')}
+        by_state = {}
+        for c in absent:
+            by_state.setdefault(
+                (observation.get(c) or {}).get('state') or 'unavailable',
+                []).append(c)
+        for state, crops in by_state.items():
+            one, many = wording.get(state, wording['unavailable'])
+            note += ' The %s dataset%s %s.' % (
+                _join(crops), 's' if len(crops) > 1 else '',
+                many if len(crops) > 1 else one)
+
+    span = ('%d–%d' % (min(years), max(years))
+            if years and min(years) != max(years)
+            else (str(years[0]) if years else ''))
+    return {
+        'note':       note,
+        'ranges':     ranges,
+        'span':       span,
+        'span_paren': (' (%s)' % span) if span else '',
+        # Inclusive, so 2014–2026 is 13 years — the figure the exploratory
+        # panel prints. None when nothing is readable.
+        'span_years': (max(years) - min(years) + 1) if years else None,
+    }
+
+
+class _LazyCoverage:
+    """``coverage`` for templates that only mention the year span in passing.
+
+    Every page inherits ``base.html``, which publishes the recorded year span as
+    a meta tag for ``static/js/main.js``. Computing the coverage eagerly on each
+    of those renders would be waste, so this defers the work to first attribute
+    access and caches it for the rest of the request. Templates that never touch
+    ``coverage`` pay nothing at all.
+
+    Deliberately built per request rather than once per process: the underlying
+    ``crop_provenance()`` cache is invalidated when a dataset changes, and a
+    long-lived wrapper would pin a stale copy past that invalidation.
+    """
+
+    __slots__ = ('_data',)
+
+    def __init__(self):
+        self._data = None
+
+    def _resolve(self):
+        if self._data is None:
+            self._data = _crop_year_coverage()
+        return self._data
+
+    def __getattr__(self, name):
+        # Only the payload's own keys resolve. Anything else — including the
+        # dunders Jinja probes for (__html__, __getitem__ on old-style checks) —
+        # must raise AttributeError so those probes fail normally.
+        if name.startswith('_'):
+            raise AttributeError(name)
+        try:
+            return self._resolve()[name]
+        except KeyError:
+            raise AttributeError(name) from None
+
+    def __getitem__(self, key):
+        return self._resolve()[key]
+
+
+@main.app_context_processor
+def _inject_coverage():
+    """Make the computed dataset year coverage available to every template.
+
+    base.html publishes it as a meta tag, and any page that states the coverage
+    in prose reads it from here rather than carrying a literal — the literals are
+    exactly what went stale. Lazy, so this costs nothing on a template that does
+    not use it, and overridden by any route that passes its own ``coverage``.
+    """
+    return {'coverage': _LazyCoverage()}
 
 
 def _dashboard_filter_sql(barangay_filter='All', crop_filter='All'):
@@ -1250,6 +1417,14 @@ def analytics_view():
     gis_barangays     = _load_gis_barangay_names()
     barangay_history  = _barangay_prediction_history()
 
+    # Which crop observation datasets are still on disk, and what years they
+    # actually cover. This page asserts both in prose — "the yearly rhythm seen
+    # in past records", "Crops span different years (...)" — and both assertions
+    # were being made regardless of what was on disk. Same probe Crop
+    # Intelligence uses, so the two pages cannot disagree.
+    observation = _observation_availability()
+    coverage    = _crop_year_coverage(observation)
+
     # NOTE: the approved forecast package is deliberately NOT resolved here. It
     # is crop-dependent and the crop is a client-side filter, so the page fetches
     # it from /api/analytics/crop-modules once the scope is known (see
@@ -1276,6 +1451,16 @@ def analytics_view():
         # Central Crop → Outbreak Type → Specific taxonomy (single source for the
         # filter cascade; only model-predictable classes — see pest_taxonomy.py).
         crop_outbreaks=crop_outbreaks(),
+        # Dataset presence + computed year coverage. `observation` drives the
+        # per-crop prose; the three roll-ups below are derived here rather than
+        # in the template so the wording decisions stay in one place (matching
+        # the Crop Intelligence route).
+        observation=observation,
+        coverage=coverage,
+        obs_any=any(v['available'] for v in observation.values()),
+        obs_absent=[c for c, v in observation.items() if not v['available']],
+        obs_removed=[c for c, v in observation.items()
+                     if v['state'] == 'removed'],
     )
 
 

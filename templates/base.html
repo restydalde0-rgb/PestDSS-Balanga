@@ -7,6 +7,13 @@
      body, so the "no Jinja inside executable <script>" rule still holds.
      Read by window.PestCSRF in static/js/ui_common.js. #}
   <meta name="csrf-token" content="{{ csrf_token() }}" />
+  {# Recorded year span of the project's pest datasets, computed from the files
+     themselves (routes._crop_year_coverage). Pre-wrapped as " (2014-2026)", or
+     empty when nothing is readable, so a sentence can drop it without leaving
+     an empty bracket. A meta attribute for the same reason as the token above:
+     no Jinja inside an executable <script>. Read by applyLanguage() in
+     static/js/main.js to fill the {yearspan} placeholder in translated copy. #}
+  <meta name="data-year-span" content="{{ coverage.span_paren }}" />
   <title>{% block title %}Pest DSS — Balanga City, Bataan{% endblock %}</title>
 
   <!-- Bootstrap 5 -->

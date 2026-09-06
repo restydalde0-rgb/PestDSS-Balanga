@@ -3552,3 +3552,270 @@ modules by rendering each in both states and diffing the visible text.
   work; `/admin/datasets` correctly shows **Removed** plus the snapshot offer.
 
 Left untouched pending a scope decision.
+
+---
+
+## 32. Trends & Forecast — the three claims §31.6 reported (2026-09-06)
+
+Closes the three `/analytics` items §31.6 left "pending a scope decision".
+Presentation only: no forecast maths, no retraining, no pipeline run, no schema
+or route contract change, no dataset read, written or moved, no existing test
+edited, no JavaScript touched.
+
+## 32.1 The date-range note — computed, not corrected
+
+The filter note read "Crops span different years (Rice 2019–2023;
+Mango/Eggplant 2014–2024)". The Rice half had been wrong for weeks: the
+prepared Rice table is **2014–2026** (2,153 rows). The Mango/Eggplant half was
+right.
+
+It was not re-typed with the right numbers. A literal describing a file that a
+pipeline rewrites goes stale silently — that is how this one broke — so the
+sentence is now built by the new `app.routes._crop_year_coverage()`:
+
+* Ranges come from `analytics.crop_provenance()`, which already returns a
+  per-crop `year_range` and is the **same cached summary Crop Intelligence
+  renders**, so the two pages cannot disagree about coverage.
+* **Cost is not a per-request read.** `crop_provenance()` is cached per process
+  behind `_crop_provenance_cache`, and the route already parses the same three
+  tables for `build_crop_records()`. One cached parse per process, invalidated
+  through `app.cache_invalidation` like every other analytics cache — so no
+  alternative to render-time computation was needed.
+* Crops sharing a range are **grouped** ("Mango and Eggplant span 2014–2024"),
+  and the "Crops span different years" framing is used **only when the ranges
+  actually differ** — the old sentence asserted difference unconditionally.
+* A crop with no readable table is **named as absent**, grouped by state, rather
+  than silently dropped: dropping it would leave a sentence that reads complete.
+* A failure in `crop_provenance()` is caught and degrades to "Recorded year
+  coverage is unavailable." A coverage note must never take the page down.
+
+`span` / `span_years` (the union of readable crops, inclusive) are returned by
+the same helper and feed §32.2.
+
+## 32.2 The exploratory-projection explainer
+
+Two explainers in the Exploratory Filtered Projection card sit **outside** the
+client-side `#lr-available` / `#sa-available` gate, so they stayed on screen
+beside an empty chart once the datasets went:
+
+* the horizon panel's "The trend projection averages the whole **13-year
+  record**; the seasonal projection follows the most recent years, **which have
+  run above that average**";
+* the SARIMA sub-heading's "**It repeats the recorded yearly rhythm forward**".
+
+Both are claims about records on disk. They are now gated on
+`_observation_availability()` — the helper built for Crop Intelligence in §31,
+reused unchanged. `13-year` is additionally no longer a literal: it is
+`coverage.span_years`, computed by §32.1.
+
+The crop filter is client-side, so absence is stated **once**, per crop, in a
+new `#exp-dataset-absent` alert at the top of the card, rather than guessed at
+in each explainer. With some crops readable the explainers stand and the alert
+names what cannot be projected; with none readable the explainers are replaced
+by a statement that neither method can be run.
+
+**Deliberately NOT gated:** the two `graph-help` paragraphs *inside*
+`#lr-available` / `#sa-available` (`"the yearly rhythm seen in past records"`,
+`"the green line is the recorded history"`). The JS already hides those and
+shows the API's own reason, **per selection**. A server-side gate there would be
+wrong: with only Rice removed and Mango selected, those paragraphs are true, and
+hiding them would suppress correct text.
+
+## 32.3 The "Weather · Real NASA POWER" badge — what it actually describes
+
+**Finding: the crop tables' weather columns, not the managed Weather Dataset** —
+the same answer as Crop Intelligence §05. Evidence:
+
+* `data/raw/weather_data.csv` (NASA POWER, produced by
+  `src/build_weather_dataset.py`) is a **pipeline input**. It is merged into the
+  crop tables by `src/data_preprocessing.py` and `src/build_crop_datasets.py`,
+  which is how `temp/tempmax/tempmin/humidity/rainfall` come to sit in
+  `features.csv`, `mango_training.csv` and `eggplant_training.csv`. It is **not**
+  a managed dataset and cannot be removed from Dataset Management.
+* The managed `weather` key points at `src.paths.WEATHER_FILE_CSV` =
+  `data/raw/Weather Data.csv` — the auxiliary °F file. `src/analytics.py` reads
+  it in exactly one place, `_weather_file_humidity()`, as **priority 2 of 3** in
+  `resolve_monthly_humidity()`, behind the processed dataset. It is not NASA
+  POWER and is not PAGASA-validated.
+* Everything `/analytics` charts as weather comes from
+  `build_crop_records()`, i.e. the crop tables.
+
+So the badge is gated on the **crop** datasets. Removing the managed Weather
+Dataset does not falsify it, and it is not gated on that. The badge greys out
+(`.method-badge.is-off`) and labels itself "· crop tables absent" only when every
+crop table is gone; its two supporting sentences pick up the scope in the same
+condition.
+
+## 32.4 Baseline is unchanged except the date range
+
+Verified by diffing the full rendered HTML of `/analytics` against `HEAD` with
+all four datasets present. The **only** visible-text change is the corrected
+date range. The two other diff hunks are line-break positions moved by Jinja tag
+stripping — the words are identical and HTML collapses the whitespace. The new
+`.method-badge.is-off` CSS rule is inert in the baseline.
+
+This is why the weather sentences were **not** reworded in the present state:
+naming their scope inline would have changed the baseline. The scope is stated
+only in the branches where a table is actually missing.
+
+## 32.5 Conventions
+
+Jinja stays out of every editor-validated region: the `<style>` block gained one
+plain CSS rule (`.method-badge.is-off`), and the executable `<script>` blocks are
+untouched — **no JavaScript file was modified by this work**. Absence is styled
+by class, never by an interpolated inline `style`. Zero editor diagnostics on
+both changed files.
+
+`_observation_availability()`'s docstring was generalised: it named Crop
+Intelligence, and two pages now depend on it. Its behaviour is unchanged.
+
+## 32.6 Verification
+
+Sandboxed harness only. The four managed CSVs and the `datasets.STATE_DIR` JSONs
+were moved into a scratch vault, removal was recorded as an administrator
+removal (`removed_at`, so `dataset_status` reports `Removed`, not
+`Validation Failed`), `/analytics` was rendered in a **fresh subprocess** per
+state so no module-level cache could leak, and everything was restored.
+
+* Three states rendered — all four present, Rice only removed, all four removed;
+  HTTP 200 in all three.
+* **Baseline unchanged** except the corrected date range (§32.4).
+* Rice-only removal: coverage note reads "Mango and Eggplant span 2014–2024.
+  The Rice dataset was removed."; the absence alert names Rice and offers the
+  snapshot; the explainers still stand for the readable crops.
+* All-removed: no explainer asserts a record the system does not hold.
+* Corrected range confirmed against live data: **Rice 2014–2026**.
+* Full suite **311 passed**. Live CSVs and state JSONs hashed before and after:
+  byte-identical.
+
+`/dashboard` and the admin modules are unaffected by this change; §31.6's
+assessment of them stands.
+
+---
+
+## 33. The "Rice 2019–2023" literal, everywhere else (2026-09-07)
+
+§32 fixed the figure on `/analytics`. The same literal survived in five more
+places; this closes them. Presentation only: no forecast maths, no retraining,
+no pipeline run, no schema or route contract change, no dataset read, written or
+moved, no existing test edited.
+
+## 33.1 One computed value, published once
+
+`_crop_year_coverage()` (§32.1) gained `span_paren` — the union span pre-wrapped
+as " (2014–2026)", or the empty string when nothing is readable — so a sentence
+that mentions coverage in passing can drop it without leaving an empty bracket.
+
+A new `_LazyCoverage` plus `@main.app_context_processor` makes `coverage`
+available to EVERY template. It is lazy: the payload is computed on first
+attribute access and cached for the request, so a template that never mentions
+coverage pays nothing. It is built per request, not per process, because the
+underlying `crop_provenance()` cache is invalidated when a dataset changes and a
+long-lived wrapper would pin a stale copy past that invalidation. The global
+omits the `observation` argument on purpose — that keeps it to one cached
+provenance read with no per-request dataset probe; `/analytics`, which needs the
+removed-vs-unavailable distinction, still passes its own, and the explicit value
+wins.
+
+`base.html` publishes the value as a `data-year-span` meta tag, next to the
+existing `csrf-token` meta and for the same reason: no Jinja inside an
+executable script element.
+
+## 33.2 The five sites
+
+| Site | Treatment |
+|---|---|
+| `templates/index.html` CRISP-DM phase 2 | Computed from `coverage.span_paren` |
+| `templates/dashboard.html` training-data banner | Computed from `coverage.ranges.Rice` |
+| `static/js/main.js` `crisp-desc-2`, en | `{yearspan}` placeholder, filled at runtime |
+| `static/js/main.js` `crisp-desc-2`, fil | `{yearspan}` placeholder, filled at runtime |
+| `src/analytics.py` docstrings ×2 | Corrected literals (comments, per instruction) |
+
+`applyLanguage()` gained `fillTokens()`, which substitutes `{yearspan}` from the
+meta tag on both the `data-i18n` and `data-i18n-ph` paths. Translated copy can
+now carry a dataset figure without a translator having to maintain it — the
+literal that went stale did so in BOTH locales at once, which is exactly the
+failure a placeholder prevents.
+
+The Jinja comment explaining phase 2 sits ABOVE the phase-list `set` block, not
+inside it: a Jinja `set` parses a single expression, and a comment inside it is a
+`TemplateSyntaxError`. Caught by rendering, not by review.
+
+The `src/analytics.py` docstrings are corrected literals because they are
+comments, but both now say the figures are illustrative and point at the computed
+source, so a future drift is visibly a comment problem rather than a UI one. The
+`_forecast_window` worked example was recomputed for the current data: Jan 2027
+to Dec 2031, since `end_year = max(2028, 2027 + 5 - 1) = 2031`.
+
+## 33.3 A stale figure that could NOT be computed — about.html
+
+`templates/about.html` (and its en/fil copies in `main.js`) carried:
+
+> The one real local disease record **not yet modelled** — Bacterial Leaf Blight
+> (2 reports, Feb 2025, **outside the 2019–2023 modelling window**) — was
+> intentionally **not** added as a class ... **No eggplant disease class was
+> fabricated**, as no local occurrence data exists.
+
+Computing the window here would have made the page WORSE: Rice now runs
+2014–2026, so Feb 2025 is INSIDE the window, and "outside the 2014–2026
+modelling window" would be a fresh falsehood. Checking why exposed two claims
+that the pest-and-disease expansion had already overturned:
+
+* **Bacterial Leaf Blight is a modelled Rice class.** It is in
+  `pest_taxonomy.CROP_OUTBREAKS` under Rice/Disease and holds 119 rows in
+  `features.csv`. The page said it was not.
+* **Three eggplant disease classes exist** — Bacterial Wilt (68 rows), Phomopsis
+  Blight (155), Cercospora Leaf Spot (116) — and every one has `is_real = 0`.
+  The page said no eggplant disease class had been created; in fact three exist
+  and are entirely generated, which is the more important disclosure and was
+  missing.
+
+Both were corrected in all three copies, and the corrected text states the
+eggplant classes' fully-synthetic provenance outright. The year figure did not
+need computing because the claim it supported — an exclusion window — no longer
+exists. The paragraph's "Trends & Forecast" mention is deliberately plain text,
+not a link: the element is `data-i18n`, so a language toggle overwrites its
+`innerHTML` and a link would silently disappear on the first toggle.
+
+## 33.4 Verification
+
+Sandboxed harness only, same construction as §32.6 (CSVs and state JSONs moved to
+a scratch vault, administrator removal recorded, one fresh subprocess per dataset
+state, everything restored).
+
+* `/`, `/dashboard`, `/about`, `/analytics` rendered in all three states — HTTP
+  200 throughout.
+* Visible-text diff against `HEAD`, all four pages: the ONLY changes are the
+  corrected figures and the `about.html` factual correction.
+* Degradation: with Rice removed the dashboard banner reads "(Rice)" and phase 2
+  reads "(2014–2024)"; with everything removed phase 2 reads "Explore pest
+  records and local weather data" — the span drops cleanly, no empty bracket.
+* **Real Chromium (Playwright)**, because the Tagalog string only reaches the DOM
+  through `applyLanguage()`: meta content " (2014–2026)"; English and Tagalog
+  both render the computed span after a toggle; with the meta forced empty both
+  close cleanly; no literal `{yearspan}` anywhere in the DOM. Only GETs; non-GET
+  aborted at the network layer.
+* `node --check static/js/main.js` clean; zero editor diagnostics on all eight
+  changed files; full suite **311 passed**; live CSVs and state JSONs
+  byte-identical before and after.
+
+## 33.5 Reported, NOT fixed — routes._get_db() ignores PESTDSS_DB_PATH
+
+`app/routes.py` defines a module-level `DB_PATH` literal (line 61) and
+`_get_db()` (line 190) connects to it directly. It does NOT consult
+`PESTDSS_DB_PATH`, which `app/db.py` reads at import time and which
+`tests/conftest.py` relies on to guarantee that no test may touch the real
+`predictions.db`.
+
+Consequence: every dashboard/history query that goes through `routes._get_db()`
+reads the LIVE `predictions.db` even under a redirected test or harness
+environment. It surfaced here because the `/dashboard` training-data banner is
+gated on a zero prediction count and never appeared in the sandbox — the live
+database has records. The harness worked around it by reassigning
+`routes.DB_PATH` in the harness process only; the repository is unchanged.
+
+Only GETs were issued, so nothing was written to the live database, and the CSV
+and state hashes confirm nothing else moved. Left unfixed: routing `_get_db()`
+through `app.db` changes database access for every page that uses it, which is a
+behaviour change well outside a text-figure pass and wants its own review of the
+conftest guarantee.

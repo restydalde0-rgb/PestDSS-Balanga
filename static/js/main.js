@@ -271,7 +271,7 @@ var TRANSLATIONS = {
     'crisp-phase-6': 'Deployment',
     // CRISP-DM phase descriptions
     'crisp-desc-1': 'Define DSS goals: predict pest outbreaks and risk levels for Balanga City farmers.',
-    'crisp-desc-2': 'Explore pest records (2019–2023) and local weather data; identify patterns and quality issues.',
+    'crisp-desc-2': 'Explore pest records{yearspan} and local weather data; identify patterns and quality issues.',
     'crisp-desc-3': 'Merge datasets, encode months, engineer features: temp range, humidity risk, season, severity.',
     'crisp-desc-4': 'Train the Rice models (Decision Tree for pest type, Random Forest for severity) and Random Forests (Mango, Eggplant) for pest type and outbreak severity.',
     'crisp-desc-5': 'Measure accuracy, precision, recall, F1; analyze confusion matrix and feature importances.',
@@ -716,7 +716,7 @@ var TRANSLATIONS = {
     'about-trans-schema-title':    '<i class="bi bi-diagram-2 me-1 text-success"></i>Pests and Diseases Already Modelled',
     'about-trans-schema-body':     'The classification schema already covers <strong>both pests and diseases</strong>, consistent with the thesis title. <strong>Rice</strong> includes Rice Blast (fungal) and Rice Tungro (viral) diseases alongside three insect pests; <strong>Mango</strong> includes Anthracnose (fungal disease) alongside two insect pests. Each prediction now states whether the model-selected class is an <em>insect pest</em> or a <em>fungal/viral disease</em> &mdash; a factual taxonomy label, never a separate rule that changes the model\'s output.',
     'about-trans-datasrc-title':   '<i class="bi bi-search me-1 text-secondary"></i>External Data Search &amp; Schema Decision',
-    'about-trans-datasrc-body':    'Public Philippine/Southeast-Asian surveillance programmes (DA-BPI, PhilRice, IRRI <strong>PRIME/PRISM</strong>) were reviewed; none publish an integratable <em>row-level</em> pest&times;weather&times;month dataset for this locality, so no incompatible foreign data was imported. The one real local disease record not yet modelled &mdash; <strong>Bacterial Leaf Blight</strong> (2 reports, Feb 2025, outside the 2019&ndash;2023 modelling window) &mdash; was intentionally <em>not</em> added as a class: too few, out-of-window records would form a weak, near-fully-synthetic class. No eggplant disease class was fabricated, as no local occurrence data exists. See <code>DATA_EXPANSION_REPORT.md</code>.',
+    'about-trans-datasrc-body':    'Public Philippine/Southeast-Asian surveillance programmes (DA-BPI, PhilRice, IRRI <strong>PRIME/PRISM</strong>) were reviewed; none publish an integratable <em>row-level</em> pest&times;weather&times;month dataset for this locality, so no incompatible foreign data was imported. The one real local disease record left unmodelled at the time &mdash; <strong>Bacterial Leaf Blight</strong> (2 reports, Feb 2025) &mdash; was initially <em>not</em> added as a class, being too few to form anything but a near-fully-synthetic one. It was <strong>subsequently added</strong> in the pest-and-disease expansion and the Rice model predicts it today. The three eggplant disease classes (Bacterial Wilt, Phomopsis Blight, Cercospora Leaf Spot) were added in the same expansion and carry <strong>no real local occurrence records at all</strong> &mdash; every row is generated. The per-crop real-vs-generated split is disclosed on the Trends &amp; Forecast page. See <code>DATA_EXPANSION_REPORT.md</code> and <code>MODEL_RETRAIN_REPORT.md</code>.',
     'about-trans-footer':          '<i class="bi bi-info-circle me-1"></i><strong>Academic Context:</strong> This system was developed as a thesis project demonstrating the application of CRISP-DM methodology and machine learning (Decision Tree (pest) and Random Forest (severity) for Rice; Random Forest for Mango and Eggplant) to localized agricultural decision support. All limitations above are documented as part of the study\'s scope and boundary.',
     // ── Onboarding Modal ────────────────────────────────────────────────────
     'nav-help':              'Help',
@@ -989,7 +989,7 @@ var TRANSLATIONS = {
     'crisp-phase-5': 'Pagsusuri',
     'crisp-phase-6': 'Pag-deploy',
     'crisp-desc-1': 'Tukuyin ang mga layunin ng DSS: hulaan ang mga outbreak ng peste at antas ng panganib para sa mga magsasaka ng Balanga City.',
-    'crisp-desc-2': 'I-explore ang mga talaan ng peste (2019–2023) at lokal na datos ng panahon; tukuyin ang mga pattern at isyu sa kalidad.',
+    'crisp-desc-2': 'I-explore ang mga talaan ng peste{yearspan} at lokal na datos ng panahon; tukuyin ang mga pattern at isyu sa kalidad.',
     'crisp-desc-3': 'Pagsamahin ang mga dataset, i-encode ang mga buwan, i-engineer ang mga feature: saklaw ng temperatura, panganib ng halumigmig, panahon, kalubhaan.',
     'crisp-desc-4': 'Sanayin ang mga modelo ng Palay (Decision Tree para sa uri ng peste, Random Forest para sa kalubhaan) at mga Random Forest (Mangga, Talong) para sa uri ng peste at kalubhaan ng outbreak.',
     'crisp-desc-5': 'Sukatin ang katumpakan, precision, recall, F1; suriin ang confusion matrix at feature importances.',
@@ -1431,7 +1431,7 @@ var TRANSLATIONS = {
     'about-trans-schema-title':    '<i class="bi bi-diagram-2 me-1 text-success"></i>Mga Peste at Sakit na Naka-modelo Na',
     'about-trans-schema-body':     'Saklaw na ng schema ng pag-uuri ang <strong>parehong peste at sakit</strong>, naaayon sa pamagat ng tesis. Kasama sa <strong>Palay</strong> ang Rice Blast (fungal) at Rice Tungro (viral) na sakit, kasama ang tatlong insektong peste; kasama sa <strong>Mangga</strong> ang Anthracnose (fungal na sakit) kasama ang dalawang insektong peste. Sinasaad na ngayon ng bawat prediksyon kung ang klaseng pinili ng modelo ay <em>insektong peste</em> o <em>fungal/viral na sakit</em> &mdash; isang makatotohanang taxonomy label, hindi isang hiwalay na patakaran na nagbabago sa output ng modelo.',
     'about-trans-datasrc-title':   '<i class="bi bi-search me-1 text-secondary"></i>Paghahanap ng Panlabas na Datos at Desisyon sa Schema',
-    'about-trans-datasrc-body':    'Sinuri ang mga pampublikong programa ng surveillance sa Pilipinas/Timog-Silangang Asya (DA-BPI, PhilRice, IRRI <strong>PRIME/PRISM</strong>); wala sa mga ito ang naglalathala ng nai-integrate na <em>row-level</em> na dataset ng peste&times;panahon&times;buwan para sa lokalidad na ito, kaya walang na-import na hindi tugmang dayuhang datos. Ang tanging tunay na lokal na talaan ng sakit na hindi pa naka-modelo &mdash; <strong>Bacterial Leaf Blight</strong> (2 ulat, Peb 2025, labas sa 2019&ndash;2023 na window ng pag-modelo) &mdash; ay sadyang <em>hindi</em> idinagdag bilang klase: ang kakaunti at labas-sa-window na talaan ay bubuo ng mahina, halos-buong-synthetic na klase. Walang ginawang klase ng sakit sa talong dahil walang lokal na datos ng paglitaw. Tingnan ang <code>DATA_EXPANSION_REPORT.md</code>.',
+    'about-trans-datasrc-body':    'Sinuri ang mga pampublikong programa ng surveillance sa Pilipinas/Timog-Silangang Asya (DA-BPI, PhilRice, IRRI <strong>PRIME/PRISM</strong>); wala sa mga ito ang naglalathala ng nai-integrate na <em>row-level</em> na dataset ng peste&times;panahon&times;buwan para sa lokalidad na ito, kaya walang na-import na hindi tugmang dayuhang datos. Ang tanging tunay na lokal na talaan ng sakit na hindi pa naka-modelo noon &mdash; <strong>Bacterial Leaf Blight</strong> (2 ulat, Peb 2025) &mdash; ay sa simula ay <em>hindi</em> idinagdag bilang klase dahil masyadong kakaunti para makabuo ng hindi halos-buong-synthetic na klase. <strong>Kalaunan itong idinagdag</strong> sa ekspansyon ng peste at sakit, at hinuhulaan na ito ngayon ng modelo ng Palay. Ang tatlong klase ng sakit sa talong (Bacterial Wilt, Phomopsis Blight, Cercospora Leaf Spot) ay idinagdag sa parehong ekspansyon at <strong>walang anumang tunay na lokal na talaan ng paglitaw</strong> &mdash; lahat ng row ay ginawa. Ang hati ng tunay-laban-sa-ginawa kada pananim ay ipinapakita sa pahinang Trends &amp; Forecast. Tingnan ang <code>DATA_EXPANSION_REPORT.md</code> at <code>MODEL_RETRAIN_REPORT.md</code>.',
     'about-trans-footer':          '<i class="bi bi-info-circle me-1"></i><strong>Academic na Konteksto:</strong> Ang sistemang ito ay binuo bilang isang thesis project na nagpapakita ng aplikasyon ng pamamaraang CRISP-DM at machine learning (Decision Tree (peste) at Random Forest (kalubhaan) para sa Palay; Random Forest para sa Mangga at Talong) sa lokal na suporta sa desisyon sa agrikultura. Lahat ng limitasyon sa itaas ay dokumentado bilang bahagi ng saklaw at hangganan ng pag-aaral.',
     // ── Onboarding Modal ────────────────────────────────────────────────────
     'nav-help':              'Tulong',
@@ -1521,19 +1521,35 @@ var TRANSLATIONS = {
 var SEV_TRANS   = { fil: { Low: 'Mababa', Moderate: 'Katamtaman', High: 'Mataas' } };
 var SEASON_TRANS = { fil: { Wet: 'Tag-Ulan', Dry: 'Tag-Araw' } };
 
+// Figures that describe the datasets must not be typed into a translation
+// string -- the "Rice 2019-2023" literal that used to sit in crisp-desc-2 was
+// wrong for weeks after the Rice table was rebuilt, in both locales at once.
+// Translated copy carries a {yearspan} placeholder instead, and the server
+// computes the value (routes._crop_year_coverage) and publishes it in
+// base.html's data-year-span meta tag. Already parenthesised, or empty when no
+// dataset is readable, so the sentence closes cleanly either way.
+function yearSpan() {
+  var m = document.querySelector('meta[name="data-year-span"]');
+  return m ? (m.getAttribute('content') || '') : '';
+}
+
+function fillTokens(text) {
+  return String(text).replace(/\{yearspan\}/g, yearSpan());
+}
+
 function applyLanguage(lang) {
   var dict = TRANSLATIONS[lang] || TRANSLATIONS.en;
 
   // Swap innerHTML of all data-i18n elements
   document.querySelectorAll('[data-i18n]').forEach(function (el) {
     var key = el.getAttribute('data-i18n');
-    if (dict[key] !== undefined) el.innerHTML = dict[key];
+    if (dict[key] !== undefined) el.innerHTML = fillTokens(dict[key]);
   });
 
   // Swap placeholder text for inputs marked with data-i18n-ph
   document.querySelectorAll('[data-i18n-ph]').forEach(function (el) {
     var key = el.getAttribute('data-i18n-ph');
-    if (dict[key] !== undefined) el.setAttribute('placeholder', dict[key]);
+    if (dict[key] !== undefined) el.setAttribute('placeholder', fillTokens(dict[key]));
   });
 
   // Translate severity badge text (dynamic from Python)

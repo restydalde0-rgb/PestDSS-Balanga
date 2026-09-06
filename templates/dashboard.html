@@ -84,7 +84,10 @@
     <i class="bi bi-info-circle-fill flex-shrink-0 mt-1"></i>
     <div class="small">
       <strong>Training Data View:</strong> No prediction records yet.
-      Charts below reflect historical training data (Rice, 2019–2023).
+      {#- Rice's own range, read from the prepared table rather than typed. The
+          crop is named unconditionally because these charts are Rice's whether
+          or not the table can be read; only the years are conditional. -#}
+      Charts below reflect historical training data (Rice{% if coverage.ranges.Rice %}, {{ coverage.ranges.Rice }}{% endif %}).
       Use the <a href="{{ url_for('main.predict_view') }}" class="alert-link">Predict page</a> to generate and store live predictions.
     </div>
   </div>
