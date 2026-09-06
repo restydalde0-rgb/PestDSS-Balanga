@@ -658,6 +658,17 @@ def restore(version_id, username):
     # Rice needs no equivalent — src.predict._load_models() re-reads every call.
     mlops._clear_prediction_caches()
 
+    # A restore is the documented way back from a removal, so it retires the
+    # removal record. Cosmetic by design: model_removal.track_state() re-checks
+    # the files on every read, so a record left behind could not make a
+    # deployed model read as removed — this just stops the state file from
+    # describing a past that is no longer true.
+    try:
+        from app import model_removal
+        model_removal.clear_removed(track)
+    except Exception:                                           # noqa: BLE001
+        pass
+
     warnings = []
     if map_notice:
         warnings.append(map_notice)

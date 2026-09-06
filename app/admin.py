@@ -578,7 +578,13 @@ def model_understanding_page():
     from app import model_metadata
     mu_badges = {tk: _algo_badge(model_metadata.track_algorithms(tk))
                  for tk in _MU_TRACKS}
-    return render_template('admin_model_understanding.html', mu_badges=mu_badges)
+    # This page explains models from their stored metric reports. A removal
+    # deletes those reports along with the models, so the affected track's
+    # sections empty out; the banner names which and why rather than leaving
+    # the reader to infer it from blank panels.
+    from app import model_removal
+    return render_template('admin_model_understanding.html', mu_badges=mu_badges,
+                           removal=model_removal.all_states())
 
 
 @admin.route('/model-understanding/<track>/data')
@@ -694,7 +700,13 @@ _RESEARCH_KINDS = ('research_summary', 'dataset_summary', 'model_summary',
 @admin.route('/research-validation')
 def research_validation_page():
     """The interactive Research Validation & Reporting module (admin-only)."""
-    return render_template('admin_research_validation.html')
+    # The composite readiness score aggregates the per-track model engines. A
+    # removed track drops out of `active_model_versions` with nothing said, so
+    # the absence is declared here — a readiness figure computed over fewer
+    # models than the reader expects is worse than no figure.
+    from app import model_removal
+    return render_template('admin_research_validation.html',
+                           removal=model_removal.all_states())
 
 
 @admin.route('/research-validation/data')
@@ -1035,6 +1047,12 @@ def ml_page():
         a = model_metadata.track_algorithms(tk)
         a['badge'] = _algo_badge(a)        # compact form for the version badges
         algos[tk] = a
+    from app import model_removal
+    # Which tracks still have their artifacts, and how to describe the ones that
+    # do not. Same probe model_status() now uses, so the badge and the prose on
+    # this page cannot disagree about what is on disk.
+    removal = model_removal.all_states()
+    versions = mlops.list_versions()
     return render_template(
         'admin_ml.html',
         tasks=mlops.TASKS,
@@ -1043,11 +1061,21 @@ def ml_page():
         algos=algos,
         metrics=mlops.current_metrics(),
         last_trained=mlops.last_trained(),
-        versions=mlops.list_versions(),
+        versions=versions,
         active_versions=mlops.active_versions(),
         job=mlops.get_status(),
         readiness=mlops.training_readiness(),
         ds_badge=_DS_BADGE,
+        removal=removal,
+        track_labels=model_removal.TRACK_LABELS,
+        # The exact artifact set each button would delete, named in the modal so
+        # the administrator confirms against a list rather than a promise.
+        removal_files={t: model_removal.all_files(t)
+                       for t in model_removal.TRACK_LABELS},
+        # Post-removal banner: the snapshot just taken, so the administrator can
+        # undo without hunting through the version table.
+        just_removed=request.args.get('removed'),
+        just_snapshot=request.args.get('snapshot'),
     )
 
 
@@ -1071,6 +1099,47 @@ def ml_restore_version(vid):
     ok, msg = model_restore.restore(vid, g.user['username'])
     flash(msg, 'success' if ok else 'danger')
     return redirect(url_for('admin.ml_page'))
+
+
+@admin.route('/ml/<track>/remove', methods=['POST'])
+def ml_remove_models(track):
+    """Remove one track's deployed artifacts, after snapshotting them.
+
+    Admin-only via the blueprint's before_request guard, like every other route
+    here. The typed confirmation is enforced SERVER-SIDE as well as in the
+    browser: a POST that does not carry the track's exact label is refused, so
+    the guard cannot be bypassed by replaying the request. This mirrors
+    ``dataset_remove`` deliberately — two removal actions that behave
+    differently under a replayed POST would be a trap.
+    """
+    from app import model_removal
+    if track not in model_removal.TRACK_LABELS:
+        abort(404)
+    label = model_removal.TRACK_LABELS[track]
+
+    typed = (request.form.get('confirm_name') or '').strip()
+    if typed.casefold() != label.casefold():
+        log_action('Model Removed', target=track, status='Failed',
+                   details=f'confirmation mismatch: {typed!r}')
+        flash(f'Type the model name exactly ("{label}") to confirm removal. '
+              f'Nothing was changed.', 'danger')
+        return redirect(url_for('admin.ml_page'))
+
+    ok, message, info = model_removal.remove(track, g.user['username'])
+    if not ok:
+        log_action('Model Removed', target=track, status='Failed',
+                   details=message[:900])
+        flash(message, 'danger')
+        return redirect(url_for('admin.ml_page'))
+
+    log_action('Model Removed', target=track,
+               details=(f'snapshot={info["version_label"]} '
+                        f'(version id {info["version_id"]}); '
+                        f'artifacts removed: {", ".join(info["files"])}')[:900])
+    flash(message, 'warning')
+    # The banner offers one-click restore of the snapshot just taken.
+    return redirect(url_for('admin.ml_page',
+                            removed=track, snapshot=info['version_id']))
 
 
 @admin.route('/ml/status')

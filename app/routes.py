@@ -646,6 +646,21 @@ def _observation_availability() -> dict:
     return out
 
 
+def _model_removal_states() -> dict:
+    """``{track: describe(track)}`` for the public pages, never raising.
+
+    The dashboard is the first page an administrator lands on; a status probe
+    that throws must not be what takes it down. An unknown state degrades to
+    "everything is deployed", which keeps the page's normal wording rather than
+    inventing a removal.
+    """
+    try:
+        from app import model_removal
+        return model_removal.all_states()
+    except Exception:                                           # noqa: BLE001
+        return {}
+
+
 def _crop_year_coverage(observation=None) -> dict:
     """Which years each crop's records actually cover, read from the datasets.
 
@@ -1598,6 +1613,10 @@ def predict_view():
         # sources the server itself uses (feature_engineering + ood_check). It
         # is never sent to a model — see model_metadata.prediction_review_meta.
         review_meta=model_metadata.prediction_review_meta(),
+        # Lets the result banner say WHY the rule engine answered — a removed
+        # model reads differently from a model that failed to load, and the
+        # difference matters to whoever has to put it right.
+        model_removal=_model_removal_states(),
     )
 
 
@@ -1718,6 +1737,12 @@ def dashboard():
             k: {**v, 'records': v['records']}
             for k, v in OUTBREAK_RECORDS.items()
         }),
+        # Which model tracks are deployed. The metric table and the feature-
+        # importance panel are both built from the per-track metric reports, so
+        # when a track is removed their rows simply stop existing. Without this
+        # the table silently shrinks from six rows to four and says nothing —
+        # the reader cannot tell a removed model from one that never existed.
+        model_removal=_model_removal_states(),
     )
 
 

@@ -24,6 +24,32 @@
 
   {{ workflow_map('train') }}
 
+  {# ── Post-removal banner ───────────────────────────────────────────────────
+     Shown only when the redirect names a track AND that track really is absent,
+     so a hand-edited query string cannot offer to "restore" a model that was
+     never removed. The snapshot id comes from the removal itself, so this is a
+     one-click undo rather than a hunt through the version table below. #}
+  {% if just_removed and just_snapshot and removal.get(just_removed)
+        and not removal[just_removed].available %}
+  <div class="alert alert-warning border-0 shadow-sm d-flex flex-wrap align-items-center gap-3 fade-rise"
+       id="modelRemovedBanner">
+    <i class="bi bi-shield-exclamation fs-3 text-warning"></i>
+    <div class="flex-grow-1">
+      <strong>{{ removal[just_removed].label }} were removed.</strong>
+      A snapshot was saved first, so nothing is lost &mdash; restore it to put the
+      models back exactly as they were.
+      <div class="small text-muted"><code>{{ removal[just_removed].snapshot_label }}</code></div>
+    </div>
+    <form method="POST"
+          action="{{ url_for('admin.ml_restore_version', vid=just_snapshot) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="btn btn-warning btn-sm fw-semibold">
+        <i class="bi bi-arrow-counterclockwise me-1"></i>Restore these models
+      </button>
+    </form>
+  </div>
+  {% endif %}
+
   <!-- ══════════════ Run Console (live execution panel) ══════════════ -->
   <div class="card border-0 shadow-sm mb-4 d-none" id="runConsole">
     <div class="card-header bg-dark text-light py-3">
@@ -131,6 +157,8 @@
        'Active':          ('success', 'bi-check-circle-fill'),
        'Needs Retraining':('warning', 'bi-arrow-repeat'),
        'Dataset Removed': ('danger',  'bi-trash3'),
+       'Model Removed':   ('danger',  'bi-trash3'),
+       'Model Unavailable':('danger', 'bi-exclamation-octagon'),
        'Training':        ('info',    'bi-hourglass-split'),
        'Training Failed': ('danger',  'bi-x-circle-fill')
      } %}
@@ -145,7 +173,8 @@
   {# Shared tile shell. The caller supplies the sub-model lines, which are placed
      OUTSIDE [data-readiness-datasets] on purpose: the poll handler empties that
      container every second, so anything static inside it would vanish. #}
-  {% macro train_tile(track, title, task, train_label, retrain_label, footnote) %}
+  {% macro train_tile(track, title, task, train_label, retrain_label, footnote,
+                      remove_label, rm_files) %}
   {% set rd = readiness[track] %}
   {% set mstyle = model_style.get(rd.model_status, ('secondary','bi-question-circle')) %}
   <div class="col-md-6">
@@ -158,7 +187,22 @@
         </span>
       </div>
 
+      {# The sub-model lines describe artifacts. When they are gone the algorithm
+         resolver already returns Unknown, which reads like a lookup failure
+         rather than a deliberate removal -- so the absence is stated outright
+         here instead, and the caller's lines are suppressed. #}
+      {% set rm = removal.get(track) %}
+      {% if rm and not rm.available %}
+      <div class="alert alert-danger py-2 px-3 small d-flex gap-2 mb-3" data-model-absent>
+        <i class="bi bi-exclamation-triangle-fill flex-shrink-0 mt-1"></i>
+        <div>
+          <strong>These models are not deployed.</strong> {{ rm.note }}
+          <div class="mt-1">Missing: <code>{{ rm.missing | join('</code>, <code>') | safe }}</code></div>
+        </div>
+      </div>
+      {% else %}
       <ul class="list-unstyled small text-muted mb-3 ms-1">{{ caller() }}</ul>
+      {% endif %}
 
       <div class="d-flex flex-wrap gap-2 mb-3" data-readiness-datasets>
         {% for d in rd.datasets %}
@@ -167,6 +211,12 @@
           {{ d.label.split(' ')[0] }}: <i class="bi {{ dstyle[1] }} mx-1"></i>{{ d.status }}
         </span>
         {% endfor %}
+      </div>
+
+      <div class="small text-muted mb-2">
+        <i class="bi bi-clock-history me-1"></i>Last trained:
+        <span class="fw-semibold text-body">{{ last_trained.get(track) or '—' }}</span>
+        {%- if rm and not rm.available %} <span class="text-danger">(artifacts absent)</span>{% endif %}
       </div>
 
       <form method="POST" action="{{ url_for('admin.ml_run', task=task) }}"
@@ -181,6 +231,21 @@
           <i class="bi bi-cpu me-1"></i>{{ retrain_label if rd.needs_retrain else train_label }}
         </button>
       </form>
+      {# Removal lives beside the train button because it is the same object's
+         lifecycle, but it is visually subordinate: outline, not filled. It is
+         hidden while a run is in progress and while the set is already absent
+         -- there is nothing to remove, and the restore path is the way back. #}
+      {% if rm and rm.available %}
+      <button type="button"
+              class="btn btn-outline-danger btn-sm w-100 fw-semibold mt-2 ml-remove-btn"
+              data-track="{{ track }}"
+              data-label="{{ track_labels[track] }}"
+              data-files="{{ rm_files | join(', ') }}"
+              data-count="{{ rm_files | length }}"
+              {% if job.running %}disabled{% endif %}>
+        <i class="bi bi-trash3 me-1"></i>{{ remove_label }}
+      </button>
+      {% endif %}
       <p class="text-muted small mb-0 mt-2">{{ footnote }}</p>
     </div>
   </div>
@@ -204,7 +269,9 @@
 
         {% call train_tile('rice', 'Rice Prediction Models', 'train_rice',
                            'Train Rice Prediction Models', 'Retrain Rice Prediction Models',
-                           'Trains both models, re-evaluates them, and archives a new version — in one step.') %}
+                           'Trains both models, re-evaluates them, and archives a new version — in one step.',
+                           'Remove Rice model',
+                           removal_files['rice']) %}
           <li>
             <i class="bi bi-dot"></i><span data-i18n="result-pd-method-pest">Pest Model</span>
             — <span class="fw-semibold text-body">{{ algos.rice.pest|algorithm_name or 'Unknown' }}</span>
@@ -216,9 +283,14 @@
         {% endcall %}
 
         {# Title is rendered with |safe (entity), the button labels are not (plain &). #}
+        {# The remove label names BOTH crops. They share crop_feature_cols.pkl,
+           train in one run, and model_versions.track has no per-crop value, so
+           per-crop removal is not expressible -- the button must not imply it. #}
         {% call train_tile('crops', 'Mango &amp; Eggplant Prediction Models', 'train_crops',
                            'Train Mango & Eggplant Models', 'Retrain Mango & Eggplant Models',
-                           'Both crops are trained by the same script, so they are retrained together.') %}
+                           'Both crops are trained by the same script, so they are retrained together.',
+                           'Remove crop models (Mango & Eggplant)',
+                           removal_files['crops']) %}
           {% set mu = algos.mango %}{% set eu = algos.eggplant %}
           {% if mu.uniform and eu.uniform and mu.pest == eu.pest %}
           <li>
@@ -302,9 +374,13 @@
               <th class="pe-3 text-end" data-i18n="ml-th-action">Action</th>
             </tr>
           </thead>
+          {# Ten rows, then "Show all" -- the same disclosure the dataset restore
+             list uses, so both restore surfaces behave identically. The extra
+             rows are RENDERED and hidden, never withheld: a version that exists
+             must be reachable without a second request. #}
           <tbody id="versionsTbody">
             {% for v in versions %}
-            <tr>
+            <tr{% if loop.index > 10 %} class="ml-version-extra d-none"{% endif %}>
               <td class="ps-3"><code class="small">{{ v.version_label }}</code></td>
               <td>
                 {% if v.track == 'rice' %}
@@ -357,9 +433,16 @@
           </tbody>
         </table>
       </div>
+      {% if versions | length > 10 %}
+      <div class="px-3 py-2 border-top">
+        <button type="button" class="btn btn-link btn-sm px-0" id="mlVersionsMore"
+                data-more="Show all {{ versions | length }}" data-less="Show fewer">Show all {{ versions | length }}</button>
+      </div>
+      {% endif %}
       <div class="text-center text-muted py-5 {% if versions %}d-none{% endif %}" id="versionsEmpty">
         <i class="bi bi-layers display-4 opacity-25 d-block mb-2"></i>
-        <span data-i18n="ml-versions-empty">No archived versions yet. Versions are recorded automatically after each successful training run.</span>
+        <span data-i18n="ml-versions-empty">No archived versions yet. Versions are recorded automatically after each successful training run.
+        A removal also archives one, so a removed model always has something to restore.</span>
       </div>
     </div>
     <div class="card-footer bg-white small text-muted py-3">
@@ -367,6 +450,60 @@
       <span data-i18n="ml-versions-help">Restoring an archived version replaces the deployed classifier with that
       version's stored artifacts. Nothing is retrained, and the version being replaced stays archived. The dataset
       badge states whether a version was trained on the managed dataset as it stands today.</span>
+    </div>
+  </div>
+
+  <!-- ── Remove Models modal (shared; context filled in by admin_ml.js) ──────
+       Destructive, so it asks the administrator to TYPE the track's name rather
+       than click once. The same check runs server-side in
+       admin.ml_remove_models: a POST without the exact label is refused, so the
+       guard is not merely a browser-side courtesy. -->
+  <div class="modal fade" id="removeModelModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+      <div class="modal-content border-0 shadow">
+        <form method="POST" id="removeModelForm">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <div class="modal-header">
+            <h5 class="modal-title text-danger">
+              <i class="bi bi-trash3 me-2"></i>Remove <span id="removeModelLabel">models</span>?
+            </h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+          </div>
+          <div class="modal-body">
+            <div class="alert alert-warning py-2 px-3 small" role="alert">
+              <i class="bi bi-shield-check me-1"></i>
+              <strong>A snapshot is saved first.</strong>
+              The models can be restored afterwards from the banner shown right
+              after removal, or from <em>Model Version History</em> below.
+            </div>
+            <p class="small mb-2" id="removeModelContext"></p>
+            <p class="small mb-2">
+              The whole set is removed together &mdash; a pest model without its label
+              encoder still answers, and answers wrongly. No dataset is deleted, no
+              model is retrained, and the other track is untouched.
+              <span class="text-muted">The shared out-of-distribution ranges file is
+              not removed: it covers all three crops.</span>
+            </p>
+            <details class="small mb-3">
+              <summary class="text-muted">Artifacts that will be removed</summary>
+              <ul class="mt-2 mb-0 ps-3" id="removeModelFiles"></ul>
+            </details>
+            <label class="form-label small fw-semibold mb-1" for="removeModelConfirm">
+              Type <code id="removeModelExpect"></code> to confirm
+            </label>
+            <input type="text" class="form-control form-control-sm" id="removeModelConfirm"
+                   name="confirm_name" autocomplete="off" spellcheck="false"
+                   placeholder="Model name">
+            <div class="form-text" id="removeModelHint">The name must match exactly.</div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+            <button type="submit" class="btn btn-danger btn-sm fw-semibold" id="removeModelSubmit" disabled>
+              <i class="bi bi-trash3 me-1"></i>Remove models
+            </button>
+          </div>
+        </form>
+      </div>
     </div>
   </div>
 

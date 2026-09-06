@@ -1972,3 +1972,80 @@ weakens the isolation guarantee `tests/conftest.py` documents. Found because the
 issued and nothing was written; the harness worked around it in-process. Fixing
 it changes database access for every page that uses `_get_db()`, so it belongs in
 its own scoped change.
+
+---
+
+## 39. Model Removal & Restore (2026-09-07)
+
+**What was missing.** Dataset Management could remove a managed dataset
+snapshot-first and reversibly. The model side had no equivalent: a track's
+artifacts could only be replaced by training over them, and nothing in the
+application could state that they were absent. `mlops.model_status` reported
+**Active** for a track whose every pickle had been deleted, because it derived
+its answer from job state and dataset fingerprints and never looked at the
+files.
+
+**What was built.** A new `app/model_removal.py` plus a `/admin/ml/<track>/remove`
+route, mirroring the dataset removal in shape and vocabulary:
+
+* **Two buttons, not one** — "Remove Rice model" and "Remove crop models
+  (Mango & Eggplant)". The crops label names both crops because they are one
+  unit: same training run, shared `crop_feature_cols.pkl`, and
+  `model_versions.track` only admits `rice` or `crops`. Neither the CHECK
+  constraint nor `train_crop_rf.py` was changed.
+* **Snapshot first, always** — and verified before a single file is deleted. The
+  `backups/ml_runs` pre-run backup was not sufficient: it covers five of Rice's
+  seven files, missing `pest_label_map.pkl` and `severity_thresholds.pkl`. The
+  removal snapshot copies the full required + companion set.
+* **The snapshot is an ordinary version archive** with an ordinary
+  `model_versions` row, so `app/model_restore.py` restores it with the SHA-256
+  verification, three-phase rollback and legacy reconstruction it already has.
+  No second snapshot format, no second restore path.
+* **Typed confirmation**, enforced server-side as well as in the browser — a
+  replayed POST without the exact label is refused.
+* **Audit** — `log_action('Model Removed', ...)` on success, and a `Failed` row
+  on both the confirmation mismatch and the removal failure paths.
+* **Post-removal banner** offering one-click restore of the snapshot just taken.
+* `training_ranges.json` stays outside the unit: it holds the out-of-
+  distribution envelope for all three crops, so a track-scoped action must not
+  delete it.
+
+**The restore blocker, resolved without an exception.** `restore()` refuses a
+version whose row says `active`, which after a removal would be exactly the
+snapshot the administrator wants back. Clearing the track's active flag during
+the removal transaction turned out to be sufficient on its own — the guard reads
+the flag from the row — so no removal-aware exception was added. Verified: after
+a removal the row reads `active = 0`, zero rows are active for the track, and
+Phase C's "exactly one active" assertion starts correctly from zero.
+
+**The lying badge, fixed.** `model_status` now checks artifact presence, ranked
+below `Training` (mid-run absence is not a removal) and above everything else.
+It reports **Model Removed** for a deliberate removal and **Model Unavailable**
+for files that vanished some other way — the dataset side's existing
+distinction, not a new dialect.
+
+**Honest disclosure** added everywhere the absence previously passed in silence:
+the dashboard metric table and feature-importance panel now say which track is
+missing instead of quietly rendering fewer rows; ML Management states it on the
+tile and in last-trained; Model Understanding and Research Validation carry a
+banner; and `/predict` shows a banner above a crop result when the rule engine
+answered, instead of hiding that in a method string. Rice still refuses — there
+is no Rice rule engine and none was authored.
+
+**Not changed.** No retraining, no pipeline run, no dataset touched, no schema
+change, no existing test edited.
+
+**Verified.** Sandboxed harness driving the real admin route across baseline /
+rice removed / crops removed: status never reads Active for an absent track, the
+other track is unaffected throughout, a wrong-name POST is refused, every page
+returns 200 while naming the missing track, and restore returns every artifact
+SHA-256-identical. Real Chromium confirmed the UI itself — both buttons, modal
+opening, typed confirmation gating, restore list, "Show all" (with a seeded
+version list), and the post-removal banner — 18 checks, no JavaScript errors,
+because a working route proves nothing about a button. Full suite **311
+passed**; `models/` byte-identical to its pre-task state.
+
+**Noted.** The character-walking JS checker referenced in the brief does not
+exist in this repository; one was written in the session scratchpad, self-tested
+against six fixtures (which caught a real bug in it before use), and is not
+committed.

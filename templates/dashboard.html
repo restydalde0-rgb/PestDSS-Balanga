@@ -523,6 +523,23 @@
     </div>
     <div class="collapse" id="modelPerformance">
       <div class="card-body">
+        {#- Absent tracks, named. The metric table and the feature-importance
+            panel below are both built from the per-track metric reports, which
+            a removal deletes along with the models. Without this the table just
+            renders fewer rows and the reader cannot tell a removed model from a
+            crop the project never covered. -#}
+        {% set absent_tracks = model_removal.values() | rejectattr('available') | list %}
+        {% if absent_tracks %}
+        <div class="alert alert-warning py-2 px-3 small d-flex gap-2 mb-3" id="dashModelsAbsent">
+          <i class="bi bi-exclamation-triangle-fill flex-shrink-0 mt-1"></i>
+          <div>
+            <strong>Some models are not deployed, so their rows are missing below.</strong>
+            {% for t in absent_tracks %}<div class="mt-1">{{ t.note }}</div>{% endfor %}
+            <div class="mt-1">The figures shown are for the models still deployed;
+              nothing here is a stale score for a model that is gone.</div>
+          </div>
+        </div>
+        {% endif %}
         <p class="small text-muted mb-3" data-i18n="dash-crop-model-note">
           Held-out and 5-fold cross-validation scores. Rice uses a Decision Tree for pest type and a Random Forest for severity; Mango and Eggplant use Random Forests
           (class_weight=balanced) trained on the transparent hybrid datasets (real NASA POWER weather + real outbreak anchors).
@@ -662,6 +679,13 @@
 
         <!-- Feature Importance — pest model of each crop. All three are genuinely
              computed by their training pipelines; the selector switches between them. -->
+        {% if not fi_by_crop and absent_tracks %}
+        <p class="small text-muted mb-3">
+          <i class="bi bi-info-circle me-1"></i>No feature-importance chart is shown:
+          it is read from the same per-track metric reports as the table above, and
+          every track those come from is currently absent.
+        </p>
+        {% endif %}
         {% if fi_by_crop %}
         <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
           <h6 class="fw-semibold mb-0">

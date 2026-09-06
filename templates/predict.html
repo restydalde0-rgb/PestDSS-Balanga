@@ -273,6 +273,29 @@
           {% set is_ml = result.is_ml if result.is_ml is defined else (result.crop_type == 'Rice') %}
           {% set is_eggplant = result.crop_type == 'Eggplant' %}
 
+          {#- The rule fallback used to be visible only as a badge reading
+              "Fallback Logic" and a method string further down — a reader
+              skimming the result could not tell that no model answered. When the
+              crop's models are actually ABSENT (not merely a transient load
+              failure) that is a state to state outright, above the result. -#}
+          {% if not is_ml and result.crop_type in ('Mango', 'Eggplant') %}
+          <div class="alert alert-warning d-flex gap-2 py-2 px-3 small mb-3" id="predictRuleFallback">
+            <i class="bi bi-diagram-3 flex-shrink-0 mt-1"></i>
+            <div>
+              <strong>This was not produced by a machine-learning model.</strong>
+              {% if model_removal.get('crops') and not model_removal['crops'].available %}
+              {{ model_removal['crops'].note }}
+              {% else %}
+              The {{ result.crop_type }} model could not be loaded, so the
+              rule-based expert system answered instead.
+              {% endif %}
+              The rule engine is a documented, validated fallback that needs no model
+              files — but it reports no probabilities, so no confidence figure is shown
+              below.
+            </div>
+          </div>
+          {% endif %}
+
           <!-- Context Banner -->
           <div class="card border-0 shadow-sm mb-3">
             <div class="card-body py-2 px-3">

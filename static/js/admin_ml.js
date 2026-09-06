@@ -1049,3 +1049,82 @@ document.addEventListener('DOMContentLoaded', () => {
     startPolling();
   }
 });
+
+// ── Model removal + version-list disclosure ──────────────────────────────────
+//
+// A SEPARATE DOMContentLoaded listener, deliberately. The listener above opens
+// with `if (!consoleCard) return;`, so anything appended inside it is dead on
+// any render where #runConsole is absent. That exact shape shipped a
+// non-functional button on Dataset Management twice. These handlers own their
+// own listener so no unrelated early return can reach them.
+document.addEventListener('DOMContentLoaded', () => {
+  'use strict';
+
+  // -- Typed-confirmation remove modal ---------------------------------------
+  const modalEl = document.getElementById('removeModelModal');
+  if (modalEl) {
+    const form = document.getElementById('removeModelForm');
+    const input = document.getElementById('removeModelConfirm');
+    const submit = document.getElementById('removeModelSubmit');
+    const hint = document.getElementById('removeModelHint');
+    let expected = '';
+
+    // The button stays disabled until the typed name matches. The server
+    // repeats this check, so this is a courtesy, not the guard.
+    const sync = () => {
+      const typed = input.value.trim();
+      const ok = typed.toLowerCase() === expected.toLowerCase();
+      submit.disabled = !ok;
+      if (!typed) {
+        hint.textContent = 'The name must match exactly.';
+        hint.className = 'form-text';
+      } else if (ok) {
+        hint.textContent = 'Name matches — removal can proceed.';
+        hint.className = 'form-text text-success';
+      } else {
+        hint.textContent = 'That does not match the model name.';
+        hint.className = 'form-text text-danger';
+      }
+    };
+    input.addEventListener('input', sync);
+
+    document.querySelectorAll('.ml-remove-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const { track, label, files, count } = btn.dataset;
+        expected = label;
+        form.action = '/admin/ml/' + track + '/remove';
+        document.getElementById('removeModelLabel').textContent = label;
+        document.getElementById('removeModelExpect').textContent = label;
+        document.getElementById('removeModelContext').textContent =
+          label + ' currently deploy ' + count + ' artifact' +
+          (count === '1' ? '' : 's') +
+          '. All of them are snapshotted, then removed together.';
+        const list = document.getElementById('removeModelFiles');
+        list.textContent = '';
+        (files || '').split(',').forEach((name) => {
+          const t = name.trim();
+          if (!t) return;
+          const li = document.createElement('li');
+          const code = document.createElement('code');
+          code.textContent = t;
+          li.appendChild(code);
+          list.appendChild(li);
+        });
+        input.value = '';
+        sync();
+        new bootstrap.Modal(modalEl).show();
+      });
+    });
+  }
+
+  // -- Version history: ten rows, then Show all ------------------------------
+  const more = document.getElementById('mlVersionsMore');
+  if (more) {
+    more.addEventListener('click', () => {
+      const extra = document.querySelectorAll('.ml-version-extra');
+      const hidden = extra.length && extra[0].classList.contains('d-none');
+      extra.forEach((row) => row.classList.toggle('d-none', !hidden));
+      more.textContent = hidden ? more.dataset.less : more.dataset.more;
+    });
+  }
+});

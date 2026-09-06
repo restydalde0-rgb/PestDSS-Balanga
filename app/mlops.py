@@ -432,15 +432,28 @@ def dataset_matches_model(key):
 
 
 def model_status(track):
-    """Model status for a track: Training / Training Failed / Dataset Removed /
-    Needs Retraining / Active. Derived from live job state + last result +
-    dataset state.
+    """Model status for a track: Training / Training Failed / Model Removed /
+    Model Unavailable / Dataset Removed / Needs Retraining / Active.
 
-    'Dataset Removed' outranks 'Needs Retraining' because it is a different
-    fact, not a worse one: a retrain would fix a changed dataset, but there is
-    nothing left to retrain from. It must also outrank 'Active' for EVERY track,
-    including one that records no fingerprints — that is the whole point of
-    ``dataset_state`` returning 'missing' rather than 'unverified'.
+    ORDERING, and why the artifact check comes first
+    ------------------------------------------------
+    Every other branch here answers a question ABOUT the deployed model —
+    is it stale, is its data still there. All of them presuppose that a
+    deployed model exists. Until this check was added it reported **Active**
+    for a track whose every artifact had been deleted, because it derived its
+    answer from job state and dataset fingerprints and never looked at the
+    files. A status field that names a model has to be able to say the model
+    is not there, and that fact outranks anything said about its data.
+
+    'Training' still wins over it: mid-run the artifacts are legitimately
+    being rewritten, and a transient absence is not a removal.
+
+    'Dataset Removed' keeps its own precedence below this and above
+    'Needs Retraining' — a different fact, not a worse one: a retrain would fix
+    a changed dataset, but there is nothing left to retrain from. It must also
+    outrank 'Active' for EVERY track, including one that records no
+    fingerprints — that is the whole point of ``dataset_state`` returning
+    'missing' rather than 'unverified'.
     """
     from src import forecasting as F
     with _lock:
@@ -451,6 +464,14 @@ def model_status(track):
     if (last and TASKS.get(last.get('task'), {}).get('train_track') == track
             and last.get('status') == 'Failed'):
         return 'Training Failed'
+    # Do the artifacts this status describes actually exist? Imported here
+    # rather than at module scope: app.model_removal imports app.mlops.
+    from app import model_removal
+    art = model_removal.track_state(track)
+    if art == model_removal.STATE_REMOVED:
+        return model_removal.STATUS_REMOVED
+    if art == model_removal.STATE_UNAVAILABLE:
+        return model_removal.STATUS_UNAVAILABLE
     from app import datasets as ds_mod
     keys = TRACK_DATASETS.get(track, [])
     states = {key: dataset_state(key) for key in keys}

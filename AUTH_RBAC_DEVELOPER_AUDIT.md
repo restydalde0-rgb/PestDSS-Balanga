@@ -3819,3 +3819,150 @@ and state hashes confirm nothing else moved. Left unfixed: routing `_get_db()`
 through `app.db` changes database access for every page that uses it, which is a
 behaviour change well outside a text-figure pass and wants its own review of the
 conftest guarantee.
+
+---
+
+## 34. Model Removal and Restore, per track (2026-09-07)
+
+Gives the model side the reversible, snapshot-first removal Dataset Management
+already had, and fixes the status field that lied about it. No retraining, no
+pipeline run, no dataset change, no schema change, no existing test edited.
+
+## 34.1 What a removal removes
+
+Two tracks only, `rice` and `crops`. `crops` means Mango AND Eggplant: they
+train in one run, share `crop_feature_cols.pkl`, and `model_versions.track`
+carries `CHECK (track IN ('rice','crops'))`. The button is labelled **"Remove
+crop models (Mango & Eggplant)"** so it cannot imply a granularity the schema
+does not have. `train_crop_rf.py` and the CHECK constraint are untouched.
+
+The unit is `TRACK_FILES + COMPANION_FILES` — Rice 5 + 2, crops 8 + 0. All or
+nothing: a pest model without its label encoder still answers, and answers
+wrongly.
+
+`models/training_ranges.json` is deliberately OUTSIDE the unit. It holds the
+out-of-distribution envelope for all three crops in one file, so deleting it
+from a track-scoped action would silence OOD warnings for crops the
+administrator did not touch. The modal says so.
+
+## 34.2 Why the snapshot is a version archive
+
+`models/versions/` plus `model_versions` is already this project's model
+snapshot store, and `app/model_restore.py` already restores from it with
+SHA-256 verification, three-phase rollback and legacy-archive reconstruction. A
+second snapshot format under `backups/` would have meant a second restore path
+to keep correct, so a removal writes an ordinary archive and an ordinary
+registry row.
+
+The `backups/ml_runs` pre-run backup could NOT be reused: it is driven by
+`TASK_OUTPUTS`, which for `train_rice` is the five REQUIRED files and carries
+neither `pest_label_map.pkl` nor `severity_thresholds.pkl`. Verified on disk —
+`train_rice_20260903_014917/models/` holds exactly five files. The removal
+snapshot copies REQUIRED **and** COMPANION, so Rice archives seven.
+
+## 34.3 The restore blocker — resolved by clearing the flag alone
+
+`model_restore.restore()` refuses a version whose row says `active`: "This
+version is already active — it is the deployed classifier." After a removal the
+active row would still point at the version whose files were just deleted, so
+restoring it would be both what the administrator wants and what is forbidden.
+
+**No removal-aware exception was added.** The guard reads `version['active']`
+straight from the row, so clearing the track's active flag during the removal
+transaction is sufficient. Verified end to end: after a removal
+`get_version(vid)['active']` is `0` and zero rows are active for the track;
+`restore()` then proceeds normally, and its Phase C (set all rows to 0, set the
+target to 1, assert exactly one active) starts correctly from zero. The
+clearing is not bookkeeping — it is what makes the snapshot reachable, and
+`model_removal` says so at the point it happens.
+
+`model_restore.restore()` also now calls `model_removal.clear_removed(track)` in
+Phase D. Cosmetic by design: `track_state()` re-checks the files on every read,
+so a stale record could never make a deployed model read as removed.
+
+## 34.4 The lying badge
+
+`mlops.model_status(track)` derived its answer from job state and dataset
+fingerprints and never looked at the artifacts. With every crop pickle deleted
+it reported **Active**. It now checks artifact presence, ranked directly below
+`Training` and above everything else: every other branch answers a question
+ABOUT a deployed model and presupposes one exists. `Training` still wins,
+because mid-run the artifacts are legitimately being rewritten and a transient
+absence is not a removal.
+
+Vocabulary matches the dataset side rather than inventing a fourth dialect:
+**Model Removed** (deliberate, snapshot behind it) and **Model Unavailable**
+(files gone some other way, nothing to offer back). `track_state()` requires
+BOTH absence AND a recorded removal before it says "removed" — otherwise
+"restore it from ML Management" would be a promise the system cannot keep.
+
+## 34.5 Disclosure
+
+| Surface | Before | Now |
+|---|---|---|
+| ML Management badge | "Active" with no files | **Model Removed**, red |
+| ML Management tile | "Pest Model — Unknown" | absence stated, missing files named |
+| ML Management | last-trained silently "—" | "—" plus "(artifacts absent)" |
+| `/dashboard` | table 6 rows -> 4 or 2, no note | names which track and why; same for feature importance |
+| Model Understanding | sections blank | banner naming the absent tracks |
+| Research Validation | track drops out of the readiness composite | same banner |
+| `/predict` Rice | already an honest refusal | unchanged — correct as it was |
+| `/predict` crops | rules answered, visible only in a method string | banner above the result saying no model answered, and why |
+
+Rice REFUSES because there is no Rice rule engine: `src/rule_based.py` defines
+`predict_mango` and `predict_eggplant` only. Crops FALL BACK because
+`rule_based.py` has zero imports and zero file I/O, so it works with every model
+file and every dataset gone.
+
+## 34.6 The JS
+
+`static/js/admin_ml.js` opens its `DOMContentLoaded` with
+`if (!consoleCard) return;` — a top-level early return. Anything appended inside
+it dies on any render without `#runConsole`, which is the shape that shipped a
+non-functional Dataset Management button twice. The removal handlers therefore
+own **their own listener** at the end of the file, so no unrelated early return
+can reach them. Verified by clicking, not by reading.
+
+## 34.7 Verification
+
+Sandboxed throughout: `PESTDSS_DB_PATH` redirects `app.db`, `routes.DB_PATH` is
+reassigned in-process (it is a hardcoded literal — see §33.5), `models/` is
+vaulted up front and restored from the vault afterwards, and every file is
+SHA-256 compared against its pre-task state. Removals are driven through the
+REAL admin route, so what is verified is the shipped path.
+
+Matrix — baseline / rice removed / crops removed:
+
+* `model_status` returns Model Removed for the removed track and never Active;
+  the other track keeps its own status and artifacts throughout.
+* `/predict`: Rice REFUSED when removed (Mango/Eggplant still ML); Mango and
+  Eggplant answered by RULES when crops removed (Rice still ML), with the new
+  banner naming the removal.
+* `/dashboard`, `/admin/ml`, Model Understanding, Research Validation, and
+  `/analytics` all 200 in every state, each naming the absent track.
+* A replayed POST carrying the wrong name is refused server-side; artifacts stay
+  present.
+* Restore returns every artifact SHA-256-identical to the original.
+* `models/` **byte-identical** to its pre-task state after all of it.
+
+Real Chromium (Playwright), 18 checks, all passing: both buttons render with the
+right labels, the modal opens, it lists the artifact set (7 for Rice), submit is
+disabled before typing and on a near-miss and enabled only on an exact match,
+the post-removal banner appears and its one-click restore works, the badge reads
+Model Removed, and no JavaScript error is raised. A separate run seeds fourteen
+versions into the throw-away database to exercise the ten-rows-then-"Show all"
+disclosure, which the main run could not reach.
+
+Full suite **311 passed**, no existing test edited. `node --check` clean.
+
+## 34.8 The JS checker
+
+The character-walking checker referred to in the brief does not exist in this
+repository — no such file, and no mention in either document. One was written in
+the session scratchpad for this task: it walks the source tracking string,
+template-literal, comment and `${}` state, and reports unterminated literals
+BEFORE bracket imbalance (an unterminated literal makes every later bracket
+count meaningless). It self-tests against six fixtures first, and that self-test
+caught a real bug in its own `_CLOSE` table before it was trusted on any file.
+It is a scratchpad tool, not committed. If it should live in the repo, that is a
+separate, deliberate addition.
