@@ -106,6 +106,21 @@ def list_predictions(q=None, limit=100):
     return {'predictions': rows, 'count': len(rows)}
 
 
+# Why a stored prediction can no longer be reproduced from the live dataset,
+# keyed by mlops.dataset_state. Both cases mean "this view explains the
+# prediction AS RECORDED", but they are not the same fact and must not share a
+# sentence.
+_STALE_NOTE = {
+    'changed': ('The training dataset for this crop has changed since this '
+                'prediction was recorded — a newer model may now give a different '
+                'result. This view explains the prediction AS RECORDED.'),
+    'missing': ('The training dataset for this crop has since been removed from '
+                'the system, so this prediction can no longer be checked against '
+                'the data it came from. This view explains the prediction AS '
+                'RECORDED.'),
+}
+
+
 # ── Section 1 — Prediction Summary ───────────────────────────────────────────
 
 def _s1_summary(row, cfg):
@@ -114,10 +129,13 @@ def _s1_summary(row, cfg):
     dkey = cfg['dataset']
     fp = ds.fingerprint(dkey)
     # Staleness: has the crop's model/dataset changed since this prediction?
+    # The state, not the boolean, because a dataset that was REMOVED cannot be
+    # described as one that "has changed" — see mlops.dataset_state.
     try:
-        matches = mlops.dataset_matches_model(dkey)
+        dstate = mlops.dataset_state(dkey)
     except Exception:                                     # noqa: BLE001
-        matches = None
+        dstate = 'unverified'
+    matches = {'current': True, 'unverified': None}.get(dstate, False)
     return {
         'available': True,
         'crop': row['crop_type'],
@@ -136,10 +154,7 @@ def _s1_summary(row, cfg):
         'dataset_fingerprint': fp,
         'target': 'Pest / Disease class + Severity',
         'stale': (matches is False),
-        'stale_note': ('The training dataset for this crop has changed since this '
-                       'prediction was recorded — a newer model may now give a different '
-                       'result. This view explains the prediction AS RECORDED.'
-                       if matches is False else None),
+        'stale_note': (_STALE_NOTE.get(dstate) if matches is False else None),
     }
 
 

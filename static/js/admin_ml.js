@@ -348,9 +348,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // ---- Training-readiness card (dataset ↔ model status, live) ----
 
+  // Kept in step with the ds_style / model_style maps in admin_ml.html: this is
+  // the same badge, repainted by the poll, so a status styled in one and not the
+  // other would change colour on its own a second after the page loads.
   const MODEL_STYLE = {
     Active:             ['success', 'bi-check-circle-fill'],
     'Needs Retraining': ['warning', 'bi-arrow-repeat'],
+    'Dataset Removed':  ['danger',  'bi-trash3'],
     Training:           ['info',    'bi-hourglass-split'],
     'Training Failed':  ['danger',  'bi-x-circle-fill'],
   };
@@ -358,6 +362,7 @@ document.addEventListener('DOMContentLoaded', () => {
     Current:               ['secondary', 'bi-check2-circle'],
     'Ready to Retrain':    ['warning',   'bi-arrow-repeat'],
     'Validation Failed':   ['danger',    'bi-x-octagon'],
+    Removed:               ['danger',    'bi-trash3'],
     'Ready for Analytics': ['primary',   'bi-graph-up'],
     Modified:              ['info',      'bi-pencil-square'],
   };

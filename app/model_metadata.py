@@ -30,11 +30,18 @@ import re
 # Human status vocabulary for the dataset↔model comparison, keyed by the value
 # mlops.model_status() already returns. Kept as keys (not sentences) so the
 # template owns the wording and the i18n layer can translate it.
+#
+# 'removed' is deliberately its own key rather than an alias of 'stale'. A model
+# whose training dataset was deleted is not "a dataset edit behind" — there is
+# nothing to retrain from — and it must never be able to reach 'current'. Any
+# status this map does NOT know falls through to None, which the card renders as
+# "Unknown"; that is the safe direction, never "Current Version".
 _DATASET_STATUS_KEYS = {
-    'Active':          'current',
+    'Active':           'current',
     'Needs Retraining': 'stale',
-    'Training':        'training',
-    'Training Failed': 'failed',
+    'Dataset Removed':  'removed',
+    'Training':         'training',
+    'Training Failed':  'failed',
 }
 
 # Class-name suffixes that carry no information for a reader ("Random Forest

@@ -364,24 +364,85 @@ def dataset_fingerprint_for(track):
         return None
 
 
+#: A managed dataset can be in a state the fingerprint comparison itself cannot
+#: express: the file is not on disk at all. ``src.forecasting.dataset_match_state``
+#: sees only two fingerprints, and an absent file makes ``datasets.fingerprint()``
+#: return None — indistinguishable there from "no fingerprint was ever recorded".
+#: Those two facts must NOT be reported the same way. An unrecorded baseline is
+#: benign (the file is fine; nobody wrote down what the model was trained from),
+#: so it stays 'unverified' and callers keep reading it as Current — the
+#: never-cry-wolf rule. An ABSENT file is not benign, and folding it into either
+#: 'unverified' or 'changed' would let a deleted dataset be reported as Current,
+#: or as a mere edit. Missing data must never read as more confidence.
+DATASET_STATE_MISSING = 'missing'
+
+
+def dataset_state(key):
+    """Dataset ↔ model comparison for one managed dataset, as a state name.
+
+    Returns one of:
+      'current'     the active model was trained from this exact file
+      'changed'     the file differs from the fingerprint recorded at training
+      'unverified'  the file is present but no fingerprint was recorded to
+                    compare it against (a model trained before fingerprinting,
+                    or the crops track, which records none)
+      'missing'     the file is not on disk
+
+    The first three names, and their meanings, are NOT invented here: they are
+    ``src.forecasting.DATASET_MATCH_*``, which took them from
+    ``app.model_restore.version_dataset_state``. The comparison itself is
+    delegated to ``forecasting.dataset_match_state`` rather than re-implemented,
+    so the classifier side and the forecast side cannot drift in how they treat
+    an unknown fingerprint. Only the existence probe is added here — see
+    DATASET_STATE_MISSING for why it has to come first.
+    """
+    from src import forecasting as F
+    from app import datasets as ds_mod
+    meta = ds_mod.DATASETS.get(key) or {}
+    path = meta.get('path')
+    # Existence FIRST, before the track lookup: "the file is gone" is a fact
+    # about the file, true whether or not the key backs a model track.
+    if not path or not os.path.exists(path):
+        return DATASET_STATE_MISSING
+    track = ds_mod.TRACK_OF.get(key)
+    if track is None:                       # 'weather' — feeds no model at all
+        return F.DATASET_MATCH_UNVERIFIED
+    stored = dataset_fingerprint_for(track) or {}
+    return F.dataset_match_state(ds_mod.fingerprint(key), stored.get(key))
+
+
 def dataset_matches_model(key):
     """Does dataset `key` on disk match the fingerprint the active model was
-    trained from? True / False, or None when it cannot be determined (no active
-    model, or no fingerprint recorded — e.g. a model trained before this
-    feature). None is treated as 'Current' by callers so we never cry wolf."""
-    from app import datasets as ds_mod
-    track = ds_mod.TRACK_OF.get(key)
-    if track is None:
+    trained from? True / False, or None when NO comparison was possible.
+
+    A three-valued view of ``dataset_state`` for the callers that only need
+    "is it fine?": 'current' → True, 'changed' and 'missing' → False,
+    'unverified' → None. None is still treated as 'Current' by callers so we
+    never cry wolf about a present file with no recorded baseline; an absent
+    file is False, never None, so it can never take that path. Callers that must
+    say WHY (removed vs. edited) should call ``dataset_state`` instead.
+    """
+    from src import forecasting as F
+    state = dataset_state(key)
+    if state == F.DATASET_MATCH_CURRENT:
+        return True
+    if state == F.DATASET_MATCH_UNVERIFIED:
         return None
-    stored = dataset_fingerprint_for(track)
-    if not stored or key not in stored or stored[key] is None:
-        return None
-    return stored[key] == ds_mod.fingerprint(key)
+    return False
 
 
 def model_status(track):
-    """Model status for a track: Training / Training Failed / Needs Retraining /
-    Active. Derived from live job state + last result + fingerprint match."""
+    """Model status for a track: Training / Training Failed / Dataset Removed /
+    Needs Retraining / Active. Derived from live job state + last result +
+    dataset state.
+
+    'Dataset Removed' outranks 'Needs Retraining' because it is a different
+    fact, not a worse one: a retrain would fix a changed dataset, but there is
+    nothing left to retrain from. It must also outrank 'Active' for EVERY track,
+    including one that records no fingerprints — that is the whole point of
+    ``dataset_state`` returning 'missing' rather than 'unverified'.
+    """
+    from src import forecasting as F
     with _lock:
         running_task = _job['task'] if _job['running'] else None
         last = _job['last_result']
@@ -391,11 +452,15 @@ def model_status(track):
             and last.get('status') == 'Failed'):
         return 'Training Failed'
     from app import datasets as ds_mod
-    for key in TRACK_DATASETS.get(track, []):
+    keys = TRACK_DATASETS.get(track, [])
+    states = {key: dataset_state(key) for key in keys}
+    if DATASET_STATE_MISSING in states.values():
+        return 'Dataset Removed'
+    for key in keys:
         st = ds_mod.dataset_status(key)
         # 'Ready to Retrain' means the dataset changed since the model was built
         # (either a proven fingerprint mismatch, or an edit with no baseline yet).
-        if st == 'Ready to Retrain' or dataset_matches_model(key) is False:
+        if st == 'Ready to Retrain' or states[key] == F.DATASET_MATCH_CHANGED:
             return 'Needs Retraining'
     return 'Active'
 

@@ -462,6 +462,13 @@
                   <span class="text-success" data-i18n="result-pd-ds-current">Current Version</span>
                   {% elif pd.dataset_status_key == 'stale' %}
                   <span class="text-warning" data-i18n="result-pd-ds-stale">Updated Since Training</span>
+                  {# A deleted training dataset is NOT a stale one: "Updated Since
+                     Training" would describe an edit an administrator could retrain
+                     away, and there is nothing left to retrain from. It says removed,
+                     and it is red, because the model's data provenance is broken even
+                     though the model itself still answers. #}
+                  {% elif pd.dataset_status_key == 'removed' %}
+                  <span class="text-danger" data-i18n="result-pd-ds-removed">Removed From System</span>
                   {% elif pd.dataset_status_key == 'training' %}
                   <span class="text-info" data-i18n="result-pd-ds-training">Retraining In Progress</span>
                   {% elif pd.dataset_status_key == 'failed' %}

@@ -297,10 +297,15 @@ def _s6_validation(profiles, preps, models, pred_conf):
         f'{pred_conf["count"]} recorded predictions, average confidence {pred_conf["avg"]}%.')
 
     # Model currency (all tracks Active).
-    stale = [t for t in ('rice', 'crops') if mlops.model_status(t) != 'Active']
+    # Names each track's ACTUAL status rather than assuming the remedy is a
+    # retrain: 'Dataset Removed' cannot be retrained away, there is nothing left
+    # to train from. See mlops.model_status.
+    track_status = {t: mlops.model_status(t) for t in ('rice', 'crops')}
+    stale = {t: st for t, st in track_status.items() if st != 'Active'}
     add('Model currency', 'Passed' if not stale else 'Warning',
         'All active models match their training datasets.' if not stale
-        else f'Retraining recommended for: {", ".join(stale)}.')
+        else 'Needs attention — ' + ', '.join(f'{t}: {st}'
+                                              for t, st in stale.items()) + '.')
 
     # Coverage.
     add('Local coverage', 'Passed',

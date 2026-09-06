@@ -329,10 +329,15 @@ def _s3_integrity():
     # Fingerprints + version currency
     for k in ('rice', 'mango', 'eggplant'):
         checks.append(_check(f'Fingerprint: {k}', ds.fingerprint(k) is not None, 'computable'))
-        m = mlops.dataset_matches_model(k)
-        checks.append(_check(f'Version match: {k}',
-                             m is not False, 'current' if m else ('no baseline yet' if m is None else 'dataset changed since training'),
-                             warn=(m is None or m is False)))
+        # Read the STATE, not the boolean: 'dataset changed since training' is
+        # the wrong sentence for a file that was deleted, and a removed dataset
+        # must fail this check rather than warn.
+        st = mlops.dataset_state(k)
+        detail = {'current': 'current', 'unverified': 'no baseline yet',
+                  'changed': 'dataset changed since training',
+                  'missing': 'dataset removed — nothing to compare'}.get(st, st)
+        checks.append(_check(f'Version match: {k}', st != 'changed' and st != 'missing',
+                             detail, warn=(st == 'unverified' or st == 'changed')))
     statuses = [c['status'] for c in checks]
     return {'available': True, 'checks': checks, 'overall': _status_roll(statuses),
             'passed': sum(1 for c in checks if c['status'] == 'Passed'), 'total': len(checks)}

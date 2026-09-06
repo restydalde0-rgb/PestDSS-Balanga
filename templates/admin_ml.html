@@ -125,9 +125,12 @@
        already trains every sub-model in that track, re-evaluates it and archives
        a version, so there is never a second button to hunt for. The individual
        pipeline steps live in Advanced / Developer Tools further down. -->
+  {# 'Dataset Removed' / 'Removed' are red, not the neutral fallback: a track whose
+     training data is gone must not be able to render as calmly as a healthy one. #}
   {% set model_style = {
        'Active':          ('success', 'bi-check-circle-fill'),
        'Needs Retraining':('warning', 'bi-arrow-repeat'),
+       'Dataset Removed': ('danger',  'bi-trash3'),
        'Training':        ('info',    'bi-hourglass-split'),
        'Training Failed': ('danger',  'bi-x-circle-fill')
      } %}
@@ -135,6 +138,7 @@
        'Current':          ('secondary','bi-check2-circle'),
        'Ready to Retrain': ('warning',  'bi-arrow-repeat'),
        'Validation Failed':('danger',   'bi-x-octagon'),
+       'Removed':          ('danger',   'bi-trash3'),
        'Ready for Analytics':('primary','bi-graph-up')
      } %}
 
