@@ -1,0 +1,205 @@
+{
+  "primary_metric": "MASE",
+  "primary_metric_explanation": "MASE compares each forecasting method against the Seasonal Naive baseline. A value below 1.0 means the method performs better than repeating the same month's value from the previous year.",
+  "champion": {
+    "available": true,
+    "champion": "linear_trend",
+    "champion_label": "Linear Trend with Monthly Seasonality",
+    "reason": "Lowest rolling-backtest MASE (0.749) across 9 of 9 valid folds, which beats the Seasonal Naive baseline (MASE < 1.0); supporting sMAPE 28.2%; 95% interval coverage 94%.",
+    "runner_up": "seasonal_naive",
+    "runner_up_label": "Seasonal Naive",
+    "delta_mase": 0.1473,
+    "delta_text": "Linear Trend with Monthly Seasonality improved MASE by 0.147 versus Seasonal Naive.",
+    "beats_baseline": true,
+    "confidence": "Strong",
+    "confidence_reasons": [],
+    "primary_metric": "MASE",
+    "primary_metric_value": 0.7491,
+    "primary_metric_explanation": "MASE compares each forecasting method against the Seasonal Naive baseline. A value below 1.0 means the method performs better than repeating the same month's value from the previous year.",
+    "metrics": {
+      "mae": 3.7117724867724866,
+      "rmse": 4.590660051579992,
+      "smape": 28.209864167283527,
+      "mase": 0.7490608479306728,
+      "mase_sd": 0.21315018835394153,
+      "coverage80": 0.8425925925925926,
+      "coverage95": 0.9444444444444444
+    },
+    "ranking": [
+      {
+        "key": "linear_trend",
+        "label": "Linear Trend with Monthly Seasonality",
+        "mase": 0.7491,
+        "smape": 28.21,
+        "mae": 3.712,
+        "rmse": 4.591,
+        "coverage80": 0.8425925925925926,
+        "coverage95": 0.9444444444444444,
+        "complexity": 2,
+        "valid_folds": 9,
+        "failed_folds": 0
+      },
+      {
+        "key": "seasonal_naive",
+        "label": "Seasonal Naive",
+        "mase": 0.8964,
+        "smape": 32.97,
+        "mae": 4.444,
+        "rmse": 5.702,
+        "coverage80": 0.8333333333333334,
+        "coverage95": 0.9537037037037036,
+        "complexity": 1,
+        "valid_folds": 9,
+        "failed_folds": 0
+      },
+      {
+        "key": "sarima",
+        "label": "SARIMA (1,1,0)(1,1,0)[12]",
+        "mase": 1.1247,
+        "smape": 41.37,
+        "mae": 5.509,
+        "rmse": 6.65,
+        "coverage80": 0.925925925925926,
+        "coverage95": 0.9629629629629629,
+        "complexity": 4,
+        "valid_folds": 9,
+        "failed_folds": 0
+      }
+    ],
+    "excluded": [],
+    "required_folds": 6,
+    "tie_rule_fired": false,
+    "auto_activate": false,
+    "approval_note": "This is a recommendation only. It is not active until an administrator approves and then activates it."
+  },
+  "backtest_design": {
+    "feasible": true,
+    "errors": [],
+    "requested": {
+      "min_train": 24,
+      "horizon": 12,
+      "step": 12,
+      "max_folds": 10,
+      "min_folds": 3
+    },
+    "min_train": 24,
+    "horizon": 12,
+    "step": 12,
+    "max_folds": 10,
+    "min_folds": 3,
+    "n_folds": 9,
+    "n_folds_possible": 9,
+    "capped": false,
+    "tier": "requested",
+    "coverage_months": 132,
+    "folds": [
+      {
+        "fold": 1,
+        "train_end": 24,
+        "train_months": 24,
+        "valid_start": 24,
+        "valid_end": 36
+      },
+      {
+        "fold": 2,
+        "train_end": 36,
+        "train_months": 36,
+        "valid_start": 36,
+        "valid_end": 48
+      },
+      {
+        "fold": 3,
+        "train_end": 48,
+        "train_months": 48,
+        "valid_start": 48,
+        "valid_end": 60
+      },
+      {
+        "fold": 4,
+        "train_end": 60,
+        "train_months": 60,
+        "valid_start": 60,
+        "valid_end": 72
+      },
+      {
+        "fold": 5,
+        "train_end": 72,
+        "train_months": 72,
+        "valid_start": 72,
+        "valid_end": 84
+      },
+      {
+        "fold": 6,
+        "train_end": 84,
+        "train_months": 84,
+        "valid_start": 84,
+        "valid_end": 96
+      },
+      {
+        "fold": 7,
+        "train_end": 96,
+        "train_months": 96,
+        "valid_start": 96,
+        "valid_end": 108
+      },
+      {
+        "fold": 8,
+        "train_end": 108,
+        "train_months": 108,
+        "valid_start": 108,
+        "valid_end": 120
+      },
+      {
+        "fold": 9,
+        "train_end": 120,
+        "train_months": 120,
+        "valid_start": 120,
+        "valid_end": 132
+      }
+    ],
+    "scheme": "Expanding-window rolling origin",
+    "note": "9 fold(s) of 12-month validation, expanding the training window by 12 month(s) each time."
+  },
+  "per_candidate": {
+    "seasonal_naive": {
+      "mae": 4.444444444444445,
+      "rmse": 5.70227765376481,
+      "smape": 32.96969328617249,
+      "mase": 0.8963914291511715,
+      "mase_sd": 0.26067083381181705,
+      "coverage80": 0.8333333333333334,
+      "coverage95": 0.9537037037037036
+    },
+    "linear_trend": {
+      "mae": 3.7117724867724866,
+      "rmse": 4.590660051579992,
+      "smape": 28.209864167283527,
+      "mase": 0.7490608479306728,
+      "mase_sd": 0.21315018835394153,
+      "coverage80": 0.8425925925925926,
+      "coverage95": 0.9444444444444444
+    },
+    "sarima": {
+      "mae": 5.509473284158984,
+      "rmse": 6.649751022245861,
+      "smape": 41.36658535295592,
+      "mase": 1.1247457865802222,
+      "mase_sd": 0.44375659546286494,
+      "coverage80": 0.925925925925926,
+      "coverage95": 0.9629629629629629
+    }
+  },
+  "limitations": [
+    "The forecast target is monthly OBSERVATION FREQUENCY (records per month in the project dataset). It is not a count of confirmed outbreaks, affected hectares, or actual field cases.",
+    "The forecasting module projects monthly observation frequency in the project dataset. Candidate methods are evaluated through rolling historical backtesting, and an administrator approves the active forecast version. This validates the method against held-out historical dataset periods, but it does not constitute field validation of future outbreaks.",
+    "A zero-filled month means no record was present in the dataset. It does not prove that no pest activity occurred.",
+    "2 of 1797 records are real field anchors; 1795 are generated observations.",
+    "0 of 132 months (0.0%) carry no record and are zero-filled.",
+    "Forecast uncertainty increases with the horizon; the 24, 36 and 60-month views are progressively more speculative than the 12-month default.",
+    "Field-outcome validation has not been performed. No projection here has been compared against verified future field results.",
+    "The projection is crop-level. Pest-specific projections remain exploratory and are not part of an approved forecast version.",
+    "Historical records are not geo-tagged at barangay level, so no barangay-level forecast is produced.",
+    "Only 2 real field-confirmed record(s) exist for Rice. The projection is dominated by generated observations.",
+    "99.9% of the records are generated observations, not field-confirmed reports."
+  ]
+}

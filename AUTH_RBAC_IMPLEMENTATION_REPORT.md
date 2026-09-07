@@ -1954,6 +1954,21 @@ provenance, which is the more important fact and was absent. The year figure
 needed no computing because the exclusion-window claim it supported no longer
 exists.
 
+**Follow-up (2026-09-07) — the row itself.** Removing the clause left the
+"Dataset Period" row still reading `2019 – 2023`, the last hardcoded span in the
+UI and the only page not updating itself. It was not a typo: that is the span of
+`data/raw/pest_data.csv`, the original pipeline input, while the live
+`features.csv` came from a different lineage — so the row described a file the
+system no longer trains from. It is now computed from `_crop_year_coverage()`
+and reads **2014 – 2024**. That function gained `absent` and `uniform` so a page
+printing the span as a standalone figure can tell whether it describes every
+crop; when it does not, the computed note renders beside it. `/about` passes its
+own `_observation_availability()`, so a removed dataset is described as removed
+rather than unreadable. The Filipino copy needed no correction —
+`about-lbl-period` is the label only, so the figure lived in exactly one place;
+one fallback key (`about-period-unavailable`) was added to both locales. Suite
+green at 311.
+
 **Not changed.** No forecast maths, no retraining, no pipeline run, no model or
 dataset touched, no route contract or schema change, no existing test edited.
 

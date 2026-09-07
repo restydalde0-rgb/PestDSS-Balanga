@@ -795,6 +795,21 @@ def _crop_year_coverage(observation=None) -> dict:
     return {
         'note':       note,
         'ranges':     ranges,
+        # Crops with NO readable range, in the fixed Rice/Mango/Eggplant order.
+        # ``ranges`` alone cannot answer "is this span describing everything?" —
+        # a template would have to know how many crops there are to find out, and
+        # a hardcoded 3 is the same class of stale literal this whole function
+        # exists to remove. A page that prints ``span`` as a standalone figure
+        # (About's "Dataset Period") checks this to decide whether the figure
+        # needs the qualifying note beside it.
+        'absent':     absent,
+        # True when every readable crop shares one range, so ``span`` describes
+        # each of them rather than being a union that no single crop has. Rice ran
+        # 2014–2026 while Mango/Eggplant stopped at 2024; a lone "2014–2026" would
+        # then have been literally true of the union and false of two crops out of
+        # three. Same purpose as ``absent``: it tells a page printing ``span`` on
+        # its own whether the figure needs the note beside it.
+        'uniform':    len(set(ranges.values())) <= 1,
         'span':       span,
         'span_paren': (' (%s)' % span) if span else '',
         # Inclusive, so 2014–2026 is 13 years — the figure the exploratory
@@ -1825,7 +1840,17 @@ def crop_intelligence():
 
 @main.route('/about')
 def about():
-    return render_template('about.html')
+    # "Dataset Period" is a standalone factual claim in the thesis table, so this
+    # page passes its OWN observation-aware coverage rather than using the global
+    # lazy one. The global omits `observation` on purpose (it must stay cheap for
+    # every page that only mentions the span in passing), and without it an absent
+    # dataset can only be described as "could not be read" — which would call an
+    # administrator's deliberate removal a read failure. Trends & Forecast makes
+    # the same trade for the same reason; About renders rarely, so the extra probe
+    # is not a per-request cost worth avoiding.
+    observation = _observation_availability()
+    return render_template('about.html',
+                           coverage=_crop_year_coverage(observation))
 
 
 @main.route('/history')

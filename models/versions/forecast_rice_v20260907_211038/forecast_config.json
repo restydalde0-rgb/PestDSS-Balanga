@@ -1,0 +1,25 @@
+{
+  "track": "forecast_rice",
+  "crop": "Rice",
+  "composition": "all",
+  "engine_version": "1.0.0",
+  "created_by": "admin",
+  "generated_at": "2026-09-07T21:10:39",
+  "dataset_file": "features.csv",
+  "dataset_fingerprint": "ae69b0ac7936b3d7",
+  "series_fingerprint": "b87981c765dd7e1e",
+  "target": "Monthly observation frequency (dataset records per month)",
+  "target_label": "Projected Monthly Observation Frequency",
+  "disclaimer": "This statistical projection estimates records per month in the project dataset. It is not a forecast of confirmed outbreaks, affected hectares, or actual field cases.",
+  "backtest_disclaimer": "The forecasting module projects monthly observation frequency in the project dataset. Candidate methods are evaluated through rolling historical backtesting, and an administrator approves the active forecast version. This validates the method against held-out historical dataset periods, but it does not constitute field validation of future outbreaks.",
+  "scope": "All recorded Rice pests and diseases",
+  "validate_only": false,
+  "requested_backtest": {
+    "min_train": 24,
+    "horizon": 12,
+    "step": 12,
+    "max_folds": 10,
+    "min_folds": 3
+  },
+  "forecast_horizon": 60
+}

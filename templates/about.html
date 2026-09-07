@@ -31,7 +31,26 @@
             <tr><td class="fw-semibold" width="200" data-i18n="about-lbl-title">Title</td><td>Predictive Modeling for Pest and Crop Disease Outbreaks Using Data Science: A Localized Study in Balanga City, Bataan</td></tr>
             <tr><td class="fw-semibold" data-i18n="about-lbl-area">Study Area</td><td>Balanga City, Bataan, Philippines</td></tr>
             <tr><td class="fw-semibold" data-i18n="about-lbl-method">Methodology</td><td>CRISP-DM (Cross Industry Standard Process for Data Mining)</td></tr>
-            <tr><td class="fw-semibold" data-i18n="about-lbl-period">Dataset Period</td><td>2019 – 2023</td></tr>
+            {#- COMPUTED, never typed. This cell read "2019 – 2023" until 2026-09-07,
+                which was not a typo: it was the span of data/raw/pest_data.csv, the
+                original pipeline input. The live Rice table came from a different
+                lineage and has never had that span, so the row quietly described a
+                file the system no longer trains from. It now reads the same
+                routes._crop_year_coverage() every other page uses.
+
+                `absent` and `uniform` are checked rather than a crop count. When a
+                dataset cannot be read, `span` silently narrows to the crops that
+                CAN be; when the crops cover different years, `span` is a union no
+                single crop has. Either way a bare figure over-claims, so the
+                computed note goes beside it. -#}
+            <tr><td class="fw-semibold" data-i18n="about-lbl-period">Dataset Period</td>
+              <td>
+                {%- if coverage.span %}{{ coverage.span }}
+                  {%- if coverage.absent or not coverage.uniform %}<br><span class="small text-muted">{{ coverage.note }}</span>{% endif %}
+                {%- else %}<span class="text-muted" data-i18n="about-period-unavailable">Unavailable — no training dataset can be read</span>
+                  <br><span class="small text-muted">{{ coverage.note }}</span>
+                {%- endif %}
+              </td></tr>
             <tr><td class="fw-semibold" data-i18n="about-lbl-algorithm">ML Algorithm</td><td>Rice: Decision Tree (pest) + Random Forest (severity) · Mango &amp; Eggplant: Random Forest (scikit-learn)</td></tr>
           </table>
         </div>

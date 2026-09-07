@@ -3780,6 +3780,52 @@ exists. The paragraph's "Trends & Forecast" mention is deliberately plain text,
 not a link: the element is `data-i18n`, so a language toggle overwrites its
 `innerHTML` and a link would silently disappear on the first toggle.
 
+### 33.3a Follow-up (2026-09-07) — the Dataset Period row, now computed
+
+§33.3 removed the exclusion-window claim but left the **"Dataset Period"** row in
+the Thesis Information table reading `2019 – 2023`. That was the last hardcoded
+year span in the UI and the only page not updating itself.
+
+**It was never a typo.** `2019–2023` is the exact span of `data/raw/pest_data.csv`
+— the ORIGINAL pipeline input, still the source `data_preprocessing.run_preprocessing()`
+reads. The live `features.csv` came from a different lineage
+(`scripts/generate_demo_datasets.py` → Dataset Management import), so the row
+described a file the system had stopped training from. Deleting the surrounding
+clause in §33.3 removed the blocker; the figure itself was never revisited.
+
+Now computed from the same `_crop_year_coverage()` every other page uses. Reads
+**2014 – 2024** after the Rice span cut (§39).
+
+Two additions to the coverage payload, both because this is the first page to
+print `span` as a STANDALONE figure rather than inside a sentence:
+
+* **`absent`** — crops with no readable range (already computed inside the
+  function; previously discarded). A template cannot otherwise ask "does this
+  span describe everything?" without knowing how many crops exist, and a
+  hardcoded `3` would be the same class of stale literal the function exists to
+  remove.
+* **`uniform`** — `True` when every readable crop shares one range. Before the
+  cut, Rice ran 2014–2026 against Mango/Eggplant's 2014–2024, so a bare
+  `2014–2026` would have been true of the union and false of two crops out of
+  three.
+
+When either says the figure is partial, the computed `coverage.note` renders
+beneath it. `/about` passes its own `_observation_availability()` — as
+`/analytics` does — so a deliberate removal reads "was removed", never "could not
+be read"; the app-wide lazy `coverage` still omits the probe to stay cheap.
+
+**Filipino copy: no change needed, and none invented.** `about-lbl-period` is
+`'Dataset Period'` / `'Panahon ng Dataset'` — the LABEL only. The figure was
+never in a translation string, so the stale span existed in exactly one place.
+One new key was added for the all-datasets-unreadable fallback,
+`about-period-unavailable`, defined once in each locale.
+
+**Verified.** 311 passed. `/about` 200 and renders `2014–2024`. All five coverage
+states exercised (all readable / Rice removed / Mango unreadable / all three gone
+/ crops diverge) — each produces the right wording. No page renders a year span
+ending 2019 or 2023 any more; the remaining `2019` strings on `/analytics`,
+`/predict` and `/crop-intelligence` are legitimate `"Jan 2019"` chart labels.
+
 ## 33.4 Verification
 
 Sandboxed harness only, same construction as §32.6 (CSVs and state JSONs moved to
