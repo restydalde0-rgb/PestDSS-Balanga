@@ -139,6 +139,23 @@ INV_MONTH = {v: k for k, v in MONTH_MAP.items()}
 # ── Pre-registered hyperparameters (small, documented; NOT tuned to the metric) ──
 SEED = 42
 
+# Terminal year of the generated span. The registered weather record
+# (data/raw/weather_data.csv) ends 2024-12, and the Mango/Eggplant tables and both
+# of their approved forecasts already stop there, so Rice is the only track that
+# ran past it.
+#
+# Applied as a POST-GENERATION filter, deliberately, in both entry points. The
+# obvious place — capping `years` inside _baselines() — does not hold:
+# scripts/generate_demo_datasets.py replaces _baselines wholesale with its own
+# widened-year version (see build_rice() there), so a cap inside that function is
+# silently bypassed by the very caller that produced the live dataset. Filtering
+# the emitted frame is the only guard a caller cannot monkeypatch around.
+#
+# Filtering after generation also keeps the retained rows bit-identical to an
+# uncapped run: the RNG is consumed in the same order, so capping only removes
+# rows, it never redraws the ones that stay.
+MAX_YEAR = 2024
+
 # (1) Observation / count process
 BASE_RATE = 3.0              # baseline expected reports per (Year, Month)
 ALPHA     = float(np.log(1.6))   # wet-season months get ~60% more reports
@@ -518,6 +535,10 @@ def run_build(out_path: str = None, seed: int = SEED, verbose: bool = True) -> p
                                           'generation_method',
                                           'temp', 'tempmax', 'tempmin', 'humidity', 'rainfall'])
 
+    n_before = len(out)
+    out = out[out['Year'] <= MAX_YEAR].reset_index(drop=True)
+    n_capped = n_before - len(out)
+
     # ── CV-safety check: 5-fold stratified CV needs ≥5 rows per class ──
     pest_min = out['Pest'].value_counts().min()
     sev_min  = out['severity'].value_counts().min()
@@ -529,6 +550,7 @@ def run_build(out_path: str = None, seed: int = SEED, verbose: bool = True) -> p
 
     if verbose:
         sev_dist = out['severity'].value_counts().sort_index().to_dict()
+        print(f"[BuildPest v3] Span cap MAX_YEAR={MAX_YEAR}: {n_capped} row(s) dropped.")
         print(f"[BuildPest v3] Wrote {len(out)} rows -> {out_path}")
         print(f"[BuildPest v3] Counts: Poisson(BASE={BASE_RATE}, ALPHA={ALPHA:.3f}, "
               f"DELTA={DELTA}); per-year={out.groupby('Year').size().to_dict()}")
@@ -689,10 +711,14 @@ def run_relabel_augment(out_path: str = None, seed: int = SEED, verbose: bool = 
                                           'source', 'label_source', 'synthetic_reason',
                                           'generation_method',
                                           'temp', 'tempmax', 'tempmin', 'humidity', 'rainfall'])
+    n_before = len(out)
+    out = out[out['Year'] <= MAX_YEAR].reset_index(drop=True)
+    n_capped = n_before - len(out)
     if out_path is None:
         out_path = os.path.join(RAW_DIR, 'pest_data_candidate.csv')
     out.to_csv(out_path, index=False)
     if verbose:
+        print(f"[Relabel v3] Span cap MAX_YEAR={MAX_YEAR}: {n_capped} row(s) dropped.")
         print(f"[Relabel v3] {len(src)} core rows preserved (pest labels UNCHANGED); "
               f"{n_relabel} synthetic severities relabelled weather-aware; "
               f"{n_cover} coverage rows appended; {n_blb} Bacterial Leaf Blight rows "

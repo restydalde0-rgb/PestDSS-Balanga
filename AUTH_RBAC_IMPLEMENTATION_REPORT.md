@@ -672,6 +672,9 @@ A second presentation-only pass for the defence build. **The stored metadata is 
 
 **Verified.** Admin retrain (`scripts/run_admin_task.py train_rice`, = the ML Management button) trains the hybrid automatically and archives active `rice_v20260725_031006`; artifacts confirm pest=DecisionTree/severity=RandomForest; `/predict`, `/history`, `/admin/ml`, `/admin/model-understanding` all 200. Full detail: `RICE_RF_PROMOTION_REPORT.md`; developer audit §22.12.
 
+> **⚠ 2026-09-07 update — margin narrowed.** After the Rice dataset was truncated at 2024-12 (2,153 → 1,797 rows; span aligned to the registered weather record and to Mango/Eggplant), the severity RF's CV lead over the Decision Tree fell from **+0.0117 to +0.0027** (DT 0.6500 ± 0.0207 vs RF 0.6527 ± 0.0286), and the **DT is now ahead on held-out accuracy (0.6389 vs 0.6333), precision and F1**. The promotion **stands** and the RF remains deployed; revisiting it is a separate decision, deliberately not taken as part of the dataset cut. Detail: `RICE_RF_PROMOTION_REPORT.md` §2.
+
+
 ## 22. Metadata Consistency Audit + Current Weather Month-Sync (2026-07-25)
 
 Follow-up to the Rice hybrid (pest Decision Tree + severity Random Forest).

@@ -56,6 +56,36 @@ RF is better or comparable on every metric and no less robust. **RF promoted.**
 Confusion matrices and per-class metrics are in `models/model_comparison.json`
 (comparison) and `models/evaluation_results.json` (live production models).
 
+> #### ⚠ 2026-09-07 — the margin behind this promotion has narrowed
+>
+> The Rice dataset was truncated at 2024-12 to align its span with the registered
+> weather record (`data/raw/weather_data.csv`) and with the Mango/Eggplant tables:
+> 2,153 → 1,797 rows. Re-running the same comparison on the cut dataset:
+>
+> | Metric (severity) | Decision Tree | Random Forest (deployed) |
+> |---|---|---|
+> | Accuracy (held-out) | **0.6389** | 0.6333 |
+> | Precision (weighted) | 0.6446 | 0.6395 |
+> | F1 (weighted) | **0.6384** | 0.6351 |
+> | CV mean accuracy (5-fold) | 0.6500 (std 0.0207) | **0.6527** (std 0.0286) |
+>
+> **The RF's CV lead fell from +0.0117 to +0.0027, and the Decision Tree is now
+> ahead on held-out accuracy, precision and F1.** The promotion rested on "better
+> or comparable on every metric"; that is no longer the case, and +0.003 CV with a
+> std of 0.021–0.029 is indistinguishable from a tie.
+>
+> This is recorded, not acted on. The promotion **stands** and the deployed
+> severity model is still the Random Forest. Whether to revisit it is a separate
+> decision, deliberately kept out of the dataset-cut change so the two are not
+> entangled. Nothing here was re-promoted or reverted.
+>
+> Related: `src/compare_models.py` was loading `severity_model.pkl` into the slot
+> labelled "Decision Tree (production)", so after this promotion its severity
+> comparison was reporting the Random Forest's held-out scores under both the DT
+> and RF headings. Fixed the same day — the DT column is now resolved by type and
+> the deployed algorithm is written per target to `model_comparison.json`
+> (`deployed` key). The DT figures in the table above come from the corrected run.
+
 ## 3. Reason for the final algorithm choice
 
 - **"Only if supported by the evaluation"** is honored literally: the pest model
