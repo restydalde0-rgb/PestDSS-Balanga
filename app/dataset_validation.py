@@ -17,10 +17,13 @@ DataFrame and returns cleaned / rejected rows plus a prepared (feature-derived)
 frame. That keeps the two modules free of a circular import.
 
 Public API
-  clean_and_validate(key, df) -> (clean_df, rejected_df, summary)
-  prepare(key, clean_df)      -> prepared_df   (final on-disk column shape)
-  SELF_PERSISTS               -> keys whose prepare() also writes model artifacts
+  clean_and_validate(key, df)          -> (clean_df, rejected_df, summary)
+  prepare(key, clean_df, source_name)  -> prepared_df (final on-disk shape)
+  prepare_row(key, row, pest_map)      -> prepared single record
+  SELF_PERSISTS                        -> keys whose prepare() also writes model
+                                          artifacts
 """
+import ntpath
 import os
 import sys
 import time
@@ -63,9 +66,13 @@ DERIVED_COLS = {
 }
 
 # Provenance / bookkeeping columns: kept verbatim, never invented, not required.
-# No value here is ever defaulted, and a blank is never filled in. `is_real` is
-# the one exception to "not value-checked": unlike the free-text three it is read
-# as a NUMBER by the provenance counters, so it is validated in
+# A cell that ARRIVES WITH A VALUE is never rewritten — that half of the rule is
+# absolute. Only the EMPTY case changed: prepare() / prepare_row() fill a blank
+# cell with a token that states what is actually known about how the row got
+# here (see the "Provenance defaulting" section below), because a blank was being
+# read by every consumer as "computer-generated", a claim the blank never made.
+# `is_real` is the one exception to "not value-checked": unlike the free-text
+# three it is read as a NUMBER by the provenance counters, so it is validated in
 # clean_and_validate (see that check for what breaks otherwise) and its decimal
 # spelling is canonicalised there — '1.0' -> '1', the same value written
 # differently, never a different value.
@@ -161,8 +168,10 @@ def _canonical_flag(value):
 
     Anything that is not exactly 0 or 1 is returned untouched, so the caller's
     membership test still rejects it ('2', '-1', 'yes', 'TRUE', 'x', 'nan').
-    Blank is returned unchanged and stays blank: it already means 0 to every
-    consumer, and filling it in would be inventing provenance.
+    Blank is returned unchanged HERE — cleaning's job is to reject bad values,
+    not to supply missing ones. The blank is settled later, in prepare() /
+    prepare_row(), where the entry route is known and '0' can be written as a
+    statement rather than a guess.
     """
     s = str(value).strip()
     if s in ('', '0', '1'):
@@ -274,11 +283,12 @@ def clean_and_validate(key, df):
             # CONCATENATES the strings and int() raises — taking /analytics,
             # Crop Intelligence and forecast readiness down together. Rejecting
             # the row keeps that class of value out of the file entirely.
-            # Blank is accepted and MEANS 0; it is left blank rather than
-            # rewritten, because every consumer already reads it that way and
-            # filling it in would be inventing provenance. A decimal spelling
-            # ('1.0' from a spreadsheet) was already folded to '1' by
-            # _canonical_flag in step 3, so it reaches here as a plain flag.
+            # Blank is accepted and MEANS 0; it stays blank through cleaning
+            # and is filled in by the defaulting step in prepare() /
+            # prepare_row(), which knows which route the row came in by. A
+            # decimal spelling ('1.0' from a spreadsheet) was already folded to
+            # '1' by _canonical_flag in step 3, so it reaches here as a plain
+            # flag.
             if 'is_real' in work.columns:
                 ir = str(row.get('is_real') or '').strip()
                 if ir not in ('', '0', '1'):
@@ -355,12 +365,116 @@ def clean_and_validate(key, df):
     return clean, rejected, summary
 
 
+# ── Provenance defaulting ────────────────────────────────────────────────────
+#
+# THE PROBLEM. Every provenance consumer (analytics.crop_provenance,
+# app.dataset_profile, app.eda_analysis) partitions the file into "real" and
+# "generated" and has nothing else to put a row in. So a row that arrives with
+# its provenance cells empty — typed into Add Record, or imported from a file
+# that simply has no such column filled — gets counted as computer-generated.
+# That is a claim about the row that nobody made, and it is false for exactly
+# the rows an administrator adds by hand.
+#
+# THE FIX. Fill a BLANK cell with a token naming what is actually known: who
+# handed the row over, and that the method was not stated. Neither token borrows
+# a generator's name, so a defaulted row can never be mistaken for one produced
+# by the Poisson observation process or the climate-coverage envelope, and the
+# tokens are as greppable as the generators' own.
+#
+# DEFAULT, NEVER REQUIRE. Rejecting a row for an empty provenance cell would
+# fail an import on a field the uploader usually cannot answer correctly, and
+# the cheapest way past such a gate is to copy a value out of another row —
+# putting 'poisson_count_causal_severity' on a record a person typed. A silent,
+# honest default is strictly safer than a gate that rewards a false answer.
+MANUAL_ENTRY = 'manual_entry'                    # a human typed this row
+IMPORTED_UNSPECIFIED = 'imported_unspecified'    # a file supplied it, no method
+REAL_RECORD = 'real_record'                      # the existing anchor token
+MANUAL_SOURCE = 'Manual entry (Dataset Management)'
+
+
+def _blank(value):
+    """True when a provenance cell carries nothing (None, NaN, '', whitespace)."""
+    if value is None:
+        return True
+    try:
+        if pd.isna(value):
+            return True
+    except (TypeError, ValueError):     # arrays / unorderable types
+        pass
+    return str(value).strip() == ''
+
+
+def _import_source(source_name):
+    """The `source` value for a bulk upload: the file that supplied the rows."""
+    # ntpath.basename strips BOTH separators on every platform: a browser sends
+    # only the leaf name, but an older client (or a scripted caller) can send a
+    # full path, and the source line should name the file, not the uploader's disk.
+    name = ntpath.basename(str(source_name or '').strip())
+    return f'Imported CSV ({name})' if name else 'Imported CSV'
+
+
+def _provenance_defaults(token, source, is_real):
+    """The four free-text provenance values for a row with blank cells.
+
+    ``is_real`` decides two of them, because a record the administrator marked
+    as a genuine field observation is not synthetic no matter which door it came
+    in by:
+
+      * ``label_source``     -> 'real_record' (the token the 11 existing
+                                Agriculture Office anchors already carry),
+                                otherwise the route token.
+      * ``synthetic_reason`` -> BLANK on a real record. There is no synthetic
+                                reason for a record that was not synthesised,
+                                and inventing one would be the same error in the
+                                opposite direction. This is why the real anchors
+                                — is_real=1 with an empty synthetic_reason — pass
+                                through every default untouched.
+    """
+    real = str(is_real).strip() == '1'
+    return {
+        'source':            source,
+        'label_source':      REAL_RECORD if real else token,
+        'synthetic_reason':  '' if real else token,
+        'generation_method': token,
+    }
+
+
+def _default_provenance(df, token, source):
+    """Fill blank provenance cells of a frame. Returns the same frame.
+
+    ONLY blank cells are written. A cell that arrived with a value keeps it
+    exactly, including a value this module would never have produced.
+    """
+    if 'is_real' not in df.columns:
+        return df                       # weather carries no provenance columns
+
+    # Settle is_real first: the other defaults read it. A blank already means 0
+    # to every consumer, so writing '0' states what was already true and leaves
+    # the column numerically clean for the counters that call .sum() on it.
+    flags = ['0' if _blank(v) else v for v in df['is_real'].tolist()]
+    df['is_real'] = flags
+
+    per_row = [_provenance_defaults(token, source, f) for f in flags]
+    for col in ('source', 'label_source', 'synthetic_reason',
+                'generation_method'):
+        if col not in df.columns:
+            continue
+        df[col] = [cur if not _blank(cur) else d[col]
+                   for cur, d in zip(df[col].tolist(), per_row)]
+    return df
+
+
 # ── Preparation (feature derivation) ─────────────────────────────────────────
 
-def prepare(key, clean_df):
+def prepare(key, clean_df, source_name=None):
     """Return the final on-disk DataFrame for a dataset, re-deriving every
     engineered column from the (validated) base columns so the file is always
     internally consistent and matches how the model is trained.
+
+    ``source_name`` is the uploaded file's original name, passed through from
+    prepare_import(); it names the file in the `source` cell of every row that
+    arrived without one. Optional, so the older two-argument call still works —
+    those rows are then sourced as a plain "Imported CSV".
 
     * Rice     -> reuse feature_engineering.derive_features(), the PURE half of
                   the Rice feature pipeline: identical transforms, but it writes
@@ -376,13 +490,18 @@ def prepare(key, clean_df):
                   severity and Pest are kept as validated (severity is a causal
                   target; crop pest_label is built inside train_crop_rf).
     * Weather  -> identity (already the final artifact).
+
+    Blank provenance cells are then defaulted to `imported_unspecified` — a file
+    supplied the row and did not say how it was made. The defaulting runs on the
+    FINISHED frame, so what it describes is exactly what lands on disk; cells
+    that arrived with a value pass through untouched.
     """
     if key == 'rice':
         # Full reuse of the Rice feature transforms (no duplicated transform),
         # minus every side effect on models/.
-        return fe.derive_features(clean_df.copy())
+        df = fe.derive_features(clean_df.copy())
 
-    if key in ('mango', 'eggplant'):
+    elif key in ('mango', 'eggplant'):
         df = clean_df.copy()
         stage_map = STAGE_MAP_OF[key]
         df['temp_range'] = (pd.to_numeric(df['tempmax'], errors='coerce')
@@ -393,10 +512,13 @@ def prepare(key, clean_df):
             .map(fe.classify_season)
         df['growth_stage_enc'] = df['Growth_Stage'].map(
             lambda s: stage_map.get(s, 0))
-        return df
 
-    # weather (and any other) — already final
-    return clean_df.copy()
+    else:
+        # weather (and any other) — already final
+        df = clean_df.copy()
+
+    return _default_provenance(df, IMPORTED_UNSPECIFIED,
+                               _import_source(source_name))
 
 
 def rederive_frame(key, df):
@@ -432,6 +554,10 @@ def prepare_row(key, row, pest_map=None):
     model's pest_label_map.pkl. Reading the deployed artifact here would tie a
     dataset edit to whichever model happens to be live; rederive_frame() then
     settles the whole column authoritatively.
+
+    Blank provenance cells are defaulted to `manual_entry` — a human typed this
+    row. ``is_real`` is the administrator's own answer and is never overridden;
+    only an entirely absent one falls back to the form's default of "No".
     """
     row = dict(row)
     if key == 'weather':
@@ -457,4 +583,14 @@ def prepare_row(key, row, pest_map=None):
 
     if key == 'rice' and pest_map and row.get('Pest') in pest_map:
         row['pest_label'] = int(pest_map[row['Pest']])
+
+    # Reuse the frame-level rule rather than restating it, so the two entry
+    # routes can never drift apart on what a blank cell means. Only columns the
+    # caller actually supplied are round-tripped, so this never ADDS a
+    # provenance column to a row that had none.
+    present = {c: row.get(c) for c in PROVENANCE_COLS if c in row}
+    if present:
+        one = _default_provenance(pd.DataFrame([present]),
+                                  MANUAL_ENTRY, MANUAL_SOURCE)
+        row.update(one.iloc[0].to_dict())
     return row

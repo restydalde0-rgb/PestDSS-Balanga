@@ -2131,3 +2131,94 @@ the browser before this task; the suite cannot pass in that state (50 failed, 38
 errors, all pre-existing tests that need real artifacts). Everything was restored
 through the application's own restore paths — which also exercised the §39
 feature end-to-end — and verified byte-identical against the committed blobs.
+
+## 41. Provenance Defaulting on Dataset Entry (2026-09-08)
+
+**What was wrong.** A row could enter a training dataset with all four
+free-text provenance cells empty — every row typed into **Add Record**, and
+every row of an imported CSV whose provenance columns were present but blank.
+Nothing downstream has a third bucket: `analytics.crop_provenance`,
+`app.dataset_profile` and `app.eda_analysis` each split the file into *real*
+(`is_real=1`) and *generated*, so a blank row was counted as
+computer-generated. That is a claim about the row that nobody made, and it is
+false for exactly the rows an administrator collects by hand.
+
+**Two new tokens**, in the existing snake_case style, neither borrowing a
+generator's name:
+
+| Token | Means |
+|---|---|
+| `manual_entry` | a human typed this row |
+| `imported_unspecified` | a file supplied it and did not say how it was made |
+
+**What changed.** Only the **empty** case. A provenance cell that arrives with a
+value is still never rewritten, so the `PROVENANCE_COLS` promise — *kept
+verbatim, never invented* — stays true.
+
+*Add / Edit Record* (`dataset_validation.prepare_row`):
+
+| Column | Default |
+|---|---|
+| `is_real` | the administrator's toggle; the form's default stays **No** |
+| `source` | `Manual entry (Dataset Management)` |
+| `label_source` | `real_record` when `is_real=1`, else `manual_entry` |
+| `synthetic_reason` | **blank** when `is_real=1`, else `manual_entry` |
+| `generation_method` | `manual_entry` |
+
+*CSV import* (`dataset_validation.prepare`, with the uploaded filename passed
+through from `prepare_import`):
+
+| Column | Default |
+|---|---|
+| `is_real` | `0` |
+| `source` | `Imported CSV (<original filename>)` |
+| `label_source` | `real_record` when `is_real=1`, else `imported_unspecified` |
+| `synthetic_reason` | **blank** when `is_real=1`, else `imported_unspecified` |
+| `generation_method` | `imported_unspecified` |
+
+**A blank `synthetic_reason` on a real record is correct and stays blank.**
+There is no synthetic reason for a record that was not synthesised; inventing
+one would be the same error in the opposite direction. This is the shape the 11
+existing Agriculture Office anchors already carry (`is_real=1`, empty
+`synthetic_reason`), and it is why they pass through every default untouched.
+
+**Default, never require.** Rejecting a row for an empty provenance cell would
+fail an import on the one field an uploader usually cannot answer, and the
+cheapest way past such a gate is to copy a value out of a neighbouring row —
+putting `poisson_count_causal_severity` on a record a person collected by hand.
+Nothing downstream could ever detect that. A silent, honest default is strictly
+safer than a gate that rewards a false answer.
+
+**Schema-gate message.** The hard column gate still rejects a file missing the
+provenance columns, and still names them — that behaviour is unchanged and
+correct. What it did not say is what to put in them, and "missing columns:
+synthetic_reason" with no further guidance leaves an uploader two moves: give
+up, or copy a value to get past the check. The rejection now appends what is
+not inferable: the headers are required, the **cells are not**, a blank is
+accepted and recorded as `imported_unspecified` rather than as
+computer-generated, `is_real` is the one worth filling in, and a value must
+never be copied from another row.
+
+**Not changed.** No retraining, no pipeline run, no dataset content, no schema,
+no route, no template, no JS, no RBAC. `is_real` validation, cleaning and the
+`'1.0' -> '1'` canonicalisation are untouched; cleaning still rejects bad values
+rather than supplying missing ones, and the blank is settled one stage later in
+`prepare()` / `prepare_row()`, where the entry route is known.
+
+**Verified** in a sandboxed harness (every dataset path redirected to a copy; no
+Flask app, no `predictions.db`, no server): 35 checks, 0 failed — Add Record
+blank → four `manual_entry` values with `is_real` still `0`; Add Record with
+`is_real=1` → `real_record` and a blank `synthetic_reason`; Add and Edit with
+provenance already filled → passed through unchanged; import with empty
+provenance columns → all rows `imported_unspecified` with the source naming the
+file; import of the populated live file → **no provenance cell changed**;
+import with the columns removed → still rejected, active file untouched,
+message names them and explains them; all 11 live anchors round-trip through
+`prepare()` unchanged. Full suite **311 passed**, no existing test edited; live
+`models/` and `data/` byte-identical (470 files).
+
+**Deferred to pass two.** The three-way counter split on the reporting surfaces
+(*real / generated / imported-unspecified*) is deliberately not part of this
+change — the surfaces still read a defaulted row as not-real. The wording is to
+be designed against real `imported_unspecified` rows once they exist in the
+data, not before.

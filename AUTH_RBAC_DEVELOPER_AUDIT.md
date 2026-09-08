@@ -4160,3 +4160,148 @@ way.
 of that file, so it is not caused by this work (the only change to that file is
 one word in a header comment), and `node --check` validates the file. Recorded
 here rather than left to be rediscovered.
+
+# SECTION 30 — PROVENANCE DEFAULTING ON DATASET ENTRY (2026-09-08)
+
+**Trigger.** An adviser dry-run of the system will import a dataset. Both entry
+routes let a row land with `source` / `label_source` / `synthetic_reason` /
+`generation_method` blank: **Add Record** (the form has no input for the three
+free-text columns) and **Import Dataset** (a file may carry the required headers
+with empty cells). Every provenance consumer partitions on `is_real` and has no
+third bucket, so a blank row is counted as computer-generated — false for
+precisely the rows a person collected by hand.
+
+## 30.1 The two tokens
+
+```
+manual_entry            a human typed this row
+imported_unspecified    a file supplied it and did not say how it was made
+```
+
+Both are new values in the existing snake_case vocabulary, alongside the
+generators' own (`poisson_count_causal_severity`,
+`plausible_envelope_causal_severity`, `targeted_real_weather_day_sampling`,
+`official_record`). **Neither borrows a generator's name**, so a defaulted row
+can never be mistaken for one the observation process or the climate-coverage
+envelope produced, and both are as greppable as the tokens already in the files.
+
+## 30.2 Where the defaulting lives
+
+`app/dataset_validation.py`, one new section (*Provenance defaulting*) placed
+between cleaning and preparation:
+
+| Symbol | Role |
+|---|---|
+| `MANUAL_ENTRY`, `IMPORTED_UNSPECIFIED`, `REAL_RECORD`, `MANUAL_SOURCE` | the four constants |
+| `_blank(value)` | one definition of "carries nothing" — `None`, `NaN`, `''`, whitespace |
+| `_import_source(source_name)` | `Imported CSV (<leaf name>)`; `ntpath.basename` strips **both** separators so a full path from an older client names the file, not the uploader's disk |
+| `_provenance_defaults(token, source, is_real)` | the four values for one row |
+| `_default_provenance(df, token, source)` | applies them to a frame, **blank cells only** |
+
+`prepare_row()` reuses `_default_provenance` on a one-row frame rather than
+restating the rule, so the two entry routes cannot drift apart on what a blank
+means. It round-trips only the provenance columns the caller actually supplied,
+so it never *adds* a column to a row that had none.
+
+`prepare()` gained an optional third parameter `source_name`; the early
+`return`s in its three branches became assignments so every key exits through
+one defaulting call on the **finished** frame — what the defaults describe is
+exactly what lands on disk. The parameter is optional, so the older
+two-argument call still works (those rows are sourced as a plain
+`Imported CSV`). `app/datasets.py::prepare_import` passes
+`getattr(file_storage, 'filename', None)`.
+
+## 30.3 The rule, stated exactly
+
+**Only a blank cell is written.** A cell that arrives with a value keeps it
+verbatim — including a value this module would never produce. The
+`PROVENANCE_COLS` header comment was updated to say this precisely: the
+*never rewritten* half of the promise is absolute; only the *empty* case
+changed.
+
+`is_real` is settled first because the other three read it. A blank becomes
+`'0'` — that states what was already true (every consumer reads blank as 0) and
+leaves the column numerically clean for the counters that call `.sum()` on it
+(SECTION 28's failure mode). On the Add/Edit route the toggle always submits
+`0` or `1`, so the fallback fires only for a caller that supplies nothing.
+
+**`synthetic_reason` stays blank on `is_real=1`.** There is no synthetic reason
+for a record that was not synthesised. This is the shape of all 11 live
+Agriculture Office anchors (Rice 2, Mango 5, Eggplant 4), and it is why they
+round-trip through `prepare()` byte-unchanged.
+
+## 30.4 Two comments that now said the opposite
+
+Both were corrected rather than left to contradict the code:
+
+* `PROVENANCE_COLS` — *"No value here is ever defaulted, and a blank is never
+  filled in."*
+* `_canonical_flag` — *"Blank is returned unchanged and stays blank … filling it
+  in would be inventing provenance."*
+
+The second is still true **of that function**: cleaning's job is to reject bad
+values, not to supply missing ones. The blank is settled one stage later, where
+the entry route is known and `'0'` can be written as a statement rather than a
+guess. The `is_real` validation check in `clean_and_validate` is otherwise
+untouched, including the `'1.0' -> '1'` canonicalisation.
+
+## 30.5 Schema gate — the message, not the behaviour
+
+`_schema_error` still rejects a file missing the provenance columns and still
+names them. Naming them is not enough on its own: provenance is the one part of
+the contract an uploader cannot infer from their own data, and the cheapest way
+past an apparent requirement is to copy a value out of an existing row — which
+puts a generator's token on a hand-collected record, undetectably. New
+`_PROVENANCE_HELP` is appended when the missing set intersects
+`dv.PROVENANCE_COLS`, and says the part that is not obvious:
+
+> These columns record where each row came from, not what it measured. Add them
+> as headers, then leave their cells EMPTY unless you already know the answer —
+> a blank is accepted and the row is recorded as "imported_unspecified" (a file
+> supplied it and did not state how it was made), NOT as computer-generated. The
+> one worth filling in is is_real: put 1 on rows that are genuine field records,
+> 0 or blank on the rest. Never copy a value from another row to satisfy this
+> check — a wrong provenance value cannot be detected later.
+
+## 30.6 Verification
+
+Sandboxed harness — every `app.datasets` dataset path redirected to a copy under
+a throw-away directory inside the repo root (the repo-root constraint is the one
+`conftest.py` documents: `os.path.relpath` against `BASE_DIR` raises across
+drives on Windows). No Flask app, no `predictions.db`, no server on port 5000.
+
+| # | Scenario | Result |
+|---|---|---|
+| 1 | Add Record, every provenance cell blank | four `manual_entry` values; `is_real` stays `0`; no generator token |
+| 2 | Add Record, `is_real=1` | `label_source=real_record`, `synthetic_reason` **blank** |
+| 3 | Add Record, provenance already filled | all five pass through unchanged |
+| 4 | Edit Record, cells cleared on an existing row | defaults to `manual_entry` |
+| 5 | Import, provenance columns present but empty | all rows `imported_unspecified`; `source = Imported CSV (adviser_dryrun.csv)`; a full path reduces to the leaf name |
+| 6 | Import the populated live file | **no provenance cell changed**; 5 anchors identical; anchors' `synthetic_reason` still blank |
+| 7 | Import with the columns removed | still rejected; active file byte-identical; message names all five and explains them |
+| 8 | All 3 live crop datasets through `prepare()` | all 11 anchors unchanged |
+
+**35 checks, 0 failed.** Full suite **311 passed**, no existing test edited.
+Live `models/` and `data/` byte-identical (470 files hashed before and after).
+
+## 30.7 Pre-existing finding — not fixed here
+
+Running the **full** suite (not `test_autonomy_phase2.py` alone) rewrites
+`models/_model_state/crops.json` and `models/_model_state/rice.json` to `{}`,
+clearing a deliberate removal record. Cause: `model_removal.STATE_DIR` is
+computed at **import time** from `mlops.MODELS_DIR`. The Phase-2 `sandbox`
+fixture monkeypatches `mlops.MODELS_DIR`, but `model_restore.restore()` imports
+`app.model_removal` lazily — so when an earlier test file has already imported
+it against the live tree, `clear_removed()` writes to the **live**
+`models/_model_state/`. The fixture's own `live_artifacts` guard does not catch
+it because `_hash_tree` is non-recursive ("every file **directly inside**
+`directory`"). Reproduced on the unmodified `main` code with this task's changes
+stashed; unrelated to provenance, and out of scope here because the fix belongs
+in `model_removal` / that fixture and this task must not edit existing tests.
+
+## 30.8 Deliberately deferred
+
+The three-way counter split on the reporting surfaces (real / generated /
+imported-unspecified) is **pass two**. The surfaces still read a defaulted row
+as not-real. The wording is to be designed against real `imported_unspecified`
+rows once they are in the data.

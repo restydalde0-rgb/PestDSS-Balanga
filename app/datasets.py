@@ -719,6 +719,28 @@ def delete_row(key, row_id):
     return bak
 
 
+# Appended to a schema rejection that is missing provenance columns.
+#
+# Naming the absent columns is not enough on its own: provenance is the one part
+# of the contract an uploader cannot infer from their own data, and someone who
+# reads "missing columns: synthetic_reason" with no further guidance has two
+# plausible next moves — give up, or copy a value out of an existing row to get
+# past the gate. The second one puts a generator's token
+# ("poisson_count_causal_severity") on a record a person collected by hand, and
+# nothing downstream can ever detect that. So the message says the part that is
+# not obvious: the headers are required, the CELLS are not, and a blank cell is
+# recorded honestly rather than counted as computer-generated.
+_PROVENANCE_HELP = (
+    'These columns record where each row came from, not what it measured. '
+    'Add them as headers, then leave their cells EMPTY unless you already know '
+    'the answer — a blank is accepted and the row is recorded as '
+    '"imported_unspecified" (a file supplied it and did not state how it was '
+    'made), NOT as computer-generated. The one worth filling in is is_real: '
+    'put 1 on rows that are genuine field records, 0 or blank on the rest. '
+    'Never copy a value from another row to satisfy this check — a wrong '
+    'provenance value cannot be detected later.')
+
+
 def _schema_error(key, got):
     """Return a human message if the uploaded columns break the hard contract,
     else None. Column names + order must match exactly (as before)."""
@@ -737,9 +759,14 @@ def _schema_error(key, got):
         parts.append('duplicated columns: ' + ', '.join(sorted(dupes)))
     if not parts:
         parts.append('columns are out of order')
-    return ('Upload rejected — the CSV does not match the required column '
-            'structure (' + '; '.join(parts) + '). The existing dataset was '
-            'not modified.')
+    msg = ('Upload rejected — the CSV does not match the required column '
+           'structure (' + '; '.join(parts) + '). The existing dataset was '
+           'not modified.')
+    missing_provenance = [c for c in missing if c in dv.PROVENANCE_COLS]
+    if missing_provenance:
+        msg += (' About ' + ', '.join(missing_provenance) + ': '
+                + _PROVENANCE_HELP)
+    return msg
 
 
 def prepare_import(key, file_storage):
@@ -787,7 +814,9 @@ def prepare_import(key, file_storage):
         bak = backup(key)
         art_bak = _backup_rice_artifacts() if key in dv.SELF_PERSISTS else None
         try:
-            prepared = dv.prepare(key, clean)
+            prepared = dv.prepare(key, clean,
+                                  source_name=getattr(file_storage,
+                                                      'filename', None))
             _atomic_write(prepared, key)
             ok, problem = _verify_prepared(key)
             if not ok:
