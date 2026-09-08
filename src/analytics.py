@@ -697,8 +697,25 @@ def linear_regression_forecast(s: pd.Series, fut: pd.DatetimeIndex) -> dict:
     from sklearn.linear_model import LinearRegression
 
     n = len(s)
-    if n < 12:
-        return {'available': False, 'source': SOURCE_NOTE}
+    # The design matrix below is an intercept + a trend column + 11 month
+    # dummies = 13 free parameters. At n = 12 that system is UNDERDETERMINED:
+    # lstsq interpolates every point exactly, ss_res collapses to ~0 and the
+    # r2_insample reported to the page renders as 1.0 — a saturated fit
+    # displayed as a perfect model. _build_executive_summary also prefers this
+    # module's peak_label/peak_value over SARIMA's, so the page's headline peak
+    # month would be read off that fit.
+    #
+    # The threshold is therefore the SHARED one, not a parameter count: two full
+    # seasonal cycles, the same bar sarima_forecast and _scope_sufficient already
+    # apply. It is comfortably above 13, so a saturated fit can never occur.
+    if n < FORECAST_MIN_MONTHS:
+        return {'available': False,
+                'reason': (f'Only {n} monthly period(s) of history are available. '
+                           f'A trend-plus-seasonal projection needs at least '
+                           f'{FORECAST_MIN_MONTHS} (two full seasonal cycles) to be '
+                           f'statistically meaningful. No synthetic observations '
+                           f'were generated to fill the gap.'),
+                'source': SOURCE_NOTE}
 
     months = np.array([d.month for d in s.index])
     t = np.arange(n)
@@ -823,7 +840,20 @@ def build_all(min_end_year: int = DEFAULT_MIN_END_YEAR) -> dict:
         df['severity_label'] = df['severity'].map(SEV_MAP)
     years = sorted(int(y) for y in df['Year'].unique())
     total_area = float(df['Area_Affected'].sum())
-    peak_month_idx = int(df.groupby('Month')['Area_Affected'].sum().idxmax())
+    # Area_Affected is OPTIONAL (app.dataset_validation.OPTIONAL_NUMERIC) and
+    # 0 is a valid value (its bound is 0..None), so an imported dataset can
+    # legitimately carry a column of zeros. Every month then sums to 0.0 and
+    # idxmax() returns the FIRST index — announcing January as the busiest month
+    # on the strength of nothing at all. There is no peak to report when the
+    # measure is empty, so say so rather than pick a month.
+    #
+    # An all-BLANK column does not reach here: load_features() drops rows on a
+    # NaN Area_Affected, so the frame is empty and build_all has already
+    # returned {'available': False}. All-zero is the case that gets this far.
+    monthly_area = df.groupby('Month')['Area_Affected'].sum()
+    peak_month_idx = (int(monthly_area.idxmax())
+                      if len(monthly_area) and float(monthly_area.max()) > 0
+                      else None)
 
     s   = _monthly_series(df)
     fut = _forecast_window(s, min_end_year=min_end_year)
@@ -835,7 +865,8 @@ def build_all(min_end_year: int = DEFAULT_MIN_END_YEAR) -> dict:
         'n_years':       len(years),
         'year_range':    f"{years[0]}–{years[-1]}" if years else '',
         'dominant_pest': df['Pest'].value_counts().idxmax() if 'Pest' in df.columns else '—',
-        'peak_month':    MONTH_ABBR[peak_month_idx],
+        'peak_month':    (MONTH_ABBR[peak_month_idx]
+                          if peak_month_idx is not None else None),
     }
 
     meta = {

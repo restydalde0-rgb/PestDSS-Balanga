@@ -63,6 +63,12 @@ DERIVED_COLS = {
 }
 
 # Provenance / bookkeeping columns: kept verbatim, never invented, not required.
+# No value here is ever defaulted, and a blank is never filled in. `is_real` is
+# the one exception to "not value-checked": unlike the free-text three it is read
+# as a NUMBER by the provenance counters, so it is validated in
+# clean_and_validate (see that check for what breaks otherwise) and its decimal
+# spelling is canonicalised there — '1.0' -> '1', the same value written
+# differently, never a different value.
 PROVENANCE_COLS = {'is_real', 'source', 'label_source', 'synthetic_reason',
                    'generation_method'}
 
@@ -139,6 +145,39 @@ def _suggest(value, choices):
     return f'did you mean "{m[0]}"?' if m else ''
 
 
+def _canonical_flag(value):
+    """Normalise a 0/1 flag written as a decimal back to '0' / '1'.
+
+    A spreadsheet round-trip turns a numeric column into '1.0' / '0.0' (and
+    '1.00' with two decimal places set), which is the SAME VALUE written
+    differently — not a different one. Canonicalising the representation here,
+    alongside the Month / Pest / Growth_Stage / Crop canonicalisation this
+    function already does, matters for more than the check below: the value is
+    written to the file as-is, and the three provenance counters do not read it
+    the same way. app.dataset_profile compares the raw string to '1', while
+    analytics.crop_provenance and app.eda_analysis coerce it to a number. Left
+    as '1.0', one real anchor would be counted as real on two surfaces and
+    generated on the third.
+
+    Anything that is not exactly 0 or 1 is returned untouched, so the caller's
+    membership test still rejects it ('2', '-1', 'yes', 'TRUE', 'x', 'nan').
+    Blank is returned unchanged and stays blank: it already means 0 to every
+    consumer, and filling it in would be inventing provenance.
+    """
+    s = str(value).strip()
+    if s in ('', '0', '1'):
+        return s
+    try:
+        f = float(s)
+    except (TypeError, ValueError):
+        return s
+    if f == 0.0:
+        return '0'
+    if f == 1.0:
+        return '1'
+    return s
+
+
 # ── Validation + cleaning ────────────────────────────────────────────────────
 
 def clean_and_validate(key, df):
@@ -174,6 +213,8 @@ def clean_and_validate(key, df):
 
     # 3) Canonicalise categorical labels (case-insensitive) where possible.
     if not is_weather:
+        if 'is_real' in work.columns:
+            work['is_real'] = work['is_real'].map(_canonical_flag)
         if 'Pest' in work.columns:
             work['Pest'] = work['Pest'].map(
                 lambda x: _canonical(x, pests) or x)
@@ -224,6 +265,27 @@ def clean_and_validate(key, df):
                                    errors='coerce').iloc[0]
                 if pd.isna(sv) or int(sv) not in (0, 1, 2):
                     errs.append(f'severity={row.get("severity")!r} is not 0, 1 or 2')
+            # is_real ∈ {'', '0', '1'} — the one provenance column with
+            # load-bearing semantics, so it is the one that gets checked.
+            # analytics.crop_provenance() does int(df['is_real'].sum()) on a
+            # column pandas has type-inferred, and analytics._canonicalize
+            # coerces only Month / Year / Area_Affected. A single non-numeric
+            # value anywhere in this column makes it object-dtype, .sum() then
+            # CONCATENATES the strings and int() raises — taking /analytics,
+            # Crop Intelligence and forecast readiness down together. Rejecting
+            # the row keeps that class of value out of the file entirely.
+            # Blank is accepted and MEANS 0; it is left blank rather than
+            # rewritten, because every consumer already reads it that way and
+            # filling it in would be inventing provenance. A decimal spelling
+            # ('1.0' from a spreadsheet) was already folded to '1' by
+            # _canonical_flag in step 3, so it reaches here as a plain flag.
+            if 'is_real' in work.columns:
+                ir = str(row.get('is_real') or '').strip()
+                if ir not in ('', '0', '1'):
+                    errs.append(f'is_real={row.get("is_real")!r} is not 0 or 1 '
+                                f'(blank is allowed and means 0)')
+                    sugg.append('use 1 for a real field record, 0 or blank '
+                                'for a generated one')
             # Pest in taxonomy
             if 'Pest' in work.columns:
                 p = row.get('Pest')

@@ -133,8 +133,18 @@ TASK_OUTPUTS = {
                    'models/severity_thresholds.pkl',
                    'models/pest_label_map.pkl',
                    'models/pest_categories.pkl'],
-    'train_rice':  ['models/' + f for f in TRACK_FILES['rice']],
-    'train_crops': ['models/' + f for f in TRACK_FILES['crops']],
+    # training_ranges.json is listed for BOTH training tracks and belongs to
+    # NEITHER of them. It is one document covering Rice, Mango and Eggplant, and
+    # build_training_ranges.run() rewrites the whole thing from whichever crop
+    # tables are on disk — so each training task rewrites it, and each therefore
+    # has to be able to put it back. It is deliberately absent from TRACK_FILES
+    # and from app.model_removal's removal unit for the same reason: a
+    # track-scoped archive or deletion must not carry a file that describes the
+    # other crops (see the note in app/model_removal.py).
+    'train_rice':  ['models/' + f for f in TRACK_FILES['rice']]
+                   + ['models/training_ranges.json'],
+    'train_crops': ['models/' + f for f in TRACK_FILES['crops']]
+                   + ['models/training_ranges.json'],
     'evaluate':   ['models/evaluation_results.json'],
 }
 
