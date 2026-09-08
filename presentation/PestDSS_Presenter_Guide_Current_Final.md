@@ -1,6 +1,6 @@
 # PestDSS Teacher/Defense Presenter Guide — Current Final
 
-Current-state basis: refreshed 2026-08-15 documentation plus current managed CSV inspection on 2026-08-16. This guide follows the same 28-part order as the final presentation.
+Current-state basis: refreshed documentation plus current managed CSV, registry and artifact inspection on 2026-09-08, after the Rice dataset cut to 2024 and the Rice retrain. This guide follows the same 28-part order as the final presentation.
 
 ## Defense operating rules
 
@@ -12,13 +12,13 @@ Current-state basis: refreshed 2026-08-15 documentation plus current managed CSV
 
 ## Current facts to memorize
 
-- Architecture: 3 blueprints; 2 auth routes, 11 main routes, 59 admin routes, 1 static route; 73 total.
-- Database: 114 predictions, 2 users, 368 audit rows, 14 classifier-version rows, 5 forecast-version rows.
-- Managed datasets: Rice 2,205 × 21; Mango 836 × 21; Eggplant 613 × 21; Weather Reference 15 × 33.
-- Current `is_real` composition derived from the managed CSVs: Rice 2 real / 2,203 generated; Mango 5 / 831; Eggplant 4 / 609.
-- Active classifiers: `rice_v20260813_162305` for Rice; `crops_v20260717_131248` for the shared Mango/Eggplant track.
-- Active forecasts: Rice `forecast_rice_v20260730_231850`, Mango `forecast_mango_v20260803_230818`, Eggplant `forecast_eggplant_v20260813_162828`.
-- Latest verified suite: 301 passed across 8 test modules.
+- Architecture: 3 blueprints; 2 auth routes, 11 main routes, 62 admin routes, 1 static route; 76 total.
+- Database: 224 predictions, 2 users, 472 audit rows, 23 classifier-version rows, 8 forecast-version rows.
+- Managed datasets: Rice 1,797 × 21 covering 2014–2024; Mango 836 × 21; Eggplant 613 × 21; Weather Reference 15 × 33.
+- Current `is_real` composition derived from the managed CSVs: Rice 2 real / 1,795 generated; Mango 5 / 831; Eggplant 4 / 609.
+- Active classifiers: `rice_v20260907_211002` for Rice; `crops_v20260907_034724_preremoval` for the shared Mango/Eggplant track.
+- Active forecasts: Rice `forecast_rice_v20260907_211038`, Mango `forecast_mango_v20260803_230818`, Eggplant `forecast_eggplant_v20260813_162828`. All three read dataset Current.
+- Latest verified suite: 311 passed across 9 test modules.
 
 ## 1. Login / roles
 
@@ -32,7 +32,7 @@ Sign in first as Agriculture Staff. Open the account menu to show the signed-in 
 Point to the CSRF-protected sign-in form, the role-aware navigation, the account menu, and the absence of the Administration menu for staff. After administrator login, point to the Administration menu and its extra modules.
 
 **4. WHAT TO SAY**  
-“Authentication determines who is logged in. Authorization determines what that account may access. Passwords are stored as one-way hashes. Every request reloads the account from SQLite, so a deleted or deactivated account loses access even if an old session cookie remains. Main pages require an active account; all 59 admin rules require the administrator role.”
+“Authentication determines who is logged in. Authorization determines what that account may access. Passwords are stored as one-way hashes. Every request reloads the account from SQLite, so a deleted or deactivated account loses access even if an old session cookie remains. Main pages require an active account; all 62 admin rules require the administrator role.”
 
 Agriculture Staff navigation: Home, Predict, Dashboard, Trends & Forecast, Crop Intelligence, History, About, Logout. The administrator receives all staff functions plus Dataset Management, Dataset Intelligence, Data Understanding / EDA, Data Preparation, ML Management, Classifier Restore Version, Model Understanding, Forecast Model Management, Prediction Intelligence, Research Validation, System Excellence, User Management, Backup & Restore, and Audit Log.
 
@@ -197,20 +197,20 @@ Use the Rice, Mango, and Eggplant crop shortcuts. Move between Records, Historic
 Point to the separation between descriptive history, classifier-based risk outlook, exploratory filtered projections, and active approved forecast packages. Show each crop’s active package and the dataset-state badge.
 
 **4. WHAT TO SAY**  
-“All three crops now have active approved forecasts. Rice uses `forecast_rice_v20260730_231850`, Linear Trend + Monthly Seasonality, MASE 0.7470, and currently shows Needs Revalidation. Mango uses `forecast_mango_v20260803_230818`, MASE 0.7998, dataset Current. Eggplant uses `forecast_eggplant_v20260813_162828`, MASE 0.8686, dataset Current.”
+“All three crops have active approved forecasts, and all three currently show dataset Current. Rice uses `forecast_rice_v20260907_211038`, Linear Trend + Monthly Seasonality, fitted over 2014–2024 and projecting 2025 through 2029. Mango uses `forecast_mango_v20260803_230818`. Eggplant uses `forecast_eggplant_v20260813_162828`. Read each package’s MASE off its own card rather than from memory; today they are 0.7491, 0.7998 and 0.8686.”
 
-“An active forecast may remain served while its dataset relationship is stale. Active describes the approved registry pointer; Needs Revalidation describes whether the package fingerprint still matches the current dataset. For Rice, the approved package remains active, but the managed Rice CSV changed afterward.”
+“Activation and dataset currency answer different questions. Active describes the approved registry pointer; the dataset badge describes whether the package fingerprint still matches the managed file on disk. An active forecast may remain served while that relationship goes stale. All three packages read Current today because each was fitted from the file now in place; if a managed CSV changes afterwards, the badge turns to Needs Revalidation and PestDSS keeps serving the approved package with that warning visible.”
 
 “MASE is an error metric. Below 1 means the model’s scaled historical-backtest error was lower than the seasonal-naive baseline. It is not a percentage score. The forecast target is monthly project observation frequency.”
 
 **5. WHAT NOT TO CLAIM**  
-Do not convert 0.7470 into a percentage accuracy. Do not describe the target as guaranteed outbreaks, affected hectares, or confirmed future field cases. Do not merge approved and exploratory projections into one lifecycle.
+Do not convert the Rice MASE into a percentage accuracy. Do not describe the target as guaranteed outbreaks, affected hectares, or confirmed future field cases. Do not merge approved and exploratory projections into one lifecycle.
 
 **6. POSSIBLE TEACHER QUESTION**  
-“Why is Rice still active if it needs revalidation?”
+“What happens to an active forecast if the managed dataset changes after approval?”
 
 **7. RECOMMENDED ANSWER**  
-“Activation and dataset currency answer different questions. The package is approved and active, but its stored Rice fingerprint differs from the current managed file. PestDSS keeps serving it with a visible warning until an administrator intentionally revalidates and governs a replacement.”
+“It stays approved and active and keeps being served, but its dataset badge changes to Needs Revalidation, because the stored fingerprint no longer matches the managed file. PestDSS shows that warning rather than silently withdrawing the package, until an administrator intentionally revalidates and governs a replacement. All three crops read Current today; the Rice package was refitted after the Rice dataset was cut to 2024.”
 
 ## 9. Crop Intelligence
 
@@ -233,7 +233,7 @@ Do not present the historical heatmap as a live outbreak map. Do not say every g
 “How should the real/generated composition affect interpretation?”
 
 **7. RECOMMENDED ANSWER**  
-“The managed datasets transparently mark provenance. Current counts are Rice 2 real and 2,203 generated, Mango 5 and 831, Eggplant 4 and 609. Generated observations expand coverage around sparse field anchors, so model fit does not substitute for independent field validation.”
+“The managed datasets transparently mark provenance. Current counts are Rice 2 real and 1,795 generated, Mango 5 and 831, Eggplant 4 and 609. Generated observations expand coverage around sparse field anchors, so model fit does not substitute for independent field validation.”
 
 ## 10. Admin overview
 
@@ -244,10 +244,10 @@ After administrator login, open the Administration dropdown from any page.
 Open the dropdown and move through the menu without executing state-changing controls. Start with Dataset Management, then explain the intended flow through data understanding, modeling, evidence, governance, users, recovery, and audit.
 
 **3. WHAT TO POINT AT**  
-Point to the administrator-only modules and the fact that the same account still has every staff page. Relate the UI to the architecture: 3 blueprints and 73 routes—2 auth, 11 main, 59 admin, and 1 static.
+Point to the administrator-only modules and the fact that the same account still has every staff page. Relate the UI to the architecture: 3 blueprints and 76 routes—2 auth, 11 main, 62 admin, and 1 static.
 
 **4. WHAT TO SAY**  
-“The administrator is not a different application. It is an authorized role inside the same Flask system. The server has three blueprints: auth, main, and admin. Operational state spans SQLite plus managed CSVs and verified model packages. The live database contains 114 predictions, 2 users, 368 audit rows, 14 classifier-version rows, and 5 forecast-version rows.”
+“The administrator is not a different application. It is an authorized role inside the same Flask system. The server has three blueprints: auth, main, and admin. Operational state spans SQLite plus managed CSVs and verified model packages. The live database contains 224 predictions, 2 users, 472 audit rows, 23 classifier-version rows, and 8 forecast-version rows.”
 
 “Autonomous does not mean uncontrolled retraining and deployment. It means the normal operational data, model, forecast, recovery, security, and administrative workflows can be completed inside PestDSS without developer terminal commands, manual model-file copying, unnecessary Flask restart, or Git operations. Intentional administrator decisions remain appropriate.”
 
@@ -266,15 +266,15 @@ Do not include Git in the operational architecture. Do not say every administrat
 Open `/admin/datasets` and, if useful, open one dataset detail page.
 
 **2. WHAT TO CLICK**  
-Select Rice, Mango, Eggplant, and Weather cards to show status. Open a dataset detail view. Open the Import Dataset modal, explain the fixed contract and rejected-row report, then cancel. Point to Add/Edit/Delete and Export without mutating live data. If a rejected report exists, show its separate download control.
+Select Rice, Mango, Eggplant, and Weather cards to show status. Open a dataset detail view. Open the Import Dataset modal, explain the fixed contract and rejected-row report, then cancel. Point to Add/Edit/Delete, Export, and the card-level Remove/Restore controls without mutating live data. If a rejected report exists, show its separate download control.
 
 **3. WHAT TO POINT AT**  
-Point to row/column counts, fingerprints, Current/Needs Retraining/Needs Revalidation badges, last-import status, validation status, backup/export controls, and the distinct message for a rejected candidate upload versus an invalid active file.
+Point to row/column counts, fingerprints, Current/Needs Retraining/Needs Revalidation/Dataset Removed badges, last-import status, validation status, backup/export controls, and the distinct message for a rejected candidate upload versus an invalid active file.
 
 **4. WHAT TO SAY**  
-“The four managed datasets are Rice 2,205 × 21, Mango 836 × 21, Eggplant 613 × 21, and Weather Reference 15 × 33. Supporting pipeline files are `pest_data.csv` 467 × 16 and `merged_data.csv` 467 × 16.”
+“The four managed datasets are Rice 1,797 × 21, Mango 836 × 21, Eggplant 613 × 21, and Weather Reference 15 × 33. Supporting pipeline files are `pest_data.csv` 467 × 16 and `merged_data.csv` 467 × 16.”
 
-“From the current managed CSV fields, Rice contains 2 real and 2,203 generated rows; Mango 5 real and 831 generated; Eggplant 4 real and 609 generated. These exact counts were derived from the current files, not carried forward from an older deck.”
+“From the current managed CSV fields, Rice contains 2 real and 1,795 generated rows across 2014–2024; Mango 5 real and 831 generated; Eggplant 4 real and 609 generated. These exact counts were derived from the current files, not carried forward from an older deck.”
 
 “Phase 1 made import and row CRUD safe and immediately visible: exact schema, validation, canonicalization, rejected-row evidence, deterministic derivation, backup, atomic write, verification, alias-aware cache invalidation, new fingerprint/status, and audit. A rejected upload never replaces the healthy active file.”
 
@@ -365,10 +365,10 @@ Open `/admin/ml`.
 Show the Rice training control and the shared Mango & Eggplant training control. Open the current status/results area and Model Version History. If the Advanced Tools section is present, expand it only to distinguish research/developer-oriented tasks from the normal two-track training controls. Do not start a live training job during the defense.
 
 **3. WHAT TO POINT AT**  
-Point to Needs Retraining/current-dataset status, live job console/status, last verified result, the active version badges, version fingerprints, and the separate tracks: `rice` and shared `crops`.
+Point to Needs Retraining/current-dataset status, live job console/status, last verified result, the active version badges, version fingerprints, the per-track Remove model control and its Model Removed status, and the separate tracks: `rice` and shared `crops`.
 
 **4. WHAT TO SAY**  
-“The active Rice classifier is `rice_v20260813_162305`. There are 12 registered Rice versions, and the active version’s dataset fingerprint matches the current managed Rice dataset. The active shared-crops classifier is `crops_v20260717_131248` with 2 registered versions. Its Mango and Eggplant fingerprints are NULL, so the dataset relationship is Unverified, not confirmed current.”
+“The active Rice classifier is `rice_v20260907_211002`, trained after the Rice dataset was cut to 2024. There are 19 registered Rice versions, and the active version’s dataset fingerprint matches the current managed Rice dataset. The active shared-crops classifier is `crops_v20260907_034724_preremoval` with 4 registered versions. Its `_preremoval` suffix is not a special kind of model: removing a track archives its artifacts as an ordinary version first, and this row is the snapshot that Restore Version put back. Its Mango and Eggplant fingerprints are NULL, so the dataset relationship is Unverified, not confirmed current.”
 
 “Rice uses a Decision Tree for pest class and Random Forest for severity. Mango and Eggplant use calibrated Random Forests for pest and severity. Successful classifier training follows train → evaluate → verify → archive/register → deploy. The verified output is deployed automatically; the classifier lifecycle does not use the forecast candidate/approval/activation state machine.”
 
@@ -390,14 +390,14 @@ Stay on `/admin/ml` and scroll to Model Version History.
 Choose an inactive compatible version and click Restore Version to open the confirmation modal. Point to the target track/version and dataset-state disclosure, then cancel. Only submit if a separately authorized restore rehearsal has a verified rollback plan.
 
 **3. WHAT TO POINT AT**  
-Point to the inactive/active status, Current Dataset / Dataset Changed / Dataset Match Unverified badge, archive availability, disabled states during training or unsafe archives, CSRF-bearing confirmation, and the active row after a successful restore.
+Point to the inactive/active status, Current Dataset / Dataset Changed / Dataset Match Unverified badge, archive availability including the snapshots written by Remove model, disabled states during training or unsafe archives, CSRF-bearing confirmation, and the active row after a successful restore.
 
 **4. WHAT TO SAY**  
 “Phase 2 is complete for both Rice and the shared crops track. The administrator selects an older version; preflight verifies the row, track, inactive state, no training conflict, archive containment, and required non-empty/parseable artifacts. PestDSS snapshots current deployed artifacts, replaces files safely, verifies hashes and serialized loads, settles a legacy Rice label map from restored categories when exact, then uses `BEGIN IMMEDIATE` to deactivate the prior track version, activate the target, verify exactly one active row, and commit. Caches are invalidated, the action is audited, and the next prediction reads the restored artifacts.”
 
 “If any file or database phase fails, PestDSS restores previous files, removes introduced files, rolls back pointer state, clears caches, and audits failure. There is no partial unique index on `model_versions`; the exactly-one-active invariant is verified inside the transaction.”
 
-“Audit actions are Classifier Restore Started, Classifier Restore Succeeded, and Classifier Restore Failed.”
+“Audit actions are Classifier Restore Started, Classifier Restore Succeeded, and Classifier Restore Failed. Removal records Model Removed, and the managed-data equivalents are Dataset Removed and Dataset Restore.”
 
 **5. WHAT NOT TO CLAIM**  
 Do not say restore retrains the model. Do not say current dataset contents reconstruct a legacy Rice map. Do not invent a database index or a separate classifier activation screen.
@@ -445,7 +445,7 @@ Point to readiness, dataset fingerprint relationship, continuous monthly series 
 **4. WHAT TO SAY**  
 “Forecast governance is intentionally separate from classifier training: validate → backtest → draft candidate → approve → activate → restore. Validate creates no version. Backtest compares Seasonal Naive, Linear Trend + Monthly Seasonality, and SARIMA using rolling historical folds. Approve still leaves the candidate inactive. Activate serves an approved verified package. Restore reuses that verified activation path.”
 
-“All three crops have active approved packages. Rice: `forecast_rice_v20260730_231850`, MASE 0.7470, Needs Revalidation. Mango: `forecast_mango_v20260803_230818`, MASE 0.7998, Current. Eggplant: `forecast_eggplant_v20260813_162828`, MASE 0.8686, Current. Each champion is Linear Trend + Monthly Seasonality.”
+“All three crops have active approved packages, and all three read dataset Current. Rice: `forecast_rice_v20260907_211038`, backtested over nine expanding-window folds, MASE 0.7491 against a 0.8964 Seasonal Naive baseline, projecting 2025-01 through 2029-12. Mango: `forecast_mango_v20260803_230818`, MASE 0.7998. Eggplant: `forecast_eggplant_v20260813_162828`, MASE 0.8686. Each champion is Linear Trend + Monthly Seasonality. Quote each figure from the package card in front of you, because a refit changes it.”
 
 **5. WHAT NOT TO CLAIM**  
 Do not say approval and activation are the same action. Do not call the forecast target field-confirmed outbreaks. Do not treat MASE as a percentage.
@@ -580,10 +580,10 @@ Open `/admin/audit`.
 Filter by action, user, and status. Search for login, dataset, training, forecast, backup, export, or classifier restore actions. Clear the filters after showing one result set.
 
 **3. WHAT TO POINT AT**  
-Point to timestamp, username, action, target, Success/Failed status, and bounded details. If restore records exist, point to the exact Title Case action names; if none exist, explain that documentation verification did not manufacture live restore events.
+Point to timestamp, username, action, target, Success/Failed status, and bounded details. Point to the exact Title Case action names on the real restore records, and to the Model Removed, Dataset Removed and Dataset Restore rows alongside them.
 
 **4. WHAT TO SAY**  
-“The audit log is the operational trail for authentication, managed-data mutation, training, classifier restore, forecast governance, users, backups, downloads, and report exports. The current database contains 368 audit rows. Audit is append-oriented evidence; viewing it is read-only.”
+“The audit log is the operational trail for authentication, managed-data mutation, training, classifier restore, forecast governance, users, backups, downloads, and report exports. The current database contains 472 audit rows. Audit is append-oriented evidence; viewing it is read-only.”
 
 **5. WHAT NOT TO CLAIM**  
 Do not say every GET request is audited. Do not expose secrets in details. Do not fabricate a successful restore event just for the defense.
@@ -600,16 +600,16 @@ Do not say every GET request is audited. Do not expose secrets in details. Do no
 Use the presentation’s testing slide; optionally open System Excellence’s test/documentation section. Keep the verified pytest result available as a static terminal screenshot or report only if requested.
 
 **2. WHAT TO CLICK**  
-No operational mutation is needed. If using System Excellence, expand Testing. If showing files, open the `tests` directory and the eight module names without running a long suite mid-defense.
+No operational mutation is needed. If using System Excellence, expand Testing. If showing files, open the `tests` directory and the nine module names without running a long suite mid-defense.
 
 **3. WHAT TO POINT AT**  
-Point to the collection breakdown: `test_analytics_scope.py` 39; `test_autonomy_phase1.py` 24; `test_autonomy_phase2.py` 40; `test_exploratory_horizon.py` 45; `test_forecast_engine.py` 28; `test_forecast_lifecycle.py` 17; `test_forecast_rbac.py` 93; `test_security_config.py` 15. Total 301; latest verified result 301 passed. Also point out 8 test modules plus `conftest.py`.
+Point to the collection breakdown: `test_analytics_scope.py` 39; `test_autonomy_phase1.py` 24; `test_autonomy_phase2.py` 40; `test_exploratory_horizon.py` 48; `test_forecast_engine.py` 28; `test_forecast_lifecycle.py` 17; `test_forecast_rbac.py` 93; `test_security_config.py` 15; `test_ui_dataset_cards.py` 7. Total 311; latest verified result 311 passed. Also point out 9 test modules plus `conftest.py`.
 
 **4. WHAT TO SAY**  
 “These tests measure system behavior and reliability: analytics scope, cache invalidation, safe dataset handling, restore rollback, forecast math/lifecycle, authorization, CSRF, and security configuration. The test environment redirects SQLite away from the live database. Passing tests do not establish agricultural field accuracy.”
 
 **5. WHAT NOT TO CLAIM**  
-Do not present 301 as an agricultural sample size or accuracy score. Do not say tests eliminate all deployment or field risks.
+Do not present the test total as an agricultural sample size or accuracy score. Do not say tests eliminate all deployment or field risks.
 
 **6. POSSIBLE TEACHER QUESTION**  
 “Which tests most directly support the autonomy claim?”
@@ -626,10 +626,10 @@ Use the presentation limitation slide, then optionally open limitations panels i
 Expand at least one limitations section so the panel sees that constraints are visible inside the system, not only in the oral defense.
 
 **3. WHAT TO POINT AT**  
-Point to four current operational gaps: historical-weather management is not yet fully autonomous; shared-crops classifier fingerprints are NULL/Unverified until future in-app retraining; Mango/Eggplant classifier training remains shared; archive-pruning UI is not implemented. Also point to sparse real anchors/generated observations, Rice forecast revalidation, and future multi-worker coordination needs.
+Point to four current operational gaps: historical-weather management is not yet fully autonomous; shared-crops classifier fingerprints are NULL/Unverified until future in-app retraining; Mango/Eggplant classifier training remains shared; archive-pruning UI is not implemented. Also point to sparse real anchors/generated observations and future multi-worker coordination needs.
 
 **4. WHAT TO SAY**  
-“PestDSS is a defense-ready localized prototype, not autonomous field surveillance. Generated observations support coverage but limit external validity. Rice’s approved active forecast needs revalidation after the dataset change. The remaining operational gaps are visible and do not include Eggplant forecasting—Eggplant already has an approved active package.”
+“PestDSS is a defense-ready localized prototype, not autonomous field surveillance. Generated observations support coverage but limit external validity: 2 of the 1,797 Rice rows are real field anchors. The remaining operational gaps are visible and do not include forecast staleness—all three crops currently serve an approved active package whose dataset badge reads Current.”
 
 **5. WHAT NOT TO CLAIM**  
 Do not hide the shared-crops lineage issue. Do not imply a missing archive-pruning UI prevents normal version restore. Do not claim the current single-process file locks are sufficient for every multi-worker deployment.
@@ -638,7 +638,7 @@ Do not hide the shared-crops lineage issue. Do not imply a missing archive-pruni
 “Which limitation should be addressed first after the defense?”
 
 **7. RECOMMENDED ANSWER**  
-“For evidence quality, expand and independently validate real field observations. For operations, revalidate the Rice forecast and perform a future in-app shared-crops retrain to record Mango/Eggplant fingerprints, then continue weather-management autonomy and independent crop tracks.”
+“For evidence quality, expand and independently validate real field observations. For operations, perform a future in-app shared-crops retrain to record Mango/Eggplant fingerprints, then continue weather-management autonomy and independent crop tracks.”
 
 ## 27. Overall system workflow
 
@@ -663,7 +663,7 @@ Do not collapse the classifier and forecast state machines. Do not say analysis 
 “Where is the strongest evidence that the system is operational rather than a collection of notebooks?”
 
 **7. RECOMMENDED ANSWER**  
-“The guarded in-app lifecycles connect validated UI actions to atomic writes, version registries, verified artifacts, cache invalidation, rollback, and audit. The 301-test suite exercises those system behaviors independently of notebook execution.”
+“The guarded in-app lifecycles connect validated UI actions to atomic writes, version registries, verified artifacts, cache invalidation, rollback, and audit. The 311-test suite exercises those system behaviors independently of notebook execution.”
 
 ## 28. Closing / contribution
 
@@ -690,7 +690,7 @@ Do not call the prototype finished scientific surveillance. Do not promise autom
 
 ## Rapid defense Q&A bank
 
-1. **How many routes?** 73 total: 2 auth, 11 main, 59 admin, 1 static.
+1. **How many routes?** 76 total: 2 auth, 11 main, 62 admin, 1 static.
 2. **How many tables?** Five application tables. `sqlite_sequence` is internal SQLite bookkeeping.
 3. **Does the database use foreign keys?** No. Username and track/archive relationships are logical and application-managed so historical attribution survives user deletion.
 4. **How is one active version enforced?** Forecasts use `ux_forecast_active`. Classifier restore uses `BEGIN IMMEDIATE` plus an exactly-one-active verification; `model_versions` has no partial unique index.
@@ -703,7 +703,7 @@ Do not call the prototype finished scientific surveillance. Do not promise autom
 11. **Why no classifier candidate approval?** Verified successful classifier training already deploys its outputs and archives/registers the package; governance differs from forecasting.
 12. **What did Phase 1 deliver?** Immediate no-restart cache/status updates, pure Rice preparation, deterministic labels, safe failed-import distinction, lifecycle warnings, and in-app administrator guidance.
 13. **What did Phase 2 deliver?** Safe administrator-controlled classifier version restore for Rice and shared crops with preflight, artifact verification, transactional pointer change, rollback, cache clear, and audit.
-14. **What do 301 tests prove?** Expected system behavior and reliability under controlled test cases—not agricultural field accuracy.
+14. **What do the 311 tests prove?** Expected system behavior and reliability under controlled test cases—not agricultural field accuracy.
 
 ## Final pre-demo checklist
 
