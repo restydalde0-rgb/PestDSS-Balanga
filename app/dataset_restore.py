@@ -10,6 +10,12 @@ managed dataset). This module only READS that folder and copies a chosen file
 back over the live dataset. It creates no new backup format and no new file
 handling: ``datasets.backup()`` and ``datasets._restore_active()`` do the work.
 
+``backup()`` returns **None** when the live file is absent — there is nothing to
+copy, which is the ordinary state of a removed dataset rather than an error. Both
+functions here already check the file before calling it, so None can only arrive
+through a race; each treats it as "no snapshot exists" and never puts it in a
+path or in a message.
+
 THREE THINGS THAT ARE EASY TO GET WRONG HERE
 --------------------------------------------
 1. **mtime is not the snapshot time.** ``backup()`` uses ``shutil.copy2``, which
@@ -362,6 +368,14 @@ def remove(key):
     except OSError as exc:
         return False, (f'Could not snapshot the dataset before removing it '
                        f'({exc}). Nothing was changed.'), None
+    if snapshot is None:
+        # backup() reports an absent file as None rather than raising. The check
+        # above found the file, so reaching here means it went away in between.
+        # There is nothing left to remove and -- more importantly -- nothing was
+        # snapshotted, so this must not proceed to record a removal that has no
+        # recoverable copy behind it.
+        return False, ('The dataset file disappeared before it could be '
+                       'snapshotted. Nothing was removed.'), None
 
     # Verify the snapshot really holds the bytes BEFORE deleting the original --
     # the same integrity check restore makes, applied in the direction where

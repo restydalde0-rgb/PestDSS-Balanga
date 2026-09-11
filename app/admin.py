@@ -311,6 +311,19 @@ def dataset_view(key):
     )
 
 
+def _backup_phrase(bak):
+    """How to describe the snapshot a record-level mutation took.
+
+    add/edit/delete all read the dataset before mutating it, so a missing file
+    is already turned into a clear DatasetError long before backup() is reached
+    — None here means only that the file vanished between that read and the
+    snapshot. Rare, but the message must not name a file that does not exist.
+    """
+    return (f'A backup of the previous dataset was saved ({bak}).' if bak else
+            'No backup was saved — the previous dataset file was not there to '
+            'copy.')
+
+
 @admin.route('/datasets/<key>/rows/add', methods=['POST'])
 def dataset_row_add(key):
     _dataset_or_404(key)
@@ -322,8 +335,7 @@ def dataset_row_add(key):
         flash(str(exc), 'danger')
         return redirect(url_for('admin.dataset_view', key=key))
     log_action('Dataset Record Add', target=key, details=f'backup={bak}')
-    flash(f'Record added. A backup of the previous dataset was saved ({bak}).',
-          'success')
+    flash(f'Record added. {_backup_phrase(bak)}', 'success')
     return redirect(url_for('admin.dataset_view', key=key))
 
 
@@ -339,7 +351,7 @@ def dataset_row_edit(key, rid):
         return redirect(url_for('admin.dataset_view', key=key))
     log_action('Dataset Record Edit', target=f'{key}#{rid}',
                details=f'backup={bak}')
-    flash(f'Record #{rid + 1} updated. A backup was saved ({bak}).', 'success')
+    flash(f'Record #{rid + 1} updated. {_backup_phrase(bak)}', 'success')
     return redirect(url_for('admin.dataset_view', key=key,
                             page=request.args.get('page', 1)))
 
@@ -356,7 +368,7 @@ def dataset_row_delete(key, rid):
         return redirect(url_for('admin.dataset_view', key=key))
     log_action('Dataset Record Delete', target=f'{key}#{rid}',
                details=f'backup={bak}')
-    flash(f'Record #{rid + 1} deleted. A backup was saved ({bak}).', 'success')
+    flash(f'Record #{rid + 1} deleted. {_backup_phrase(bak)}', 'success')
     return redirect(url_for('admin.dataset_view', key=key,
                             page=request.args.get('page', 1)))
 
@@ -439,19 +451,30 @@ def dataset_import(key):
               'danger')
         return redirect(url_for('admin.datasets_page'))
 
+    # An import into a REMOVED dataset has no previous version to snapshot, so
+    # datasets.backup() returns None (see its docstring). Both the audit line and
+    # the flash must say that plainly instead of naming a file that was never
+    # written — a "backed up as None" would send an administrator hunting for a
+    # snapshot that does not exist at exactly the moment they need one.
+    backed_up = summary.get('backup')
     log_action('CSV Import', target=key,
                details=(f"{summary['final_row_count']} imported, "
                         f"{summary['rows_corrected']} cleaned, "
                         f"{summary['duplicates_removed']} duplicates removed, "
                         f"{summary['rows_rejected']} rejected, "
-                        f"backup={summary['backup']}, status={summary['status']}"))
+                        f"backup={backed_up or '(none — dataset was absent)'}, "
+                        f"status={summary['status']}"))
     note = ('' if key == 'weather' else
             ' The affected model is now marked "Needs Retraining" — retrain it '
             'from ML Management.')
+    backup_note = (f' Previous version backed up as {backed_up}.' if backed_up
+                   else ' There was no previous version to back up — the '
+                        'dataset file was absent, and this import puts the '
+                        'dataset back in use.')
     flash(f"Dataset prepared: {summary['final_row_count']} valid records saved "
           f"({summary['rows_rejected']} rejected, "
-          f"{summary['duplicates_removed']} duplicates removed). Previous version "
-          f"backed up as {summary['backup']}.{note}", 'success')
+          f"{summary['duplicates_removed']} duplicates removed)."
+          f"{backup_note}{note}", 'success')
     return redirect(url_for('admin.datasets_page'))
 
 

@@ -713,6 +713,12 @@ def start_task(task, username):
     if TASKS[task].get('rebuilds_dataset'):
         # Feature engineering overwrites a managed dataset: back it up first,
         # same guarantee as any Dataset Management mutation.
+        #
+        # A removed dataset has nothing to snapshot; backup() returns None for
+        # that rather than raising, and the task is allowed to proceed and
+        # rebuild the file — there is no previous version to protect. The
+        # except is for a real IO failure on a file that IS there, where the
+        # rebuild is still the better outcome than refusing to start.
         from app import datasets as ds_mod
         try:
             ds_mod.backup(TASKS[task]['rebuilds_dataset'])

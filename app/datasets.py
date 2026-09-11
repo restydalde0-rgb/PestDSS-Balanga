@@ -339,8 +339,29 @@ def read_df(key):
 
 
 def backup(key):
-    """Timestamped copy under backups/datasets/<key>/ before any mutation."""
+    """Timestamped copy under backups/datasets/<key>/ before any mutation.
+
+    Returns the snapshot's filename, or **None when there was nothing to copy**
+    because the dataset file is absent.
+
+    The absent case is not an error. A removal deletes the live CSV (taking its
+    own snapshot first), and importing a fresh CSV into that empty slot is one
+    of the two documented ways back — the other being a restore. Raising here
+    killed every such import before it wrote anything, because this is the
+    first step of the write and the file it wants to copy is exactly the file
+    the removal deleted.
+
+    Two obligations on every caller:
+      * never dereference the result without checking it — a None is a
+        filename-shaped hole (`_restore_active` and `dataset_restore` treat it
+        as "no snapshot exists"), and
+      * never tell an administrator a backup was taken when this returned None.
+        A message naming a snapshot that was never written is worse than no
+        message, because it is what they would go looking for to undo.
+    """
     ds = DATASETS[key]
+    if not os.path.exists(ds['path']):
+        return None
     dest_dir = os.path.join(BACKUP_ROOT, key)
     os.makedirs(dest_dir, exist_ok=True)
     stem, ext = os.path.splitext(os.path.basename(ds['path']))
@@ -613,10 +634,34 @@ def _restore_rice_artifacts(snapshot_dir):
 
 
 def _restore_active(key, bak_name):
-    """Restore the active dataset file from a backup created by backup()."""
+    """Restore the active dataset file from a backup created by backup().
+
+    ``bak_name`` is None when backup() had nothing to copy — the dataset was
+    already absent when the mutation started. There is then no previous file to
+    put back, so this is a no-op; the caller is responsible for clearing
+    anything its failed attempt wrote (see _discard_active).
+    """
+    if not bak_name:
+        return
     src = os.path.join(BACKUP_ROOT, key, bak_name)
     if os.path.exists(src):
         shutil.copy2(src, DATASETS[key]['path'])
+
+
+def _discard_active(key):
+    """Delete whatever a failed write left behind when there was no previous
+    file to restore (a rejected import into a removed dataset).
+
+    Leaving a half-prepared file in place would be actively misleading: the slot
+    would stop being absent, so `dataset_status` would report 'Validation
+    Failed' instead of 'Removed' and the card would offer "import a valid CSV"
+    in place of the restore that actually recovers the data. Putting the slot
+    back to absent keeps the removal record and the card telling the same story.
+    """
+    try:
+        os.remove(DATASETS[key]['path'])
+    except OSError:
+        pass
 
 
 def _verify_prepared(key):
@@ -781,6 +826,16 @@ def prepare_import(key, file_storage):
     Returns a summary dict. ``summary['committed']`` is True only when the active
     dataset was actually replaced. Raises DatasetError only for parse/schema
     failures (nothing is written in that case).
+
+    IMPORTING INTO A REMOVED DATASET is fully supported and is one of the two
+    ways back from a removal (the other is restoring its snapshot). The slot is
+    empty, so the backup step has nothing to copy and ``summary['backup']`` is
+    None — ``summary['backed_up']`` says so explicitly, and the flash message in
+    admin.dataset_import branches on it rather than naming a snapshot that was
+    never written. The removal record itself is retired by the closing
+    ``_write_state`` call, which drops `removed_at` / `removed_snapshot` on any
+    successful write, so the card reads 'Current'/'Ready to Retrain' rather than
+    staying 'Removed'.
     """
     expected = DATASETS[key]['expected_columns']
     try:
@@ -811,6 +866,11 @@ def prepare_import(key, file_storage):
         return summary
 
     with _write_lock:
+        # None when the slot is empty — an import into a REMOVED dataset, which
+        # is one of the two supported ways back from a removal. There is no live
+        # file to snapshot and nothing is lost by writing over nothing, so the
+        # import proceeds; `bak` being None is carried all the way to the
+        # success message so it cannot claim a snapshot that was never taken.
         bak = backup(key)
         art_bak = _backup_rice_artifacts() if key in dv.SELF_PERSISTS else None
         try:
@@ -824,7 +884,15 @@ def prepare_import(key, file_storage):
         except Exception as exc:
             # The backup is restored, so the active dataset is once again the
             # previous verified file — a failed attempt, not a broken dataset.
-            _restore_active(key, bak)
+            #
+            # With no backup there was no previous file, so there is nothing to
+            # put back: the slot is returned to absent instead, leaving the
+            # removal intact and recoverable rather than replacing it with a
+            # broken file that reads as 'Validation Failed'.
+            if bak:
+                _restore_active(key, bak)
+            else:
+                _discard_active(key)
             if art_bak:
                 _restore_rice_artifacts(art_bak)
             summary['status'] = 'Validation Failed'
@@ -834,7 +902,10 @@ def prepare_import(key, file_storage):
         _invalidate_caches()
 
     summary['committed'] = True
+    # None means no snapshot was written because the dataset was absent. Callers
+    # must branch on it rather than interpolating it into a message.
     summary['backup'] = bak
+    summary['backed_up'] = bak is not None
     summary['output_file'] = os.path.relpath(DATASETS[key]['path'], BASE_DIR)
     summary['status'] = 'Ready for Analytics' if key == 'weather' else 'Ready to Retrain'
     _write_state(key, summary['status'], summary)
@@ -842,6 +913,8 @@ def prepare_import(key, file_storage):
 
 
 # Backwards-compatible alias (older callers / tests may import import_csv).
+# The first element of the returned tuple is the backup name, which is None when
+# the dataset was absent and nothing needed snapshotting — see backup().
 def import_csv(key, file_storage):
     summary = prepare_import(key, file_storage)
     if not summary.get('committed'):
