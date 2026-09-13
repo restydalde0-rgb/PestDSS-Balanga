@@ -15,7 +15,6 @@ Plus a Crop Intelligence module (Rice, Mango, Eggplant) from official Balanga Ci
 import os
 import sys
 import json
-import sqlite3
 from datetime import datetime
 
 import joblib
@@ -30,6 +29,11 @@ from predict_crops  import predict_mango_ml, predict_eggplant_ml
 from pest_taxonomy  import attach_outbreak_type, crop_outbreaks  # factual Pest/Disease taxonomy (NOT prediction logic)
 import analytics  # descriptive trends + demonstration forecasting (separate module)
 from src import paths as P  # single source of truth for managed data locations
+# The SHARED database helper. app/db.py resolves DB_PATH once from
+# PESTDSS_DB_PATH (see the note there on why it is read at import time); this
+# module used to declare its own path literal instead, so every page below read
+# the real predictions.db even when the process had been redirected elsewhere.
+from app.db import get_db
 # Optional weather PRE-FILL for the Predict form. Convenience + provenance only —
 # it fills editable inputs and never participates in the ML pipeline.
 from app import weather_service
@@ -58,7 +62,6 @@ def _require_login():
 BASE_DIR      = os.path.dirname(os.path.dirname(__file__))
 MODELS_DIR    = os.path.join(BASE_DIR, 'models')
 PROCESSED_DIR = os.path.join(BASE_DIR, 'data', 'processed')
-DB_PATH       = os.path.join(BASE_DIR, 'predictions.db')
 
 MONTH_NAMES = [
     '', 'January', 'February', 'March', 'April', 'May', 'June',
@@ -183,14 +186,6 @@ def _get_pagasa_advisory(month: int) -> str:
             f'{month_name} is in Balanga\'s DRY SEASON ({rainfall} mm avg rainfall). '
             'Low rainfall reduces fungal disease risk, but insect pests remain active.'
         )
-
-
-# ── Database helpers ──────────────────────────────────────────────────────────
-
-def _get_db():
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    return conn
 
 
 # ── Weather provenance (transparency metadata — NEVER a model feature) ────────
@@ -345,7 +340,7 @@ def _save_prediction(crop_type, barangay, month, temp, tempmax, tempmin,
     part in the prediction above and is never read back as a model feature.
     """
     wm = weather_meta or {}
-    conn = _get_db()
+    conn = get_db()
     conn.execute("""
         INSERT INTO predictions
           (crop_type, barangay, month, temp, tempmax, tempmin,
@@ -372,7 +367,7 @@ def _save_prediction(crop_type, barangay, month, temp, tempmax, tempmin,
 
 
 def _load_db_chart_data(barangay_filter='All', crop_filter='All'):
-    conn = _get_db()
+    conn = get_db()
 
     where, params = _dashboard_filter_sql(barangay_filter, crop_filter)
 
@@ -895,7 +890,7 @@ def _barangay_risk_summary(barangay_filter='All', crop_filter='All') -> dict:
     record, which could belong to another crop and would silently contradict the
     page header."""
     where, params = _dashboard_filter_sql(barangay_filter, crop_filter)
-    conn = _get_db()
+    conn = get_db()
     rows = conn.execute(f"""
         SELECT p.barangay, p.crop_type, p.predicted_pest, p.severity, p.created_at
         FROM predictions p
@@ -921,7 +916,7 @@ def _crop_risk_summary(barangay_filter='All', crop_filter='All') -> dict:
     `recent` list, so it described the last ten predictions rather than the
     records the rest of the page is describing."""
     where, params = _dashboard_filter_sql(barangay_filter, crop_filter)
-    conn = _get_db()
+    conn = get_db()
     rows = conn.execute(
         f'SELECT crop_type, severity, COUNT(*) AS cnt FROM predictions {where} '
         f'GROUP BY crop_type, severity', params
@@ -991,7 +986,7 @@ def _barangay_prediction_history() -> dict:
     gis_names = _load_gis_barangay_names()
     norm_to_gis = {_norm_bgy(n): n for n in gis_names}
 
-    conn = _get_db()
+    conn = get_db()
     rows = conn.execute(
         'SELECT barangay, crop_type, month, predicted_pest, severity, confidence, '
         'created_at FROM predictions ORDER BY id DESC'
@@ -1861,7 +1856,7 @@ def history():
     page            = max(1, int(request.args.get('page', 1) or 1))
     per_page        = 20
 
-    conn = _get_db()
+    conn = get_db()
     clauses, params = [], []
     if crop_filter != 'All':
         clauses.append('crop_type = ?')
