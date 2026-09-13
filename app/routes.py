@@ -430,39 +430,6 @@ def _load_db_chart_data(barangay_filter='All', crop_filter='All'):
     return monthly_data, pest_data, sev_data, recent, total
 
 
-def _load_training_chart_data():
-    """Fallback: use training CSV when the predictions DB has no records."""
-    path = P.rice_table()
-    if not os.path.exists(path):
-        return {}, {}, {}
-
-    df = pd.read_csv(path)
-
-    monthly = df.groupby('Month')['Area_Affected'].mean().reset_index()
-    monthly_data = {
-        'labels': [MONTH_NAMES[int(m)] for m in monthly['Month']],
-        'values': [round(float(v), 2) for v in monthly['Area_Affected']],
-        'ylabel': 'Avg Area Affected (ha) — Training Data',
-    }
-
-    pest_dist = df['Pest'].value_counts().reset_index()
-    pest_dist.columns = ['pest', 'count']
-    pest_data = {
-        'labels': pest_dist['pest'].tolist(),
-        'values': pest_dist['count'].tolist(),
-    }
-
-    sev_map  = {0: 'Low', 1: 'Moderate', 2: 'High'}
-    sev_dist = df['severity'].value_counts().reset_index()
-    sev_dist.columns = ['severity', 'count']
-    sev_data = {
-        'labels': [sev_map.get(int(s), str(s)) for s in sev_dist['severity']],
-        'values': sev_dist['count'].tolist(),
-    }
-
-    return monthly_data, pest_data, sev_data
-
-
 def load_evaluation():
     path = os.path.join(MODELS_DIR, 'evaluation_results.json')
     if os.path.exists(path):
@@ -1044,8 +1011,7 @@ def _build_outbreak_summary() -> dict:
 
 
 def _build_dashboard_insights(pest_data, sev_data, barangay_risk, recent,
-                              using_training_data, crop_risk=None,
-                              crop_filter='All') -> dict:
+                              crop_risk=None, crop_filter='All') -> dict:
     """Compose farmer-oriented, decision-support insights for the dashboard from
     data already loaded by the route (no model calls, no extra DB hits beyond
     what the dashboard view already performs). Everything degrades gracefully
@@ -1118,7 +1084,6 @@ def _build_dashboard_insights(pest_data, sev_data, barangay_risk, recent,
             '67–780 mm of rain per month (PAGASA). Official records confirm Rice '
             'Stem Borer and Rice Bug outbreaks every wet season — prepare monitoring '
             'and traps before June.'),
-        'using_training_data': using_training_data,
     }
 
 
@@ -1683,11 +1648,12 @@ def dashboard():
         barangay_filter, crop_filter
     )
 
-    using_training_data = False
-    if total_count == 0:
-        monthly_data, pest_data, sev_data = _load_training_chart_data()
-        using_training_data = True
-        recent = []
+    # No fallback. When the filtered prediction count is zero these stay empty
+    # and the page says so. Substituting the Rice training table here used to
+    # feed `sev_data` into insights.severity_counts / active_high_alerts, so the
+    # page printed a non-zero alert count beside "Computed over all 0 logged
+    # predictions" — and it ignored the crop filter, showing Rice rows under a
+    # Mango chip. A panel goes empty when ITS OWN source is empty.
 
     fi_data = []
     if eval_data and 'pest_model' in eval_data:
@@ -1723,7 +1689,7 @@ def dashboard():
     barangay_risk      = _barangay_risk_summary(barangay_filter, crop_filter)
     crop_risk          = _crop_risk_summary(barangay_filter, crop_filter)
     insights           = _build_dashboard_insights(
-        pest_data, sev_data, barangay_risk, recent, using_training_data,
+        pest_data, sev_data, barangay_risk, recent,
         crop_risk=crop_risk, crop_filter=crop_filter
     )
 
@@ -1765,7 +1731,6 @@ def dashboard():
         barangay_scope=barangay_scope,    # panels: only what the filter covers
         crop_types=CROP_TYPES,
         total_count=total_count,
-        using_training_data=using_training_data,
         pagasa_chart_data=json.dumps(pagasa_chart_data),
         outbreak_summary=outbreak_summary,
         barangay_risk=barangay_risk,

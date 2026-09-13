@@ -71,7 +71,7 @@
           {% else %}
           <span class="text-muted small">
             <i class="bi bi-database me-1"></i>
-            {% if using_training_data %}Showing training data — make predictions to populate live records{% else %}{{ total_count }} total prediction{{ 's' if total_count != 1 }}{% endif %}
+            {{ total_count }} total prediction{{ 's' if total_count != 1 }}
           </span>
           {% endif %}
         </div>
@@ -79,19 +79,10 @@
     </div>
   </div>
 
-  {% if using_training_data %}
-  <div class="alert alert-info d-flex gap-2 mb-4 py-2">
-    <i class="bi bi-info-circle-fill flex-shrink-0 mt-1"></i>
-    <div class="small">
-      <strong>Training Data View:</strong> No prediction records yet.
-      {#- Rice's own range, read from the prepared table rather than typed. The
-          crop is named unconditionally because these charts are Rice's whether
-          or not the table can be read; only the years are conditional. -#}
-      Charts below reflect historical training data (Rice{% if coverage.ranges.Rice %}, {{ coverage.ranges.Rice }}{% endif %}).
-      Use the <a href="{{ url_for('main.predict_view') }}" class="alert-link">Predict page</a> to generate and store live predictions.
-    </div>
-  </div>
-  {% endif %}
+  {#- The "Training Data View" banner that stood here disclosed a fallback that
+      no longer exists: the charts below are never training data now. It also
+      referenced `coverage`, which this view has never passed — the year range
+      it promised could not render. Both went with the fallback. -#}
 
   <!-- ════════════════════════════════════════════════════════════════════════
        1. AT A GLANCE — what needs attention (operational, above the fold)
@@ -427,11 +418,16 @@
       </div>
     </div>
   </div>
-  {% elif not using_training_data %}
+  {% else %}
   <div class="card border-0 shadow-sm mb-4">
     <div class="card-body text-center py-4 text-muted">
       <i class="bi bi-inbox fs-1 opacity-25 d-block mb-2"></i>
-      No prediction records match the selected filter.
+      {#- Two independent clauses rather than four branches: the sentence names
+          exactly the filters that are active, and says nothing about the ones
+          that are not. Same principle as removing the fallback — the message
+          states what is empty, not less than it knows. -#}
+      No saved predictions{% if crop_filter != 'All' %} for {{ crop_filter }}{% endif %}{% if barangay_filter != 'All' %} in {{ barangay_filter }}{% endif %}.
+      The Dashboard shows prediction history.
       <a href="{{ url_for('main.predict_view') }}" class="d-block mt-2 text-success">Make a prediction →</a>
     </div>
   </div>
@@ -449,9 +445,7 @@
         <div class="card-header bg-white border-bottom py-3 d-flex align-items-center justify-content-between">
           <h6 class="mb-0 fw-semibold">
             <i class="bi bi-graph-up me-2 text-success"></i>
-            {% if using_training_data %}Monthly Avg Area Affected (ha) — Rice Training Data
-            {% else %}Monthly Prediction Count
-            {% endif %}
+            Monthly Prediction Count
           </h6>
           {% if barangay_filter != 'All' %}
           <span class="badge bg-danger-subtle text-danger border border-danger small">
