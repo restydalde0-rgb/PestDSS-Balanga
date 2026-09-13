@@ -497,15 +497,37 @@ def _compute(pid):
 
 def get_prediction_intelligence(pid):
     """Full Prediction Intelligence payload for one stored prediction, cached by
-    (id + dataset fingerprints + active model versions); JSON-serialisable."""
+    (id + dataset fingerprints + active model versions); JSON-serialisable.
+
+    CACHE ENTRY SHAPE: ``{pid: (signature, crop, payload)}``.
+
+    The crop is stored alongside the payload so a prediction ROW change can be
+    invalidated per crop. It cannot be recovered any other way at invalidation
+    time: the signature does not carry it, and by the time rows are deleted the
+    database can no longer say which crop a pid belonged to. It is read from the
+    payload HERE, in the module that defines that payload's shape, rather than
+    by the invalidator — a cross-module reader digging into `_compute`'s return
+    value would silently stop matching if that shape ever changed, which is the
+    stale-cache bug this exists to prevent.
+
+    `crop` is None for a payload with ``exists: False`` (a missing pid, or a
+    crop outside CROP_MAP). A crop-scoped clear leaves those alone; they already
+    report the prediction as absent.
+
+    LOCKING: `_lock` is non-reentrant. It is held only around the dict read and
+    the dict write — never across `_signature()` (file I/O + a DB read) or
+    `_compute()` (the whole analysis). Anything that clears this cache must
+    keep that property; see app.cache_invalidation.
+    """
     sig = _signature(pid)
     with _lock:
         hit = _cache.get(pid)
         if hit and hit[0] == sig:
-            return hit[1]
+            return hit[2]
     payload = _py(_compute(pid))
+    crop = (payload.get('prediction') or {}).get('crop')
     with _lock:
-        _cache[pid] = (sig, payload)
+        _cache[pid] = (sig, crop, payload)
     return payload
 
 

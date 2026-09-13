@@ -33,6 +33,7 @@ module. It is deliberately:
 If the import paths are ever unified, delete the alias tuples below and this
 module keeps working unchanged.
 """
+import contextlib
 import sys
 
 #: Every name under which src/analytics.py may be loaded.
@@ -40,6 +41,15 @@ _ANALYTICS_ALIASES = ('analytics', 'src.analytics')
 
 #: Every name under which src/predict_crops.py may be loaded.
 _PREDICT_CROPS_ALIASES = ('predict_crops', 'src.predict_crops')
+
+#: The prediction-derived engines. Unlike the two tuples above these have
+#: exactly ONE identity each: they live under app/, which has an __init__.py,
+#: and only src/ is ever placed on sys.path. They are spelled as alias tuples
+#: anyway so they go through the same _loaded() path as everything else here —
+#: and so that moving either module would be a one-line change rather than a
+#: rewrite.
+_PREDICTION_ANALYSIS_ALIASES = ('app.prediction_analysis',)
+_RESEARCH_ANALYSIS_ALIASES = ('app.research_analysis',)
 
 #: Module-level cache globals in analytics.py that a data change invalidates.
 _ANALYTICS_CACHES = ('_crop_records_cache', '_crop_provenance_cache',
@@ -109,6 +119,97 @@ def clear_forecast_package_cache(crop=None):
         return True
     except Exception:                                       # noqa: BLE001
         return False
+
+
+def _cache_lock(mod):
+    """The module's cache lock, or a no-op when it has none.
+
+    analytics/predict_crops guard nothing; the two prediction engines guard
+    their caches with a threading.Lock. Clearing under that lock is what keeps
+    a concurrent request from reading a half-cleared dict.
+    """
+    lock = getattr(mod, '_lock', None)
+    return lock if lock is not None else contextlib.nullcontext()
+
+
+def clear_prediction_intelligence_cache(crop=None):
+    """Drop cached Prediction-Intelligence payloads. Returns entries dropped.
+
+    ``crop=None`` drops every entry; a crop name drops only that crop's,
+    matched case-insensitively against the crop recorded in each entry (see
+    ``prediction_analysis.get_prediction_intelligence`` for the entry shape).
+
+    WHY THIS IS NEEDED AT ALL
+    -------------------------
+    That cache is keyed on (pid, dataset fingerprints, active model versions).
+    Deleting a prediction row changes none of the three, so without this the
+    signature still matches and a deleted prediction keeps rendering in full —
+    explanation, confidence, advice — until the process restarts. The system
+    would be asserting something is still true after an administrator was told
+    it was deleted.
+
+    LOCKING: the engine's `_lock` is non-reentrant. This function only mutates
+    the dict inside it and never triggers a recomputation, so it cannot
+    deadlock against ``get_prediction_intelligence``, which holds the same lock
+    only around its own read and write. Callers must not hold that lock.
+    """
+    dropped = 0
+    for mod in _loaded(_PREDICTION_ANALYSIS_ALIASES):
+        cache = getattr(mod, '_cache', None)
+        if not isinstance(cache, dict):
+            continue
+        try:
+            with _cache_lock(mod):
+                if crop is None:
+                    dropped += len(cache)
+                    cache.clear()
+                    continue
+                target = str(crop).casefold()
+                doomed = [pid for pid, entry in cache.items()
+                          if isinstance(entry, tuple) and len(entry) == 3
+                          and entry[1] is not None
+                          and str(entry[1]).casefold() == target]
+                for pid in doomed:
+                    cache.pop(pid, None)
+                dropped += len(doomed)
+        except Exception:                                   # noqa: BLE001
+            continue
+    return dropped
+
+
+def clear_research_report_cache():
+    """Drop the composed Research Validation report. Returns entries dropped.
+
+    This one already self-invalidates — its signature carries
+    ``_prediction_count()``, so any deletion changes it. Cleared explicitly all
+    the same: a caller should not have to reason about why COUNT(*) happens to
+    rescue it, and that reasoning stops holding the moment the signature is
+    edited.
+    """
+    dropped = 0
+    for mod in _loaded(_RESEARCH_ANALYSIS_ALIASES):
+        cache = getattr(mod, '_cache', None)
+        if not isinstance(cache, dict):
+            continue
+        try:
+            with _cache_lock(mod):
+                dropped += len(cache)
+                cache.clear()
+        except Exception:                                   # noqa: BLE001
+            continue
+    return dropped
+
+
+def invalidate_prediction_caches(crop=None):
+    """Full invalidation after prediction ROWS are added or removed.
+
+    Pass the crop when a change was scoped to one (what a per-crop clear
+    needs); omit it to drop everything. Dataset, model and forecast caches are
+    deliberately untouched: deleting a prediction record changes no dataset, no
+    estimator and no approved forecast.
+    """
+    clear_prediction_intelligence_cache(crop)
+    clear_research_report_cache()
 
 
 def invalidate_dataset_caches():
