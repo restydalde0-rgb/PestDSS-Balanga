@@ -662,6 +662,68 @@ def model_understanding_export(track, kind):
 # trains, re-runs a model, or modifies a prediction/dataset/model/DB (the export
 # route logs one audit row by design).
 
+# ===================================================== Clear Predictions (P5b)
+# Destructive, admin-only, and scoped to ONE crop. Modelled on dataset_remove /
+# ml_remove_models so the three read as one convention: typed confirmation
+# enforced server-side, the safety copy verified before anything is deleted,
+# and one audit action string with `status` carrying success or failure.
+#
+# It differs from those two in one respect, deliberately: there is NO restore
+# path. The export is the only copy, and the confirmation screen says so.
+
+@admin.route('/predictions')
+def predictions_page():
+    """Clearable prediction scopes, built from the data (SELECT DISTINCT)."""
+    from app import prediction_clear as pc
+    return render_template('admin_predictions.html', scopes=pc.scopes())
+
+
+@admin.route('/predictions/<crop>/clear', methods=['POST'])
+def predictions_clear(crop):
+    """Export, verify, then delete every saved prediction for one crop.
+
+    The typed confirmation is enforced HERE as well as in the browser: a POST
+    that does not carry the crop name exactly is refused, so replaying the
+    request cannot bypass the dialog. Same guard, same shape, as
+    dataset_remove and ml_remove_models.
+
+    Every non-happy path writes a Failed audit row through log_action. That is
+    not belt-and-braces: prediction_clear.clear() writes its success audit row
+    INSIDE the delete transaction, so a rollback destroys that row along with
+    the delete, and this is then the only trace the attempt ever happened.
+    """
+    from app import prediction_clear as pc
+
+    if pc.scope(crop) is None:
+        abort(404)
+
+    typed = (request.form.get('confirm_name') or '').strip()
+    if typed.casefold() != str(crop).casefold():
+        log_action(pc.AUDIT_ACTION, target=crop, status='Failed',
+                   details='confirmation mismatch: %r' % typed)
+        flash('Type the crop name exactly ("%s") to confirm. Nothing was '
+              'cleared.' % crop, 'danger')
+        return redirect(url_for('admin.predictions_page'))
+
+    expected = request.form.get('expected_rows')
+    ok, message, info = pc.clear(crop, username=g.user['username'],
+                                 expected_rows=expected)
+
+    if not ok:
+        log_action(pc.AUDIT_ACTION, target=crop, status='Failed',
+                   details=('%s | export=%s' % (message, info.get('export'))
+                            if info.get('export') else message)[:900])
+        flash(message, 'danger')
+        return redirect(url_for('admin.predictions_page'))
+
+    # The success audit row was already written inside the transaction.
+    flash(message, 'warning')
+    return redirect(url_for('admin.predictions_page',
+                            cleared=crop, rows=info['rows'],
+                            export=info['export'], sha256=info['sha256']))
+
+
+# ======================================= Prediction Intelligence (Phase 5)
 @admin.route('/prediction-intelligence')
 def prediction_intelligence_page():
     """The interactive Prediction Intelligence module (admin-only via the guard)."""

@@ -75,6 +75,66 @@ SIM_FEATURES = ['temp', 'tempmax', 'tempmin', 'humidity', 'rainfall', 'Month',
 _lock = threading.Lock()
 _cache = {}
 
+#: How many times each crop's cached payloads have been cleared.
+#:
+#: Keyed by crop name, plus the key ``None`` counting unscoped ("everything")
+#: clears. Bumped by app.cache_invalidation, always while holding `_lock`.
+#:
+#: WHY THIS EXISTS
+#: ---------------
+#: get_prediction_intelligence() computes OUTSIDE the lock — it has to, because
+#: `_compute` is slow and a non-reentrant lock held across it would serialise
+#: every reader. That leaves a window in which a reader can read a row, an
+#: administrator can delete that row and invalidate the cache, and the reader
+#: can then write its now-stale payload into the just-cleared cache. The
+#: invalidation did nothing wrong; it simply ran before the write it needed to
+#: beat. The result is a deleted prediction still rendering in full, after an
+#: audit row has already recorded the clear as successful.
+#:
+#: Comparing this counter across the computation closes that: a payload
+#: computed before a clear of its crop is still returned to the one in-flight
+#: request that asked for it (that request read live data and cannot be
+#: retracted), but it is never CACHED, so no later request can see it.
+#:
+#: Per crop, not global, on purpose: a global counter would also stop
+#: concurrent reads of every OTHER crop from caching during a clear, quietly
+#: turning cached pages into uncached ones.
+_cleared = {}
+
+
+def _crop_key(crop):
+    """Normalised counter key: casefolded, or None for an unscoped clear.
+
+    Matches how app.cache_invalidation selects entries to drop (casefolded), so
+    a clear issued as 'rice' bumps the same counter a payload recorded as
+    'Rice' is checked against. Keying on the raw string would clear the cache
+    but leave the counter untouched, and the race would stay open for exactly
+    the case-mismatched calls the clear path goes out of its way to support.
+    """
+    return None if crop is None else str(crop).casefold()
+
+
+def _note_cleared(crop):
+    """Record that `crop`'s payloads were cleared (None = an unscoped clear).
+
+    MUST be called with `_lock` held — app.cache_invalidation calls it from
+    inside the same critical section in which it empties the cache, so the bump
+    and the clear are seen together by any reader.
+    """
+    key = _crop_key(crop)
+    _cleared[key] = _cleared.get(key, 0) + 1
+
+
+def _may_cache(crop, before):
+    """True when no clear has landed for `crop` since `before` was taken.
+
+    Checks the unscoped counter as well, so a full clear also suppresses the
+    write for a crop that has no counter of its own yet.
+    """
+    key = _crop_key(crop)
+    return (_cleared.get(key, 0) == before.get(key, 0)
+            and _cleared.get(None, 0) == before.get(None, 0))
+
 
 # ── Row access ───────────────────────────────────────────────────────────────
 
@@ -524,10 +584,15 @@ def get_prediction_intelligence(pid):
         hit = _cache.get(pid)
         if hit and hit[0] == sig:
             return hit[2]
+        cleared_before = dict(_cleared)
     payload = _py(_compute(pid))
     crop = (payload.get('prediction') or {}).get('crop')
     with _lock:
-        _cache[pid] = (sig, crop, payload)
+        # Skip the write when this crop was cleared while we were computing —
+        # see the note on `_cleared`. The caller still gets `payload`; it read
+        # live data and cannot be retracted. Nothing after it sees this row.
+        if _may_cache(crop, cleared_before):
+            _cache[pid] = (sig, crop, payload)
     return payload
 
 

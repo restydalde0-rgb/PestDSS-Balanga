@@ -158,8 +158,14 @@ def clear_prediction_intelligence_cache(crop=None):
         cache = getattr(mod, '_cache', None)
         if not isinstance(cache, dict):
             continue
+        note = getattr(mod, '_note_cleared', None)
         try:
             with _cache_lock(mod):
+                # The bump happens in the SAME critical section as the clear, so
+                # a reader that is mid-computation sees both together and skips
+                # its write instead of repopulating what we just emptied.
+                if callable(note):
+                    note(crop)      # the engine normalises the key itself
                 if crop is None:
                     dropped += len(cache)
                     cache.clear()
@@ -207,9 +213,16 @@ def invalidate_prediction_caches(crop=None):
     needs); omit it to drop everything. Dataset, model and forecast caches are
     deliberately untouched: deleting a prediction record changes no dataset, no
     estimator and no approved forecast.
+
+    Returns the TOTAL number of cache entries dropped across both engines, so a
+    caller has something to record. Read it as information, not as a health
+    check: **zero is a perfectly normal result** — it means nothing was cached
+    for that crop, which is the usual state unless somebody had the Prediction
+    Intelligence page open. A failure cannot be distinguished from an idle
+    cache by this number, and nothing should try.
     """
-    clear_prediction_intelligence_cache(crop)
-    clear_research_report_cache()
+    return (clear_prediction_intelligence_cache(crop)
+            + clear_research_report_cache())
 
 
 def invalidate_dataset_caches():

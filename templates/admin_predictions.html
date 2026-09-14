@@ -1,0 +1,196 @@
+{% extends "base.html" %}
+{% block title %}Clear Predictions · Pest DSS Balanga{% endblock %}
+
+{% block content %}
+<div class="container-fluid px-4 py-4">
+
+  <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-1">
+    <h4 class="fw-bold mb-0">
+      <i class="bi bi-eraser me-2 text-danger"></i>Clear Predictions
+    </h4>
+  </div>
+  <p class="text-muted small mb-4" style="max-width:78ch;">
+    Removes every saved prediction for one crop, after exporting those rows to a
+    verified file. This affects the prediction log and the pages that read it —
+    Dashboard, History, Prediction Intelligence, Research Validation, System
+    Excellence and the Analytics map. It does <strong>not</strong> touch that
+    crop's training dataset, its models, or Crop Intelligence.
+  </p>
+
+  {# One-shot banner after a successful clear: the same facts that went into the
+     audit row, so the administrator can copy the path and hash straight out of
+     the page they are already looking at. #}
+  {% if request.args.get('cleared') %}
+  <div class="alert alert-warning d-flex gap-2 align-items-start" role="alert">
+    <i class="bi bi-check2-circle flex-shrink-0 mt-1"></i>
+    <div class="small">
+      <strong>{{ request.args.get('rows') }} saved prediction{{ 's' if request.args.get('rows') != '1' }}
+      cleared for {{ request.args.get('cleared') }}.</strong>
+      <div class="mt-1">Exported to <code>{{ request.args.get('export') }}</code></div>
+      <div class="mt-1 text-break">SHA-256 <code>{{ request.args.get('sha256') }}</code></div>
+      <div class="mt-1">
+        There is no restore button. That file is the only copy — keep it with
+        your records.
+      </div>
+    </div>
+  </div>
+  {% endif %}
+
+  {% if not scopes %}
+  <div class="card border-0 shadow-sm">
+    <div class="card-body text-center py-5 text-muted">
+      <i class="bi bi-inbox fs-1 opacity-25 d-block mb-2"></i>
+      No saved predictions. Nothing can be cleared.
+    </div>
+  </div>
+  {% else %}
+
+  <div class="row g-3">
+    {% for s in scopes %}
+    <div class="col-12 col-lg-6">
+      <div class="card border-0 shadow-sm h-100">
+        <div class="card-body">
+          <div class="d-flex align-items-start justify-content-between gap-2 mb-2">
+            <h6 class="fw-semibold mb-0">
+              <i class="bi bi-flower1 me-2 text-success"></i>{{ s.crop }}
+            </h6>
+            <span class="badge bg-secondary">{{ s.rows }} record{{ 's' if s.rows != 1 }}</span>
+          </div>
+          <dl class="row small mb-3 gy-1">
+            <dt class="col-5 text-muted fw-normal">Earliest</dt>
+            <dd class="col-7 mb-0"><code>{{ s.earliest }}</code></dd>
+            <dt class="col-5 text-muted fw-normal">Latest</dt>
+            <dd class="col-7 mb-0"><code>{{ s.latest }}</code></dd>
+          </dl>
+          <button type="button" class="btn btn-outline-danger btn-sm"
+                  data-bs-toggle="modal" data-bs-target="#clearModal"
+                  data-crop="{{ s.crop }}"
+                  data-rows="{{ s.rows }}"
+                  data-earliest="{{ s.earliest }}"
+                  data-latest="{{ s.latest }}"
+                  data-action="{{ url_for('admin.predictions_clear', crop=s.crop) }}">
+            <i class="bi bi-eraser me-1"></i>Clear {{ s.crop }} predictions
+          </button>
+        </div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>
+
+<!-- ── Clear Predictions modal (shared; context filled in by JS) ──────────────
+     Destructive AND unrecoverable, so it asks the administrator to TYPE the
+     crop name rather than click once. The same check runs server-side in
+     admin.predictions_clear: a POST without the exact crop is refused, so the
+     guard is not merely a browser-side courtesy.
+
+     This is the first destructive action here with no restore path, at the same
+     typed-confirmation friction as two that have one. What closes that gap is
+     the disclosure below — exact row count, date range, and the no-restore
+     statement in plain words — not the typing. -->
+<div class="modal fade" id="clearModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-0 shadow">
+      <form method="POST" id="clearForm">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="expected_rows" id="clearExpected" value="">
+        <div class="modal-header">
+          <h5 class="modal-title text-danger">
+            <i class="bi bi-eraser me-2"></i>Clear <span id="clearCrop">crop</span> predictions?
+          </h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body">
+
+          <p class="small mb-2">
+            This will permanently delete
+            <strong id="clearCount">0</strong> saved prediction<span id="clearPlural">s</span>
+            for <strong id="clearCrop2">this crop</strong>, recorded between
+            <code id="clearEarliest"></code> and <code id="clearLatest"></code>.
+          </p>
+
+          <div class="alert alert-danger py-2 px-3 small" role="alert">
+            <i class="bi bi-exclamation-octagon-fill me-1"></i>
+            <strong>This is not reversible from the application.</strong>
+            The rows are exported to a file under
+            <code>backups/predictions/</code> and verified by SHA-256 before
+            anything is deleted — but there is <strong>no restore button</strong>.
+            That exported file is the only copy. If it is lost, the predictions
+            are gone.
+          </div>
+
+          <div class="alert alert-secondary py-2 px-3 small" role="alert">
+            <i class="bi bi-shield-check me-1"></i>
+            <strong>Not affected:</strong> this crop's training dataset, its
+            trained models, and Crop Intelligence. Only saved predictions are
+            removed.
+          </div>
+
+          <label class="form-label small fw-semibold mb-1" for="clearConfirm">
+            Type <code id="clearExpect"></code> to confirm
+          </label>
+          <input type="text" class="form-control form-control-sm" id="clearConfirm"
+                 name="confirm_name" autocomplete="off" spellcheck="false"
+                 placeholder="Crop name">
+          <div class="form-text">The name must match exactly.</div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-danger btn-sm fw-semibold" id="clearSubmit" disabled>
+            <i class="bi bi-eraser me-1"></i>Export and clear
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  var modal = document.getElementById('clearModal');
+  if (!modal) return;
+
+  var form     = document.getElementById('clearForm');
+  var expected = document.getElementById('clearExpected');
+  var input    = document.getElementById('clearConfirm');
+  var submit   = document.getElementById('clearSubmit');
+  var current  = '';
+
+  function setText(id, value) {
+    var el = document.getElementById(id);
+    if (el) el.textContent = value;
+  }
+
+  modal.addEventListener('show.bs.modal', function (event) {
+    var btn = event.relatedTarget;
+    if (!btn) return;
+    current = btn.getAttribute('data-crop') || '';
+    var rows = btn.getAttribute('data-rows') || '0';
+
+    form.setAttribute('action', btn.getAttribute('data-action') || '');
+    expected.value = rows;
+
+    setText('clearCrop', current);
+    setText('clearCrop2', current);
+    setText('clearExpect', current);
+    setText('clearCount', rows);
+    setText('clearPlural', rows === '1' ? '' : 's');
+    setText('clearEarliest', btn.getAttribute('data-earliest') || '');
+    setText('clearLatest', btn.getAttribute('data-latest') || '');
+
+    input.value = '';
+    input.placeholder = current;
+    submit.disabled = true;
+  });
+
+  modal.addEventListener('shown.bs.modal', function () { input.focus(); });
+
+  input.addEventListener('input', function () {
+    submit.disabled = input.value.trim().toLowerCase() !== current.toLowerCase();
+  });
+})();
+</script>
+{% endblock %}
