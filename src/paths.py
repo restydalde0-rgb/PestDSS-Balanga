@@ -95,3 +95,83 @@ def repo_rel(path):
     if rel.startswith(os.pardir):
         return path
     return rel.replace(os.sep, '/')
+
+
+# ── Stored artifact paths (database ↔ filesystem) ─────────────────────────────
+#
+# `model_versions.archive_dir` and `forecast_versions.archive_dir` hold a
+# REPO-RELATIVE directory produced by os.path.relpath at write time. relpath
+# emits the HOST's separator, so a row written on Windows reads
+# 'models\versions\<label>' while one written on Linux reads
+# 'models/versions/<label>'.
+#
+# That asymmetry is a one-way portability hazard:
+#
+#   Windows  'models/versions/X'  -> C:\repo\models\versions\X   resolves
+#   Windows  'models\versions\X'  -> C:\repo\models\versions\X   resolves
+#   POSIX    'models/versions/X'  -> /repo/models/versions/X     resolves
+#   POSIX    'models\versions\X'  -> /repo/models\versions\X     DOES NOT RESOLVE
+#
+# On POSIX the backslash form is a single FILENAME, not a path, so the
+# containment check below fails and the caller gets None — an approved forecast
+# package silently reads as "not active". Forward slashes work on both
+# platforms, so '/' is the portable spelling: write it (see the call sites that
+# append .replace(os.sep, '/')) and normalise it on read (below), which lets
+# rows already stored with backslashes self-heal without a database migration.
+
+def from_repo_rel(rel, pathmod=os.path):
+    """OS-native spelling of a stored repo-relative path.
+
+    Accepts either separator and rejoins with `pathmod`'s. Absolute values are
+    returned untouched: the forecast writer falls back to an absolute path when
+    the versions directory sits on another drive, and re-splitting that would
+    corrupt it.
+
+    Parent references ('..') are deliberately PRESERVED rather than collapsed
+    here, so a tampered row becomes a real traversal that
+    resolve_versioned_dir's containment check can recognise and refuse — on
+    POSIX a backslash traversal used to be an inert filename that the check
+    never even saw.
+
+    A POSIX directory name may legally contain a backslash; such a name would be
+    split here. Every value this reads is written by os.path.relpath over
+    'models/versions/<version_label>', and version labels are generated as
+    'forecast_<track>_v<timestamp>', so no such name is reachable.
+    """
+    if not rel:
+        return rel
+    if pathmod.isabs(rel):
+        return rel
+    parts = [p for p in rel.replace('\\', '/').split('/') if p]
+    if not parts:
+        return rel
+    return pathmod.join(*parts)
+
+
+def resolve_versioned_dir(base_dir, archive_dir, versions_root,
+                          pathmod=os.path):
+    """Absolute artifact directory for a stored archive_dir, or None if unsafe.
+
+    Normalises the stored separator, resolves against `base_dir`, then confines
+    the result to `versions_root` so a tampered database row cannot make the app
+    read or copy files from outside the versions tree. Returning None rather
+    than raising keeps the public read path's "never break the page" contract.
+
+    `pathmod` exists so the resolver can be exercised under genuine POSIX string
+    semantics from a Windows host — the separator bug is otherwise untestable
+    there, because Windows accepts forward and back slashes interchangeably at
+    the syscall layer. Production always uses the default.
+    """
+    if not archive_dir:
+        return None
+    path = pathmod.abspath(
+        pathmod.join(base_dir, from_repo_rel(archive_dir, pathmod=pathmod)))
+    root = pathmod.abspath(versions_root)
+    try:
+        # commonpath raises on Windows when the paths are on different drives —
+        # which is itself a containment failure, so treat it as one.
+        if pathmod.commonpath([path, root]) != root:
+            return None
+    except ValueError:
+        return None
+    return path

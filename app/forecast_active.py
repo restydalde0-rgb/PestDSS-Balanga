@@ -15,6 +15,9 @@ import sqlite3
 import threading
 
 from app import DB_PATH
+# src.paths is standard-library only and does no I/O at import time, so it does
+# not compromise this module's deliberately dependency-light contract.
+from src import paths as P
 
 _lock = threading.Lock()
 _cache = {}          # crop -> {'key': (...), 'payload': {...}}
@@ -80,12 +83,13 @@ def get_active_package(crop, horizon=None):
     if not archive:
         return None
     base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    vdir = os.path.abspath(os.path.join(base, archive))
-    versions_root = os.path.abspath(os.path.join(base, 'models', 'versions'))
-    try:
-        if os.path.commonpath([vdir, versions_root]) != versions_root:
-            return None
-    except ValueError:
+    # Normalises the stored separator before resolving: archive_dir is written
+    # with the HOST's separator, so a row created on Windows would not resolve
+    # on a Linux host and this function would return None — the approved MASE
+    # panel would silently read as "no active version". See src/paths.py.
+    vdir = P.resolve_versioned_dir(
+        base, archive, os.path.join(base, 'models', 'versions'))
+    if not vdir:
         return None
     out_path = os.path.join(vdir, 'forecast_output.json')
     if not os.path.exists(out_path):

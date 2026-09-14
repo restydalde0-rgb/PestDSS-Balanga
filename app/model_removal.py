@@ -313,7 +313,11 @@ def _snapshot(track):
             "INSERT INTO model_versions "
             "(track, version_label, archive_dir, metrics_json, trained_by, "
             " active, dataset_fingerprint) VALUES (?, ?, ?, ?, ?, 0, ?)",
-            (track, label, os.path.relpath(dest, mlops.BASE_DIR),
+            # Forward slashes regardless of host — see mlops.register_version
+            # and src/paths.py: a backslash spelling does not resolve on POSIX,
+            # which would make this removal snapshot unrestorable on Linux.
+            (track, label,
+             os.path.relpath(dest, mlops.BASE_DIR).replace(os.sep, '/'),
              json.dumps({}), 'removal snapshot',
              json.dumps(mlops._current_dataset_fingerprints(track))))
         version_id = cur.lastrowid

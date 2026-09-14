@@ -339,7 +339,11 @@ def _archive_version(track, trained_by):
         "(track, version_label, archive_dir, metrics_json, trained_by, active, "
         " dataset_fingerprint) "
         "VALUES (?, ?, ?, ?, ?, 1, ?)",
-        (track, label, os.path.relpath(dest, BASE_DIR),
+        # Forward slashes regardless of host: relpath emits the host's
+        # separator, and a backslash spelling does not resolve on POSIX, so a
+        # version registered on Windows would be unrestorable after deployment
+        # to a Linux host. See src/paths.py.
+        (track, label, os.path.relpath(dest, BASE_DIR).replace(os.sep, '/'),
          json.dumps(metrics_summary), trained_by, fingerprints))
     conn.commit()
     conn.close()

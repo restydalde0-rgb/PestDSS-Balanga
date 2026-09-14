@@ -788,10 +788,32 @@ def sarima_forecast(s: pd.Series, fut: pd.DatetimeIndex) -> dict:
     The forecast is a chronological continuation beginning the month after the
     last observation (``fut``); no dates are re-anchored.
     """
-    from statsmodels.tsa.statespace.sarimax import SARIMAX
-
     if len(s) < 24:
         return {'available': False, 'source': SOURCE_NOTE}
+
+    # statsmodels is the only import on the /analytics path that can fail at
+    # IMPORT time rather than at fit time, and it is needed by this one panel
+    # alone. It used to be imported above the length guard and outside any
+    # try/except, so an unimportable statsmodels propagated out of build_all
+    # (app/routes.py:1425) and _build_executive_summary (app/routes.py:1329) —
+    # neither of which is wrapped — and returned 500 for the ENTIRE page. That
+    # took down the approved, backtested forecast comparison and its MASE
+    # figures, which are read from the database and never touch statsmodels.
+    #
+    # Caught broadly rather than as ImportError alone: a binary extension that
+    # cannot be loaded (missing wheel for the deploy environment, ABI mismatch,
+    # absent system library, a Windows binary-reputation block) surfaces as
+    # ImportError, but a missing shared object can surface as OSError.
+    try:
+        from statsmodels.tsa.statespace.sarimax import SARIMAX
+    except Exception as e:                                    # noqa: BLE001
+        return {'available': False,
+                'reason': ('The seasonal projection engine is not available on '
+                           'this server, so this panel cannot be produced. '
+                           'Every other section of this page is unaffected, '
+                           'including the approved, backtested forecast.'),
+                'error': f'{type(e).__name__}: {e}',
+                'source': SOURCE_NOTE}
 
     periods = len(fut)
     try:

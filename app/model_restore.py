@@ -69,6 +69,7 @@ from datetime import datetime
 
 from app import mlops
 from app.db import DB_PATH, log_action
+from src import paths as P
 
 # Audit actions. Title Case to match every other audit_log row and the
 # /admin/audit DISTINCT-action filter; machine-readable specifics live in the
@@ -120,23 +121,17 @@ def companion_files(track):
 def version_dir(version):
     """Absolute artifact directory for a model version row, or None if unsafe.
 
-    ``archive_dir`` is stored repo-relative (with Windows separators on this
-    deployment). It is re-resolved and confined to VERSIONS_DIR on every read so
-    a tampered database row cannot make the app copy files in from outside the
-    versions tree.
+    ``archive_dir`` is stored repo-relative, with the separator of whichever
+    host wrote the row. That spelling is normalised before resolving, so a
+    version registered on Windows can still be restored on a Linux host; the
+    resolved path is then confined to VERSIONS_DIR on every read so a tampered
+    database row cannot make the app copy files in from outside the versions
+    tree.
     """
     if not version or not version.get('archive_dir'):
         return None
-    path = os.path.abspath(os.path.join(_base_dir(), version['archive_dir']))
-    root = os.path.abspath(_versions_dir())
-    try:
-        # commonpath raises on Windows when the paths are on different drives —
-        # which is itself a containment failure, so treat it as one.
-        if os.path.commonpath([path, root]) != root:
-            return None
-    except ValueError:
-        return None
-    return path
+    return P.resolve_versioned_dir(
+        _base_dir(), version['archive_dir'], _versions_dir())
 
 
 # ── Database ──────────────────────────────────────────────────────────────────

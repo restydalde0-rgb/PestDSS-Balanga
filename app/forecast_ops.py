@@ -35,6 +35,7 @@ from datetime import datetime
 
 from app import DB_PATH
 from app.db import log_action
+from src import paths as P
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VERSIONS_DIR = os.path.join(BASE_DIR, 'models', 'versions')
@@ -185,9 +186,16 @@ def _rel_to_base(path):
     drives. That cannot happen in normal operation (VERSIONS_DIR lives under
     BASE_DIR), but a relocated versions directory must degrade to an absolute
     path rather than crashing a completed run at the registration step.
+
+    The relative result is spelled with forward slashes regardless of host.
+    relpath emits the host's separator, and a backslash spelling does not
+    resolve on POSIX — a version registered on Windows would be unreadable
+    after deployment to a Linux host. Forward slashes resolve on both. The
+    absolute fallback is left exactly as the host wrote it: it is already
+    host-specific and re-spelling it would not make it portable.
     """
     try:
-        return os.path.relpath(path, BASE_DIR)
+        return os.path.relpath(path, BASE_DIR).replace(os.sep, '/')
     except ValueError:
         return os.path.abspath(path)
 
@@ -198,19 +206,15 @@ def version_dir(version):
     archive_dir is stored repo-relative. It is re-resolved and confined to
     VERSIONS_DIR on every read so a tampered database row cannot make the app
     read outside the versions tree.
+
+    The stored separator is normalised first: rows written on Windows carry
+    backslashes, which do not resolve on a POSIX host and would blank out the
+    admin forecast sections, the artifact downloads and the activation gate.
     """
     if not version or not version.get('archive_dir'):
         return None
-    path = os.path.abspath(os.path.join(BASE_DIR, version['archive_dir']))
-    root = os.path.abspath(VERSIONS_DIR)
-    try:
-        # commonpath raises on Windows when the paths are on different drives —
-        # which is itself a containment failure, so treat it as one.
-        if os.path.commonpath([path, root]) != root:
-            return None
-    except ValueError:
-        return None
-    return path
+    return P.resolve_versioned_dir(
+        BASE_DIR, version['archive_dir'], VERSIONS_DIR)
 
 
 def artifact_path(version, filename):
