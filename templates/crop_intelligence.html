@@ -185,6 +185,103 @@
     </div>
   </div>
 
+  {#- ── Per-crop gating ─────────────────────────────────────────────────────────
+      Two independent gates per crop, applied in ONE place for all three:
+
+        (a) obs = observation[crop]. The answer strip and the Documented
+            Occurrence column are computed from the observation dataset file;
+            when it is absent there is nothing to compute, so they are omitted
+            from the response (the route filters their JSON islands too).
+
+        (b) gv = gov_visibility[crop], from routes.gov_record_visibility — the
+            official government records block and the "What to monitor" guide:
+              visible or toggle_allowed -> the block is rendered
+              toggle_allowed            -> inside #<slug>GovRef, a collapse that
+                                           is open only when `visible`, with a
+                                           "Show reference data" toggle
+              neither                   -> not rendered at all
+
+      The panel carries data-ui-persist="false": ui_common.js must never
+      remember it (or any collapse inside it) open, or opening it once in a
+      rehearsal would make it load open for the rest of that tab's session.
+
+      These rules read only visible / toggle_allowed / reason. A new hiding
+      reason (Change 7: administrator suppression) changes the resolver, not
+      this template. -#}
+  {% macro ci_gov_notice(crop, slug, gv) -%}
+  {%- if gv.reason is not none %}
+  <div class="d-flex align-items-center flex-wrap gap-2 mb-3" data-ci-gov-notice="{{ crop }}">
+    {%- if gv.reason != 'dataset_removed' %}
+    {#- Dataset absence is explained by the section subtitle above; any other
+        reason gets a plain statement until it has wording of its own. #}
+    <span class="section-sub">Official government records for {{ crop }} are not shown on this page.</span>
+    {%- endif %}
+    {%- if gv.toggle_allowed %}
+    <button class="btn btn-sm btn-outline-secondary{% if not gv.visible %} collapsed{% endif %}" type="button"
+            data-bs-toggle="collapse" data-bs-target="#{{ slug }}GovRef"
+            aria-expanded="{{ 'true' if gv.visible else 'false' }}" aria-controls="{{ slug }}GovRef">
+      <i class="bi bi-building me-1"></i>Show reference data <i class="bi bi-chevron-down ci-chevron"></i>
+    </button>
+    {%- endif %}
+  </div>
+  {%- endif %}
+  {%- endmacro %}
+
+  {% macro ci_crop_body(slug, card_class, obs, gv, strip, gov, enrich, guide) -%}
+  {%- set gov_on = gv.visible or gv.toggle_allowed %}
+  {%- set wrapped = gov_on and gv.toggle_allowed %}
+  {%- if wrapped and not obs.available %}
+  {#- Only the reference block is left, so the whole card sits inside the panel:
+      a collapsed panel must not leave an empty card behind. #}
+  <div class="collapse{% if gv.visible %} show{% endif %}" id="{{ slug }}GovRef" data-ui-persist="false">
+  <div class="{{ card_class }}">
+    <div class="card-body">
+      <div class="row g-3">
+        <div class="col-12">
+{{ gov() }}        </div>
+      </div>
+{{ guide() }}    </div>
+  </div>
+  </div>
+  {%- elif gov_on or obs.available %}
+  <div class="{{ card_class }}">
+    <div class="card-body">
+{% if obs.available %}{{ strip() }}{% endif %}
+    {%- if gov_on and obs.available and not wrapped %}
+      <div class="row g-3">
+        <div class="col-lg-7">
+{{ gov() }}        </div>
+        <div class="col-lg-5">
+{{ enrich() }}        </div>
+      </div>
+
+{{ guide() }}
+    {%- else %}
+      {%- if obs.available %}
+      <div class="row g-3">
+        <div class="col-12">
+{{ enrich() }}        </div>
+      </div>
+      {%- endif %}
+      {%- if gov_on %}
+      {%- if wrapped %}
+      <div class="collapse{% if gv.visible %} show{% endif %}" id="{{ slug }}GovRef" data-ui-persist="false">
+      {%- endif %}
+      <div class="row g-3{% if obs.available %} mt-1{% endif %}">
+        <div class="col-12">
+{{ gov() }}        </div>
+      </div>
+{{ guide() }}
+      {%- if wrapped %}
+      </div>
+      {%- endif %}
+      {%- endif %}
+    {%- endif %}
+    </div>
+  </div>
+  {%- endif %}
+  {%- endmacro %}
+
   <!-- ══════════════════════════════════════════════════════════════ -->
   <!-- SECTION 02 — RICE (emphasis: breadth of pests AND diseases)   -->
   <!-- ══════════════════════════════════════════════════════════════ -->
@@ -194,14 +291,18 @@
     <span class="ci-src ci-src-gov"><i class="bi bi-building"></i>Gov Records</span>
     <span class="ci-src ci-src-obs{% if not observation['Rice'].available %} is-off{% endif %}"><i class="bi bi-database"></i>Observation Dataset{% if not observation['Rice'].available %} · absent{% endif %}</span>
   </div>
-  {# The first half of this sentence describes the observation dataset; the
-     second half describes the government records, which are hard-coded in
-     routes.py and survive a dataset removal. Only the first half is dropped. #}
-  <div class="section-sub mb-2">{% if observation['Rice'].available %}The richest documented crop — full insect-pest <em>and</em> disease catalog, with official wet-season outbreak records.{% else %}Official wet-season outbreak records only — the Rice observation dataset {{ observation['Rice'].phrase }}, so the documented pest and disease catalog is not shown below.{% endif %}</div>
+  {# With the dataset absent this sentence is the crop's short notice: it names
+     the absence, and — only while the government records are still rendered as
+     toggleable reference data — says where they went. It must not state a
+     government figure, since the records themselves are collapsed. #}
+  <div class="section-sub mb-2">{% if observation['Rice'].available %}The richest documented crop — full insect-pest <em>and</em> disease catalog, with official wet-season outbreak records.{% else %}The Rice observation dataset {{ observation['Rice'].phrase }}, so the documented pest and disease catalog is not shown.{% if gov_visibility['Rice'].toggle_allowed %} The official wet-season outbreak records and the intervention guide are kept as reference data{% if not gov_visibility['Rice'].visible %}, hidden by default{% endif %}.{% endif %}{% endif %}</div>
+  {{ ci_gov_notice('Rice', 'rice', gov_visibility['Rice']) }}
 
-  <div class="card chart-card shadow-sm mb-4 border-start border-success border-4">
-    <div class="card-body">
-
+  {#- Verbatim markup wrapped in macros, not {% set %} captures: a macro body
+      is only evaluated when ci_crop_body() calls it, so a part it does not
+      place (e.g. government records withheld from the route) is never
+      rendered and never dereferences data that was not passed. -#}
+  {% macro rice_strip() %}
       <!-- DSS answer strip -->
       <div class="row g-2 mb-3 ci-answer-strip" data-ci-strip="Rice">
         <div class="col-6 col-lg-3"><div class="ci-ans-tile t-pest"><div class="ci-ans-l">Most Active Pest</div>
@@ -214,9 +315,9 @@
           <div class="ci-ans-v" id="ci-ans-season-rice">—</div><div class="ci-ans-s">Observation dataset</div></div></div>
       </div>
 
-      <div class="row g-3">
-        <!-- PRIMARY — Government records -->
-        <div class="col-lg-7">
+{% endmacro %}
+  {% macro rice_gov() %}
+          <!-- PRIMARY — Government records -->
           <div class="ci-primary p-3">
             <div class="d-flex justify-content-between align-items-center mb-1">
               <span class="ci-block-h"><i class="bi bi-building text-success me-1"></i>Official Outbreak Records</span>
@@ -265,10 +366,9 @@
                 {% if observation['Rice'].available %}Rice Bug is not in the ML training set — a documented gap between local field records and the model.{% else %}The Rice training dataset {{ observation['Rice'].phrase }}, so this record cannot currently be compared against it.{% endif %}</div>
             </div>
           </div>
-        </div>
-
-        <!-- ENRICHMENT — Observation intelligence -->
-        <div class="col-lg-5">
+{% endmacro %}
+  {% macro rice_enrich() %}
+          <!-- ENRICHMENT — Observation intelligence -->
           <div class="ci-enrich p-3">
             <div class="d-flex justify-content-between align-items-center mb-2">
               <span class="ci-block-h"><i class="bi bi-database text-primary me-1"></i>Documented Occurrence Intelligence</span>
@@ -287,10 +387,8 @@
               <div class="ci-ans-s mt-1">Darker = more documented occurrences. Legend max: <span id="ci-heatmap-max-rice">—</span></div>
             </div>
           </div>
-        </div>
-      </div>
-
-      <!-- What to monitor (preserved recommendations) -->
+{% endmacro %}
+  {% macro rice_guide() %}      <!-- What to monitor (preserved recommendations) -->
       <button class="btn btn-outline-success w-100 d-flex justify-content-between align-items-center mt-3 collapsed" type="button"
               data-bs-toggle="collapse" data-bs-target="#riceMgmt" aria-expanded="false">
         <span class="fw-semibold"><i class="bi bi-shield-check me-1"></i>What to monitor — Rice intervention guide</span>
@@ -324,8 +422,9 @@
             </ul></div></div></div>
         </div>
       </div>
-    </div>
-  </div>
+{% endmacro %}
+  {{ ci_crop_body('rice', 'card chart-card shadow-sm mb-4 border-start border-success border-4', observation['Rice'], gov_visibility['Rice'],
+                   rice_strip, rice_gov, rice_enrich, rice_guide) }}
 
   <!-- ══════════════════════════════════════════════════════════════ -->
   <!-- SECTION 03 — MANGO (emphasis: flowering season, hoppers, anthracnose) -->
@@ -337,12 +436,16 @@
     <span class="ci-src ci-src-obs{% if not observation['Mango'].available %} is-off{% endif %}"><i class="bi bi-database"></i>Observation Dataset{% if not observation['Mango'].available %} · absent{% endif %}</span>
   </div>
   {# Mango Hopper pressure is an official record; Anthracnose is only in the
-     observation dataset, so that clause goes when the dataset does. #}
-  <div class="section-sub mb-2">{% if observation['Mango'].available %}Dry-season flowering crop — Mango Hopper pressure peaks Nov–Feb, with Anthracnose as the key wet-season disease.{% else %}Dry-season flowering crop — Mango Hopper pressure peaks Nov–Feb in the official records. The Mango observation dataset {{ observation['Mango'].phrase }}, so the documented disease catalog is not shown below.{% endif %}</div>
+     observation dataset. With the dataset absent the sentence becomes the short
+     notice and states no government figure (see the Rice note above). #}
+  <div class="section-sub mb-2">{% if observation['Mango'].available %}Dry-season flowering crop — Mango Hopper pressure peaks Nov–Feb, with Anthracnose as the key wet-season disease.{% else %}Dry-season flowering crop. The Mango observation dataset {{ observation['Mango'].phrase }}, so the documented disease catalog is not shown.{% if gov_visibility['Mango'].toggle_allowed %} The official Mango Hopper records and the intervention guide are kept as reference data{% if not gov_visibility['Mango'].visible %}, hidden by default{% endif %}.{% endif %}{% endif %}</div>
+  {{ ci_gov_notice('Mango', 'mango', gov_visibility['Mango']) }}
 
-  <div class="card chart-card shadow-sm mb-4 border-start border-warning border-4">
-    <div class="card-body">
-
+  {#- Verbatim markup wrapped in macros, not {% set %} captures: a macro body
+      is only evaluated when ci_crop_body() calls it, so a part it does not
+      place (e.g. government records withheld from the route) is never
+      rendered and never dereferences data that was not passed. -#}
+  {% macro mango_strip() %}
       <div class="row g-2 mb-3 ci-answer-strip" data-ci-strip="Mango">
         <div class="col-6 col-lg-3"><div class="ci-ans-tile t-pest"><div class="ci-ans-l">Most Active Pest</div>
           <div class="ci-ans-v" id="ci-ans-pest-mango">—</div><div class="ci-ans-s">Observation dataset</div></div></div>
@@ -354,9 +457,9 @@
           <div class="ci-ans-v" id="ci-ans-season-mango">—</div><div class="ci-ans-s">Observation dataset</div></div></div>
       </div>
 
-      <div class="row g-3">
-        <!-- PRIMARY — Government records -->
-        <div class="col-lg-7">
+{% endmacro %}
+  {% macro mango_gov() %}
+          <!-- PRIMARY — Government records -->
           <div class="ci-primary p-3" style="border-left-color:#fd7e14;border-color:#ffe0bd;">
             <div class="d-flex justify-content-between align-items-center mb-1">
               <span class="ci-block-h"><i class="bi bi-building text-warning me-1"></i>Official Outbreak Records — Mango Hoppers</span>
@@ -385,10 +488,9 @@
               leaves, flowers and young fruit.
             </div>
           </div>
-        </div>
-
-        <!-- ENRICHMENT -->
-        <div class="col-lg-5">
+{% endmacro %}
+  {% macro mango_enrich() %}
+          <!-- ENRICHMENT -->
           <div class="ci-enrich p-3">
             <div class="d-flex justify-content-between align-items-center mb-2">
               <span class="ci-block-h"><i class="bi bi-database text-primary me-1"></i>Documented Occurrence Intelligence</span>
@@ -407,10 +509,8 @@
               <div class="ci-ans-s mt-1">Darker = more documented occurrences. Legend max: <span id="ci-heatmap-max-mango">—</span></div>
             </div>
           </div>
-        </div>
-      </div>
-
-      <button class="btn btn-outline-warning w-100 d-flex justify-content-between align-items-center mt-3 collapsed" type="button"
+{% endmacro %}
+  {% macro mango_guide() %}      <button class="btn btn-outline-warning w-100 d-flex justify-content-between align-items-center mt-3 collapsed" type="button"
               data-bs-toggle="collapse" data-bs-target="#mangoMgmt" aria-expanded="false">
         <span class="fw-semibold"><i class="bi bi-shield-check me-1"></i>What to monitor — Mango intervention guide</span>
         <i class="bi bi-chevron-down ci-chevron"></i>
@@ -443,8 +543,9 @@
             </ul></div></div></div>
         </div>
       </div>
-    </div>
-  </div>
+{% endmacro %}
+  {{ ci_crop_body('mango', 'card chart-card shadow-sm mb-4 border-start border-warning border-4', observation['Mango'], gov_visibility['Mango'],
+                   mango_strip, mango_gov, mango_enrich, mango_guide) }}
 
   <!-- ══════════════════════════════════════════════════════════════ -->
   <!-- SECTION 04 — EGGPLANT (emphasis: fruit-borer two windows + disease) -->
@@ -456,12 +557,16 @@
     <span class="ci-src ci-src-obs{% if not observation['Eggplant'].available %} is-off{% endif %}"><i class="bi bi-database"></i>Observation Dataset{% if not observation['Eggplant'].available %} · absent{% endif %}</span>
   </div>
   {# Fruit Borer is an official record; the disease catalog is the observation
-     dataset's contribution, so the second clause is conditional. #}
-  <div class="section-sub mb-2">{% if observation['Eggplant'].available %}Fruit Borer recurs in two windows a year (Jan–May, Oct–Jan); the observation dataset adds the documented disease catalog.{% else %}Fruit Borer recurs in two windows a year (Jan–May, Oct–Jan) in the official records. The Eggplant observation dataset {{ observation['Eggplant'].phrase }}, so the documented disease catalog is not shown below.{% endif %}</div>
+     dataset's contribution. With the dataset absent the sentence becomes the
+     short notice and states no government figure (see the Rice note above). #}
+  <div class="section-sub mb-2">{% if observation['Eggplant'].available %}Fruit Borer recurs in two windows a year (Jan–May, Oct–Jan); the observation dataset adds the documented disease catalog.{% else %}The Eggplant observation dataset {{ observation['Eggplant'].phrase }}, so the documented disease catalog is not shown.{% if gov_visibility['Eggplant'].toggle_allowed %} The official Fruit Borer records and the intervention guide are kept as reference data{% if not gov_visibility['Eggplant'].visible %}, hidden by default{% endif %}.{% endif %}{% endif %}</div>
+  {{ ci_gov_notice('Eggplant', 'eggplant', gov_visibility['Eggplant']) }}
 
-  <div class="card chart-card shadow-sm mb-4 border-start border-purple border-4">
-    <div class="card-body">
-
+  {#- Verbatim markup wrapped in macros, not {% set %} captures: a macro body
+      is only evaluated when ci_crop_body() calls it, so a part it does not
+      place (e.g. government records withheld from the route) is never
+      rendered and never dereferences data that was not passed. -#}
+  {% macro eggplant_strip() %}
       <div class="row g-2 mb-3 ci-answer-strip" data-ci-strip="Eggplant">
         <div class="col-6 col-lg-3"><div class="ci-ans-tile t-pest"><div class="ci-ans-l">Most Active Pest</div>
           <div class="ci-ans-v" id="ci-ans-pest-eggplant">—</div><div class="ci-ans-s">Observation dataset</div></div></div>
@@ -473,9 +578,9 @@
           <div class="ci-ans-v" id="ci-ans-season-eggplant">—</div><div class="ci-ans-s">Observation dataset</div></div></div>
       </div>
 
-      <div class="row g-3">
-        <!-- PRIMARY — Government records -->
-        <div class="col-lg-7">
+{% endmacro %}
+  {% macro eggplant_gov() %}
+          <!-- PRIMARY — Government records -->
           <div class="ci-primary p-3" style="border-left-color:#6f42c1;border-color:#e0d4f5;">
             <div class="d-flex justify-content-between align-items-center mb-1">
               <span class="ci-block-h"><i class="bi bi-building text-purple me-1"></i>Official Outbreak Records — Fruit Borer</span>
@@ -507,10 +612,9 @@
               <strong>October–January</strong>.
             </div>
           </div>
-        </div>
-
-        <!-- ENRICHMENT -->
-        <div class="col-lg-5">
+{% endmacro %}
+  {% macro eggplant_enrich() %}
+          <!-- ENRICHMENT -->
           <div class="ci-enrich p-3">
             <div class="d-flex justify-content-between align-items-center mb-2">
               <span class="ci-block-h"><i class="bi bi-database text-primary me-1"></i>Documented Occurrence Intelligence</span>
@@ -529,10 +633,8 @@
               <div class="ci-ans-s mt-1">Darker = more documented occurrences. Legend max: <span id="ci-heatmap-max-eggplant">—</span></div>
             </div>
           </div>
-        </div>
-      </div>
-
-      <button class="btn btn-outline-success w-100 d-flex justify-content-between align-items-center mt-3 collapsed" type="button"
+{% endmacro %}
+  {% macro eggplant_guide() %}      <button class="btn btn-outline-success w-100 d-flex justify-content-between align-items-center mt-3 collapsed" type="button"
               data-bs-toggle="collapse" data-bs-target="#eggplantMgmt" aria-expanded="false">
         <span class="fw-semibold"><i class="bi bi-shield-check me-1"></i>What to monitor — Eggplant intervention guide</span>
         <i class="bi bi-chevron-down ci-chevron"></i>
@@ -565,8 +667,9 @@
             </ul></div></div></div>
         </div>
       </div>
-    </div>
-  </div>
+{% endmacro %}
+  {{ ci_crop_body('eggplant', 'card chart-card shadow-sm mb-4 border-start border-purple border-4', observation['Eggplant'], gov_visibility['Eggplant'],
+                   eggplant_strip, eggplant_gov, eggplant_enrich, eggplant_guide) }}
 
   <!-- ══════════════════════════════════════════════════════════════ -->
   <!-- SECTION 05 — DATA TRANSPARENCY & SCOPE                        -->

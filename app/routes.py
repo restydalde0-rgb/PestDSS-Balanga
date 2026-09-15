@@ -608,6 +608,68 @@ def _observation_availability() -> dict:
     return out
 
 
+#: Every reason Crop Intelligence may hide a crop's official government records.
+#: Change 7 (administrator suppression) appends 'suppressed'. Nothing that READS
+#: the resolver's answer depends on this list: the template branches on
+#: `visible` / `toggle_allowed`, and a reason it has no wording for still gets a
+#: generic notice.
+GOV_HIDE_REASONS = ('dataset_removed',)
+
+
+def _gov_shown() -> dict:
+    """The resolver's answer for a crop whose records are shown normally."""
+    return {'visible': True, 'reason': None, 'toggle_allowed': False}
+
+
+def gov_record_visibility(show_reference=False, *, observation=None) -> dict:
+    """Should each crop's government records block be shown on Crop Intelligence?
+
+    The SINGLE source of truth for that question. Called once per request by
+    the route, and read by the template's per-crop layout macro; nothing else
+    decides it.
+
+    Returns ``{crop: {'visible', 'reason', 'toggle_allowed'}}`` for every crop in
+    CROP_TYPES, in that order:
+
+      * visible         render the block open (True) or collapsed (False)
+      * reason          None when nothing is hidden, else one of GOV_HIDE_REASONS
+      * toggle_allowed  whether the reader may reveal a hidden block. False with
+                        visible=False means the block is not sent at all.
+
+    ``show_reference`` is the reveal request for toggleable hiding; the route
+    passes False, so hidden-by-default is the only server-rendered state.
+    ``observation`` is the route's ``_observation_availability()`` result, passed
+    in so the analysis gate and this gate read ONE probe per request (the probe
+    hashes every dataset file). Omitted, the resolver probes for itself.
+
+    Inputs today — dataset absence only, deliberate or not:
+        dataset present  -> visible=True,           reason=None,              toggle_allowed=False
+        dataset absent   -> visible=show_reference, reason='dataset_removed', toggle_allowed=True
+
+    Change 7 adds a suppression input HERE (suppressed -> visible=False,
+    reason='suppressed', toggle_allowed=False, overriding the above) and may add
+    keys; it must not change this signature or remove these three keys.
+
+    Fails open: if the probe raises, every crop reads as shown — the same
+    "unknown degrades to normal" rule as _model_removal_states below.
+    """
+    try:
+        if observation is None:
+            observation = _observation_availability()
+        out = {}
+        for crop in CROP_TYPES:
+            state = observation.get(crop) or {}
+            if state.get('available', True):
+                out[crop] = _gov_shown()
+            else:
+                out[crop] = {'visible': bool(show_reference),
+                             'reason': 'dataset_removed',
+                             'toggle_allowed': True}
+        return out
+    except Exception:                                           # noqa: BLE001
+        return {crop: _gov_shown() for crop in CROP_TYPES}
+
+
 def _model_removal_states() -> dict:
     """``{track: describe(track)}`` for the public pages, never raising.
 
@@ -1736,10 +1798,6 @@ def dashboard():
         barangay_risk=barangay_risk,
         barangay_risk_sorted=barangay_risk_sorted,
         total_barangays=len(barangay_scope),
-        outbreak_records_json=json.dumps({
-            k: {**v, 'records': v['records']}
-            for k, v in OUTBREAK_RECORDS.items()
-        }),
         # Which model tracks are deployed. The metric table and the feature-
         # importance panel are both built from the per-track metric reports, so
         # when a track is removed their rows simply stop existing. Without this
@@ -1770,17 +1828,40 @@ def crop_intelligence():
     descriptive reuse of data the DSS already holds, with provenance disclosed in
     the page via per-visualization source badges."""
     outbreak_summary = _build_outbreak_summary()
+    # ONE presence probe per request, read by both per-crop gates: the analysis
+    # content below (answer strip, occurrence column, their JSON islands) and
+    # the government-records resolver. Probing twice could let the two gates
+    # disagree about the same file, and the probe hashes every dataset.
     observation = _observation_availability()
+    gov_visibility = gov_record_visibility(False, observation=observation)
+    present = {c for c, v in observation.items() if v['available']}
+    # NEW containers only. OUTBREAK_RECORDS and the analytics caches are shared
+    # by every request in the process; filtering them in place would hide data
+    # from every later visitor until a restart.
+    rendered = {c for c, v in gov_visibility.items()
+                if v['visible'] or v['toggle_allowed']}
+    outbreak_records = {k: v for k, v in OUTBREAK_RECORDS.items()
+                        if v['crop'] in rendered}
+    crop_records = [r for r in analytics.build_crop_records()
+                    if r.get('crop') in present]
+    crop_provenance = {c: v for c, v in analytics.crop_provenance().items()
+                       if c not in observation or c in present}
     return render_template(
         'crop_intelligence.html',
-        outbreak_records=OUTBREAK_RECORDS,
+        # Only crops whose block is rendered at all (shown or toggleable). A
+        # block the resolver withholds is not in the page source either.
+        outbreak_records=outbreak_records,
         outbreak_summary=outbreak_summary,
         pagasa_monthly=PAGASA_MONTHLY,
         # Raw objects serialised in-template via Jinja's autoescape-safe `| tojson`
         # (JSON data-islands) so the executable <script> stays pure JS.
-        crop_records=analytics.build_crop_records(),   # documented observation layer
-        crop_provenance=analytics.crop_provenance(),   # per-crop real/synth/total + years
+        # Both are limited to crops whose dataset is present: the analysis
+        # content they feed is omitted from the response for an absent crop.
+        crop_records=crop_records,                     # documented observation layer
+        crop_provenance=crop_provenance,               # per-crop real/synth/total + years
         crop_outbreaks=crop_outbreaks(),               # Crop → {Pest:[...], Disease:[...]}
+        # Per-crop government-records visibility (gov_record_visibility).
+        gov_visibility=gov_visibility,
         pagasa_chart_data=_build_pagasa_chart_data(),
         # Which observation datasets still exist. Drives both the Jinja prose
         # and (via a JSON island) the client-side tiles, so the sentences and

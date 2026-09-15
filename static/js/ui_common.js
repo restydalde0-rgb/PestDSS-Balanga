@@ -3,7 +3,8 @@
  * Loaded once from base.html on every page. Adds NO data fetching and changes
  * NO page logic. Three concerns:
  *   1. Remember expand/collapse state per-session (so a page reopens the way
- *      the user left it while they stay in the session).
+ *      the user left it while they stay in the session) — except collapses
+ *      inside a data-ui-persist="false" region, which always load as rendered.
  *   2. Resize Chart.js canvases when a collapsed section is first expanded
  *      (charts rendered inside a hidden container otherwise size to 0 width).
  *   3. Initialise Bootstrap tooltips for any [data-bs-toggle="tooltip"].
@@ -13,6 +14,17 @@
 
   /* ---- 1. Per-session collapse memory ------------------------------------ */
   var STORE_KEY = 'p8-collapse:' + location.pathname;
+
+  /* Opt-out: a collapse marked data-ui-persist="false" — or nested anywhere
+   * inside one — is never remembered and never restored. Used where "closed on
+   * every load" is the point (Crop Intelligence's hidden reference panels):
+   * opening one once, e.g. in a rehearsal, must not make it load open for the
+   * rest of that tab's session. Descendants are covered because Bootstrap's
+   * collapse events bubble, so a table or guide inside the panel would
+   * otherwise be remembered on its own. */
+  function noPersist(el) {
+    return !!(el && el.closest && el.closest('[data-ui-persist="false"]'));
+  }
 
   function loadState() {
     try { return JSON.parse(sessionStorage.getItem(STORE_KEY) || '{}'); }
@@ -28,9 +40,13 @@
 
   function applySavedState() {
     var state = loadState();
+    var purged = false;
     Object.keys(state).forEach(function (id) {
       var el = document.getElementById(id);
       if (!el || !el.classList.contains('collapse')) return;
+      // Ignore AND forget a key saved before the element opted out (or saved
+      // on a visit where it sat outside an opted-out panel).
+      if (noPersist(el)) { delete state[id]; purged = true; return; }
       var toggle = document.querySelector('[data-bs-target="#' + esc(id) + '"]');
       if (state[id]) {
         el.classList.add('show');
@@ -40,12 +56,15 @@
         if (toggle) { toggle.setAttribute('aria-expanded', 'false'); toggle.classList.add('collapsed'); }
       }
     });
+    if (purged) saveState(state);
   }
 
   document.addEventListener('shown.bs.collapse', function (e) {
+    if (noPersist(e.target)) return;
     if (e.target && e.target.id) { var s = loadState(); s[e.target.id] = true; saveState(s); }
   });
   document.addEventListener('hidden.bs.collapse', function (e) {
+    if (noPersist(e.target)) return;
     if (e.target && e.target.id) { var s = loadState(); s[e.target.id] = false; saveState(s); }
   });
 
