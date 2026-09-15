@@ -142,7 +142,9 @@ class Browser:
         self._id = 0
         try:
             port = self._wait_for_port(start_timeout)
-            self.ws = _WebSocket(self._page_ws_url(port, start_timeout))
+            # Generous: a command issued while the server renders a heavy page
+            # must not trip the socket timeout.
+            self.ws = _WebSocket(self._page_ws_url(port, start_timeout), timeout=120)
             self.call('Page.enable')
             self.call('Runtime.enable')
         except BaseException:
