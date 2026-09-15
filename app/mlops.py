@@ -12,13 +12,13 @@ import os
 import shutil
 import sqlite3
 import subprocess
-import sys
 import threading
 import time
 from datetime import datetime
 
 from app.db import DB_PATH, log_action
 
+from src import interpreter
 from src import paths as P
 
 BASE_DIR    = os.path.dirname(os.path.dirname(__file__))
@@ -688,6 +688,13 @@ def start_task(task, username):
     """Launch a task in a background subprocess. Returns (ok, message)."""
     if task not in TASKS:
         return False, 'Unknown task.'
+    # Resolve the interpreter BEFORE any state changes: an unresolvable one
+    # must be refused here, not discovered after the job is marked running
+    # and the rollback snapshot taken. See src/interpreter.py for why this is
+    # not simply sys.executable.
+    python = interpreter.resolve()
+    if python.path is None:
+        return False, interpreter.UNRESOLVED_MESSAGE
     start_ts = time.time()
     with _lock:
         if _job['running']:
@@ -737,7 +744,7 @@ def start_task(task, username):
         try:
             with open(log_path, 'w', encoding='utf-8') as logf:
                 proc = subprocess.Popen(
-                    [sys.executable, '-u', RUNNER, task],
+                    [python.path, '-u', RUNNER, task],
                     cwd=BASE_DIR, stdout=logf, stderr=subprocess.STDOUT)
                 rc = proc.wait()
             if rc != 0:

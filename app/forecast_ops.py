@@ -28,13 +28,13 @@ import os
 import shutil
 import sqlite3
 import subprocess
-import sys
 import threading
 import time
 from datetime import datetime
 
 from app import DB_PATH
 from app.db import log_action
+from src import interpreter
 from src import paths as P
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -389,6 +389,13 @@ def start_backtest(track, username, cfg=None, composition='all',
     if conflict:
         return False, conflict
 
+    # Resolved before the job is claimed and its directories are created, so
+    # an unresolvable interpreter leaves nothing behind. Same helper as
+    # mlops.start_task -- see src/interpreter.py.
+    python = interpreter.resolve()
+    if python.path is None:
+        return False, interpreter.UNRESOLVED_MESSAGE
+
     with _lock:
         if _job['running']:
             return False, (f'A forecast run for {_job["label"]} is still in '
@@ -413,7 +420,7 @@ def start_backtest(track, username, cfg=None, composition='all',
                         f'composition={composition}'),
                username=username)
 
-    args = [sys.executable, '-u', RUNNER, track, out_dir,
+    args = [python.path, '-u', RUNNER, track, out_dir,
             '--composition', composition,
             '--min-train', str(clean_cfg['min_train']),
             '--horizon', str(clean_cfg['horizon']),

@@ -29,6 +29,7 @@ from app import datasets as ds
 from app import mlops
 from app.db import DB_PATH, get_db
 from app.eda_analysis import _py, MONTH_ABBR
+from src import interpreter
 from src import paths as P
 
 BASE_DIR = mlops.BASE_DIR
@@ -345,6 +346,30 @@ def _s3_integrity():
 
 # ── Section 4 — System Diagnostics ───────────────────────────────────────────
 
+_INTERPRETER_SOURCE_NOTE = {
+    interpreter.SOURCE_ENVIRONMENT: 'set by PESTDSS_PYTHON',
+    interpreter.SOURCE_EXECUTABLE: 'the interpreter running the app (sys.executable)',
+    interpreter.SOURCE_DERIVED: ('derived from this Python build — the web server '
+                                 'is not itself a Python interpreter'),
+    interpreter.SOURCE_PATH: 'found on PATH',
+}
+
+
+def _interpreter_check(resolution=None):
+    """Which interpreter Train and Fit & Backtest would launch, and how it was
+    found. Read-only: resolves exactly as the launchers do but runs nothing.
+    Mirrors the Configuration check's PESTDSS_SECRET_KEY_SOURCE reporting, and
+    shows a basename only, like every other detail on this page."""
+    r = interpreter.resolve() if resolution is None else resolution
+    if r.path is None:
+        return _check('Task interpreter', False,
+                      'none found — Train and Fit & Backtest cannot start; '
+                      'set PESTDSS_PYTHON')
+    return _check('Task interpreter', True,
+                  f'{os.path.basename(r.path)} · '
+                  f'{_INTERPRETER_SOURCE_NOTE.get(r.source, r.source)}')
+
+
 def _s4_diagnostics():
     checks = []
     # Models present + non-empty (NOT loaded/executed)
@@ -366,6 +391,8 @@ def _s4_diagnostics():
     # Prediction pipeline present (files only — no run)
     pipe_ok = _exists('src', 'predict.py') and _exists('src', 'predict_crops.py') and not missing
     checks.append(_check('Prediction pipeline', pipe_ok, 'predict.py + predict_crops.py + models present (not run)'))
+    # Background-task interpreter (resolved, never launched)
+    checks.append(_interpreter_check())
     # Training outputs
     checks.append(_check('Training outputs', _exists('models', 'evaluation_results.json') and _exists('models', 'crop_models_report.json'),
                          'evaluation reports present'))
