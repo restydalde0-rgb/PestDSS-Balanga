@@ -105,30 +105,6 @@ document.addEventListener('DOMContentLoaded', () => {
         { label: 'Script finished', re: FINISH_RE },
       ],
     },
-    preprocess: {
-      pre: [
-        { label: 'Reading raw pest dataset', re: /Reading raw pest dataset/ },
-        { label: 'Reading raw weather dataset', re: /Reading raw weather dataset/ },
-        { label: 'Cleaning missing values', re: /Cleaning pest records/ },
-        { label: 'Aggregating weather records', re: /Aggregating weather/ },
-        { label: 'Merging pest & weather datasets', re: /Merging pest and weather/ },
-        { label: 'Saving merged_data.csv', re: /\[Preprocessing\] Saved ->/ },
-      ],
-      post: [{ label: 'Script finished', re: FINISH_RE }],
-    },
-    features: {
-      pre: [
-        { label: 'Loading merged dataset', re: /Loading merged dataset|\[AdminTask\] Using existing/ },
-        { label: 'Creating temperature range feature', re: /Creating temperature range/ },
-        { label: 'Creating humidity risk feature', re: /Creating humidity risk/ },
-        { label: 'Creating season indicator', re: /Creating season indicator/ },
-        { label: 'Deriving severity labels', re: /Deriving severity labels/ },
-        { label: 'Encoding growth stage', re: /Encoding growth stage/ },
-        { label: 'Encoding pest labels', re: /Encoding pest labels/ },
-        { label: 'Saving features.csv', re: /\[Feature Engineering\] Saved ->/ },
-      ],
-      post: [{ label: 'Script finished', re: FINISH_RE }],
-    },
     train_rice: {
       pre: [
         { label: 'Loading Rice dataset', re: /\[Train\] Dataset:/ },
@@ -548,8 +524,6 @@ document.addEventListener('DOMContentLoaded', () => {
     if (lr.backup_dir) summary.appendChild(chip('bi-safe', 'Pre-run Backup', lr.backup_dir));
 
     if (task === 'eda') renderEda(res, body);
-    else if (task === 'preprocess') renderPreprocess(res, body, summary);
-    else if (task === 'features') renderFeatures(res, body, summary);
     else if (task === 'train_rice' || task === 'evaluate') renderRiceReport(task, res, body, summary);
     else if (task === 'train_crops') renderCropsReport(res, body);
 
@@ -602,71 +576,6 @@ document.addEventListener('DOMContentLoaded', () => {
       body.appendChild(btns);
       body.appendChild(h('p', 'text-muted small mt-2 mb-0',
         `EDA_REPORT.md · ${res.report.size_kb} KB · updated ${res.report.modified}`));
-    }
-  }
-
-  // ---- Preprocessing / Feature engineering ----
-
-  function fileCard(title, info) {
-    const card = h('div', 'card border-success-subtle mb-3');
-    const bd = h('div', 'card-body py-3 d-flex align-items-center gap-3');
-    bd.appendChild(h('i', 'bi bi-check-circle-fill text-success fs-3'));
-    const div = h('div');
-    div.appendChild(h('div', 'fw-bold', title));
-    if (info) {
-      div.appendChild(h('div', 'text-muted small',
-        `${info.size_kb} KB · saved ${info.modified}`));
-    }
-    bd.appendChild(div);
-    card.appendChild(bd);
-    return card;
-  }
-
-  function statFlow(items) {
-    const wrap = h('div', 'd-flex flex-wrap align-items-center gap-2 mb-3');
-    items.forEach(([label, value], i) => {
-      if (i > 0) wrap.appendChild(h('i', 'bi bi-arrow-right text-muted'));
-      const box = h('div', 'ml-stat text-center');
-      box.appendChild(h('div', 'fs-4 fw-bold text-success', String(value)));
-      box.appendChild(h('div', 'text-muted small', label));
-      wrap.appendChild(box);
-    });
-    return wrap;
-  }
-
-  function renderPreprocess(res, body, summary) {
-    if (res.raw_weather_rows !== null && res.raw_weather_rows !== undefined) {
-      summary.appendChild(chip('bi-cloud-sun', 'Weather rows read', res.raw_weather_rows));
-    }
-    body.appendChild(statFlow([
-      ['Raw Pest Records', res.raw_pest_rows ?? '—'],
-      ['Processed Records', res.rows ?? '—'],
-      ['Rows Removed', res.rows_removed ?? '—'],
-    ]));
-    body.appendChild(fileCard(res.output_file, res.file));
-  }
-
-  function renderFeatures(res, body, summary) {
-    summary.appendChild(chip('bi-grid-3x3', 'Rows', res.rows ?? '—'));
-    summary.appendChild(chip('bi-layout-three-columns', 'Columns', res.columns ?? '—'));
-    if ((res.new_features || []).length) {
-      const head = h('h6', 'fw-bold mb-2', `New Features Created (${res.new_features.length})`);
-      body.appendChild(head);
-      const wrap = h('div', 'd-flex flex-wrap gap-2 mb-3');
-      res.new_features.forEach((f) => {
-        wrap.appendChild(h('span',
-          'badge bg-success-subtle text-success border border-success', f));
-      });
-      body.appendChild(wrap);
-    }
-    body.appendChild(fileCard(res.output_file, res.file));
-    if ((res.artifacts || []).length) {
-      body.appendChild(h('h6', 'fw-bold mb-2', 'Encoder Artifacts Updated'));
-      const ul = h('ul', 'small text-muted mb-0');
-      res.artifacts.forEach((a) => {
-        ul.appendChild(h('li', null, `models/${a.name} · ${a.size_kb} KB · ${a.modified}`));
-      });
-      body.appendChild(ul);
     }
   }
 

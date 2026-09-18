@@ -1098,12 +1098,20 @@ def backups_restore():
 
 # ============================================================= ML Management
 
-# DISPLAY GROUPING ONLY — the execution catalog (mlops.TASKS) is unchanged.
+# DISPLAY GROUPING ONLY — these keys must exist in mlops.TASKS.
 # Everyday model management is the two training tracks, which the Model Training
-# card already owns; these four are the individual CRISP-DM pipeline steps, shown
-# in a collapsed "Advanced / Developer Tools" section so nobody mistakes them for
+# card already owns; these two are read-only/re-derive steps, shown in a
+# collapsed "Advanced / Developer Tools" section so nobody mistakes them for
 # steps that a normal retrain requires. The order here IS the render order.
-_ML_ADVANCED_TASKS = ('eda', 'preprocess', 'features', 'evaluate')
+#
+# 'preprocess' and 'features' used to be listed here. Both were removed: feature
+# engineering already runs automatically on every import (app.dataset_validation
+# .prepare -> feature_engineering.derive_features) and training reads that output
+# directly, so the 'features' button only ever REBUILT the Rice dataset from the
+# unrelated data/processed/merged_data.csv and destroyed whatever had been
+# imported. 'preprocess' produced that same merged file, which nothing in the
+# application reads any more. Neither must come back.
+_ML_ADVANCED_TASKS = ('eda', 'evaluate')
 
 # Tracks whose algorithm names the page resolves live. NOTE: 'crops' is a
 # TRAINING track, not a model track — track_algorithms() only knows

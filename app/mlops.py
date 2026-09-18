@@ -28,8 +28,6 @@ ML_LOG_DIR  = os.path.join(BASE_DIR, 'logs', 'ml')
 RUNNER      = os.path.join(BASE_DIR, 'scripts', 'run_admin_task.py')
 EDA_DIR     = os.path.join(BASE_DIR, 'eda_output')
 EDA_REPORT  = os.path.join(BASE_DIR, 'EDA_REPORT.md')
-PROCESSED_DIR = os.path.join(BASE_DIR, 'data', 'processed')
-RAW_DIR       = os.path.join(BASE_DIR, 'data', 'raw')
 ML_RUN_BACKUP_DIR = os.path.join(BASE_DIR, 'backups', 'ml_runs')
 
 # Which managed datasets each model track is trained from (drives the
@@ -70,26 +68,6 @@ TASKS = {
         'warning': None,
         'train_track': None,
     },
-    'preprocess': {
-        'label': 'Run Data Preprocessing',
-        'script': 'src/data_preprocessing.py',
-        'icon': 'bi-funnel',
-        'description': 'Rebuilds data/processed/merged_data.csv from the raw source files.',
-        'warning': None,
-        'train_track': None,
-    },
-    'features': {
-        'label': 'Run Feature Engineering',
-        'script': 'src/feature_engineering.py',
-        'icon': 'bi-diagram-3',
-        'description': 'Rebuilds data/processed/features.csv (the Rice training dataset) '
-                       'from the merged data, plus the encoder artifacts.',
-        'warning': 'This OVERWRITES the Rice Training Dataset — any records added or '
-                   'edited manually in Dataset Management will be replaced by the '
-                   'regenerated file. A dataset backup is created first.',
-        'train_track': None,
-        'rebuilds_dataset': 'rice',
-    },
     'train_rice': {
         'label': 'Train Rice Model (Decision Tree + Random Forest)',
         'script': 'src/train_model.py + src/evaluate_model.py',
@@ -128,11 +106,6 @@ TASKS = {
 # post-run output verification that gates the "Success" status.
 TASK_OUTPUTS = {
     'eda':        ['eda_output/*.png', 'EDA_REPORT.md'],
-    'preprocess': [P.repo_rel(P.MERGED_CSV)],
-    'features':   [P.repo_rel(P.rice_table()),
-                   'models/severity_thresholds.pkl',
-                   'models/pest_label_map.pkl',
-                   'models/pest_categories.pkl'],
     # training_ranges.json is listed for BOTH training tracks and belongs to
     # NEITHER of them. It is one document covering Rice, Mango and Eggplant, and
     # build_training_ranges.run() rewrites the whole thing from whichever crop
@@ -620,15 +593,6 @@ def _verify_outputs(task, start_ts):
         facts['Charts generated'] = len(pngs)
         if os.path.isfile(EDA_REPORT) and os.path.getmtime(EDA_REPORT) >= slack:
             facts['Report generated'] = 'EDA_REPORT.md'
-    elif task in ('preprocess', 'features'):
-        target = P.MERGED_CSV if task == 'preprocess' else P.rice_table()
-        rows, cols = _csv_shape(target)
-        if rows is not None and rows > 0:
-            facts['Output file'] = P.repo_rel(target)
-            facts['Rows'] = rows
-            facts['Columns'] = cols
-        else:
-            problems.append(f'{os.path.basename(target)} is empty or unreadable')
     elif task in ('train_rice', 'evaluate'):
         report = _load_json('evaluation_results.json')
         if report.get('pest_model', {}).get('accuracy') is None:
@@ -819,14 +783,6 @@ def _file_info(path):
     }
 
 
-def _csv_columns(path):
-    try:
-        with open(path, 'r', encoding='utf-8', errors='replace') as f:
-            return [c.strip() for c in f.readline().rstrip('\n').split(',')]
-    except OSError:
-        return []
-
-
 def _rice_labels():
     """Class labels for the Rice confusion matrices (from the encoder the
     pipeline itself saved)."""
@@ -864,36 +820,6 @@ def task_results(task):
             charts.append(_file_info(path))
         out['charts'] = charts
         out['report'] = _file_info(EDA_REPORT)
-
-    elif task == 'preprocess':
-        merged = os.path.join(PROCESSED_DIR, 'merged_data.csv')
-        raw_rows, _ = _csv_shape(os.path.join(RAW_DIR, 'pest_data.csv'))
-        weather_rows, _ = _csv_shape(os.path.join(RAW_DIR, 'weather_data.csv'))
-        rows, cols = _csv_shape(merged)
-        out['raw_pest_rows'] = raw_rows
-        out['raw_weather_rows'] = weather_rows
-        out['rows'] = rows
-        out['columns'] = cols
-        out['rows_removed'] = (raw_rows - rows
-                               if raw_rows is not None and rows is not None
-                               else None)
-        out['output_file'] = P.repo_rel(P.MERGED_CSV)
-        out['file'] = _file_info(merged)
-
-    elif task == 'features':
-        feats = P.rice_table()
-        rows, cols = _csv_shape(feats)
-        feat_cols = _csv_columns(feats)
-        merged_cols = _csv_columns(P.MERGED_CSV)
-        out['rows'] = rows
-        out['columns'] = cols
-        out['new_features'] = [c for c in feat_cols if c not in merged_cols]
-        out['output_file'] = P.repo_rel(feats)
-        out['file'] = _file_info(feats)
-        out['artifacts'] = [i for i in (
-            _file_info(os.path.join(MODELS_DIR, n))
-            for n in ('severity_thresholds.pkl', 'pest_label_map.pkl',
-                      'pest_categories.pkl')) if i]
 
     elif task in ('train_rice', 'evaluate'):
         out['report'] = _load_json('evaluation_results.json')

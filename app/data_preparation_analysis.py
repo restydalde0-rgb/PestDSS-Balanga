@@ -156,7 +156,7 @@ def _s2_pipeline(key, df, state):
         return None
 
     summary = state.get('summary', {}) if state else {}
-    prep_mod = ('feature_engineering.run_feature_engineering (+ dataset_validation.prepare)'
+    prep_mod = ('dataset_validation.prepare → feature_engineering.derive_features'
                 if key == 'rice' else
                 'dataset_validation.prepare' if not is_weather else
                 'dataset_validation.prepare (identity — already final)')
@@ -763,10 +763,10 @@ def _s15_lineage(key, meta, state, s1):
     upstream = None
     if key == 'rice':
         upstream = {
-            'label': 'Rice full-rebuild pipeline (ML Management tasks)',
+            'label': 'Rice original construction lineage (offline scripts, not an in-app action)',
             'chain': ['pest_data.csv + weather_data.csv', 'merged_data.csv (data_preprocessing)',
                       'features.csv (feature_engineering)'],
-            'note': 'This is the deeper raw→prepared lineage when the whole Rice pipeline is rebuilt; Dataset Management Prepare operates on the uploaded contract-shaped file.'}
+            'note': 'Historical provenance only — how the Rice table was first built, by run_pipeline.py from the command line. There is no in-app button for it: the ML Management tasks that rebuilt this chain were removed because they regenerated features.csv from merged_data.csv and destroyed whatever had been imported. The live Rice table is maintained by Dataset Management, which re-derives every engineered column on import.'}
     elif key in ('mango', 'eggplant'):
         upstream = {
             'label': f'{dv.CROP_OF.get(key)} build pipeline',

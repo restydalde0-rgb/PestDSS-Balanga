@@ -88,8 +88,9 @@ def load_features() -> pd.DataFrame:
         # Surfaced in the ML Management console, so it names in-system actions.
         raise FileNotFoundError(
             f"The prepared Rice dataset is unavailable ({path} is missing). "
-            "Import it from Admin -> Dataset Management, or rebuild it with "
-            "Admin -> ML Management -> Run Feature Engineering."
+            "Import it from Admin -> Dataset Management, or restore its last "
+            "snapshot there. Importing re-derives every engineered column "
+            "automatically, so no separate preparation step is needed."
         )
     return pd.read_csv(path)
 

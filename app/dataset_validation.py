@@ -3,9 +3,10 @@
 This module owns the *value-level* rules for the managed datasets. It reuses the
 project's existing feature logic and NEVER duplicates a transform:
 
-  * ``feature_engineering``  — shared classifiers + the Rice feature pipeline
-    (``run_feature_engineering`` regenerates ``features.csv`` and the encoder
-    artifacts, exactly as the CRISP-DM pipeline does).
+  * ``feature_engineering``  — the shared classifiers and ``derive_features``,
+    the PURE half of the Rice feature pipeline: identical transforms, but it
+    writes no file and no model artifact (see the SELF_PERSISTS note below for
+    why preparing a dataset must never touch the deployed encoder artifacts).
   * ``build_crop_datasets``  — the per-crop growth-stage encodings
     (``MANGO_STAGES`` / ``EGGPLANT_STAGES``).
   * ``pest_taxonomy``        — the canonical Crop -> {Pest, Disease} vocabulary.

@@ -277,9 +277,14 @@ def run_feature_engineering(df: pd.DataFrame) -> pd.DataFrame:
     Saves features.csv and all encoder artifacts to disk.
     Returns the fully-featured DataFrame.
 
-    This is the MODELLING-pipeline entry point (run_pipeline.py and the
-    ML Management "Run Feature Engineering" task) and it deliberately persists
-    the encoder artifacts. Dataset Management calls derive_features() instead.
+    This is the MODELLING-pipeline entry point for run_pipeline.py, the
+    command-line CRISP-DM orchestrator, and it deliberately persists the encoder
+    artifacts. It has NO in-app caller: the ML Management "Run Feature
+    Engineering" task was removed because it rebuilt features.csv — which IS the
+    managed Rice dataset — from the unrelated merged_data.csv, destroying
+    whatever an administrator had imported. Dataset Management calls the pure
+    derive_features() instead, and training writes the encoder artifacts
+    alongside the model they belong to (src/train_model.run_training).
     """
     print(f"[Feature Engineering] Loading merged dataset ({len(df)} rows)")
     print("[Feature Engineering] Creating temperature range feature")
