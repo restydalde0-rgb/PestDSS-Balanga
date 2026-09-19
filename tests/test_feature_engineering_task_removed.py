@@ -47,7 +47,13 @@ REMOVED_TASKS = ('features', 'preprocess')
 
 #: Exactly the tasks that may exist. Adding one here is a deliberate decision;
 #: 'features' or 'preprocess' reappearing is the regression this file guards.
-EXPECTED_TASKS = frozenset({'eda', 'train_rice', 'train_crops', 'evaluate'})
+#:
+#: Phase 2 replaced the combined 'train_crops' task with independent
+#: 'train_mango' and 'train_eggplant' ones. That is a genuine change to the
+#: catalog, not a weakening of this guard: the set is still exact, and this file
+#: still fails loudly if either removed task comes back.
+EXPECTED_TASKS = frozenset({'eda', 'train_rice', 'train_mango', 'train_eggplant',
+                            'evaluate'})
 
 #: Directories whose source text must not advertise the removed buttons.
 SCAN_DIRS = ('app', 'src', 'scripts', 'templates', 'static/js')

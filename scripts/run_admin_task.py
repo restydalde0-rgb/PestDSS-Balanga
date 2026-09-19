@@ -11,10 +11,11 @@ Usage:
   python scripts/run_admin_task.py <task>
 
 Tasks:
-  eda          -> eda.main()                       (read-only report/plots)
-  train_rice   -> train_model.run_training() + evaluate_model.run_evaluation()
-  train_crops  -> train_crop_rf.run()              (Mango + Eggplant together)
-  evaluate     -> evaluate_model.run_evaluation()
+  eda            -> eda.main()                     (read-only report/plots)
+  train_rice     -> train_model.run_training() + evaluate_model.run_evaluation()
+  train_mango    -> train_crop_rf.run('mango')
+  train_eggplant -> train_crop_rf.run('eggplant')
+  evaluate       -> evaluate_model.run_evaluation()
 """
 import os
 import sys
@@ -23,7 +24,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, 'src'))
 
-TASKS = ('eda', 'train_rice', 'train_crops', 'evaluate')
+TASKS = ('eda', 'train_rice', 'train_mango', 'train_eggplant', 'evaluate')
 
 
 def _refresh_training_ranges():
@@ -71,9 +72,12 @@ def main():
         run_training()
         run_evaluation()
         _refresh_training_ranges()
-    elif task == 'train_crops':
+    elif task in ('train_mango', 'train_eggplant'):
+        # One crop per run. Mango and Eggplant are independent tracks; run()
+        # still accepts None (train both) for run_rf_pipeline.py's sake, but no
+        # in-app path uses it.
         from train_crop_rf import run
-        run()
+        run(task.split('_', 1)[1])
         _refresh_training_ranges()
     elif task == 'evaluate':
         from evaluate_model import run_evaluation

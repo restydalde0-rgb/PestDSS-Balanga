@@ -33,15 +33,40 @@ ML_RUN_BACKUP_DIR = os.path.join(BASE_DIR, 'backups', 'ml_runs')
 # Which managed datasets each model track is trained from (drives the
 # dataset↔model fingerprint match and the "Needs Retraining" status).
 TRACK_DATASETS = {
-    'rice':  ['rice'],            # data/processed/features.csv
-    'crops': ['mango', 'eggplant'],
+    'rice':     ['rice'],         # data/processed/features.csv
+    'mango':    ['mango'],
+    'eggplant': ['eggplant'],
+    # LEGACY. Mango and Eggplant used to be one 'crops' track, trained together
+    # from both tables in a single run. Retained, never written to again, so the
+    # crops_v* rows already in model_versions stay readable and restorable.
+    'crops':    ['mango', 'eggplant'],
 }
+
+#: Tracks that exist only to keep historical versions resolvable. Nothing trains
+#: them, and the UI must not offer them as something to train or remove.
+LEGACY_TRACKS = frozenset({'crops'})
+
+#: Which legacy track answers for a per-crop track that has no version of its
+#: own yet. See resolve_active() and dataset_fingerprint_for().
+LEGACY_TRACK_OF = {'mango': 'crops', 'eggplant': 'crops'}
 
 # Files that make up each deployable model track (used for pre-training
 # snapshots, failure rollback, and version archives).
 TRACK_FILES = {
     'rice': ['pest_model.pkl', 'severity_model.pkl', 'pest_categories.pkl',
              'feature_cols.pkl', 'evaluation_results.json'],
+    # Each crop carries its OWN feature-order contract and metrics report, so a
+    # restore of one crop's archive never depends on the other crop's training
+    # run having left the right shared file on disk.
+    'mango': ['mango_pest_rf.pkl', 'mango_severity_rf.pkl',
+              'mango_pest_categories.pkl', 'mango_feature_cols.pkl',
+              'mango_model_report.json'],
+    'eggplant': ['eggplant_pest_rf.pkl', 'eggplant_severity_rf.pkl',
+                 'eggplant_pest_categories.pkl', 'eggplant_feature_cols.pkl',
+                 'eggplant_model_report.json'],
+    # LEGACY, unchanged: this is the exact file set every existing crops_v*
+    # archive contains, and model_restore refuses a track it cannot resolve
+    # here. Never written to again.
     'crops': ['mango_pest_rf.pkl', 'mango_severity_rf.pkl',
               'mango_pest_categories.pkl', 'eggplant_pest_rf.pkl',
               'eggplant_severity_rf.pkl', 'eggplant_pest_categories.pkl',
@@ -55,6 +80,8 @@ TRACK_FILES = {
 # versions must remain restorable. See app/model_restore.py.
 COMPANION_FILES = {
     'rice': ['pest_label_map.pkl', 'severity_thresholds.pkl'],
+    'mango': [],
+    'eggplant': [],
     'crops': [],
 }
 
@@ -100,16 +127,32 @@ TASKS = {
                    'archived automatically and restored if training fails.',
         'train_track': 'rice',
     },
-    'train_crops': {
-        'label': 'Train Mango & Eggplant Models (Random Forest)',
+    # Mango and Eggplant are INDEPENDENT. There is deliberately no "train both"
+    # task: each crop has its own dataset, its own action and its own model
+    # version, and nothing in the UI may imply they move together. The old
+    # combined 'train_crops' task is gone; the 'crops' TRACK survives only so
+    # historical crops_v* versions stay restorable (see LEGACY_TRACKS).
+    'train_mango': {
+        'label': 'Train Mango Model (Random Forest)',
         'script': 'src/train_crop_rf.py',
         'icon': 'bi-cpu-fill',
-        'description': 'Retrains the Mango and Eggplant Random Forests on the current '
-                       'Mango/Eggplant Training Datasets. The existing script trains both '
-                       'crops together, so they are retrained as one operation.',
-        'warning': 'Replaces the production Mango & Eggplant models. The previous '
-                   'version is archived automatically and restored if training fails.',
-        'train_track': 'crops',
+        'description': 'Retrains the Mango pest and severity Random Forests on the '
+                       'current Mango Training Dataset, then re-evaluates and '
+                       'refreshes its metrics.',
+        'warning': 'Replaces the production Mango models. The previous version is '
+                   'archived automatically and restored if training fails.',
+        'train_track': 'mango',
+    },
+    'train_eggplant': {
+        'label': 'Train Eggplant Model (Random Forest)',
+        'script': 'src/train_crop_rf.py',
+        'icon': 'bi-cpu-fill',
+        'description': 'Retrains the Eggplant pest and severity Random Forests on the '
+                       'current Eggplant Training Dataset, then re-evaluates and '
+                       'refreshes its metrics.',
+        'warning': 'Replaces the production Eggplant models. The previous version is '
+                   'archived automatically and restored if training fails.',
+        'train_track': 'eggplant',
     },
     'evaluate': {
         'label': 'Evaluate Rice Models',
@@ -137,8 +180,10 @@ TASK_OUTPUTS = {
     # other crops (see the note in app/model_removal.py).
     'train_rice':  ['models/' + f for f in TRACK_FILES['rice']]
                    + ['models/training_ranges.json'],
-    'train_crops': ['models/' + f for f in TRACK_FILES['crops']]
-                   + ['models/training_ranges.json'],
+    'train_mango':    ['models/' + f for f in TRACK_FILES['mango']]
+                      + ['models/training_ranges.json'],
+    'train_eggplant': ['models/' + f for f in TRACK_FILES['eggplant']]
+                      + ['models/training_ranges.json'],
     'evaluate':   ['models/evaluation_results.json'],
 }
 
@@ -152,11 +197,17 @@ TASK_VERIFY['train_rice'] = ['models/pest_model.pkl',
                              'models/severity_model.pkl',
                              'models/feature_cols.pkl',
                              'models/evaluation_results.json']
-TASK_VERIFY['train_crops'] = ['models/crop_feature_cols.pkl',
+TASK_VERIFY['train_mango'] = ['models/mango_feature_cols.pkl',
                               'models/mango_pest_rf.pkl',
                               'models/mango_severity_rf.pkl',
-                              'models/eggplant_severity_rf.pkl',
-                              'models/crop_models_report.json']
+                              'models/mango_model_report.json']
+# eggplant_pest_rf.pkl is deliberately absent: it is written only when the table
+# has more than one pest class (src/train_crop_rf._train_eggplant). It stays a
+# REQUIRED file of the track for archive/restore purposes, where its absence
+# really is a broken package.
+TASK_VERIFY['train_eggplant'] = ['models/eggplant_feature_cols.pkl',
+                                 'models/eggplant_severity_rf.pkl',
+                                 'models/eggplant_model_report.json']
 
 _lock = threading.Lock()
 _job = {
@@ -198,6 +249,22 @@ def _metric_row(d):
     }
 
 
+def crop_report(crop):
+    """One crop's metrics report: its own file, else the legacy combined one.
+
+    Both files use the same shape -- a dict keyed by crop -- so callers index
+    the result by crop name either way. Preferring the per-crop file means a
+    crop retrained independently reports its own fresh metrics, while a crop
+    still served by the legacy shared version keeps reporting the metrics that
+    version actually produced.
+    """
+    from src import train_crop_rf as tcr
+    own = _load_json(tcr.REPORT_FILE[crop]) if crop in tcr.REPORT_FILE else {}
+    if crop in own:
+        return own
+    return _load_json(tcr.LEGACY_REPORT_FILE)
+
+
 def current_metrics():
     """Compact per-model metrics from the two existing pipeline reports.
 
@@ -207,7 +274,8 @@ def current_metrics():
     (pest Decision Tree + severity Random Forest); the crops are Random Forest.
     """
     rice = _load_json('evaluation_results.json')
-    crops = _load_json('crop_models_report.json')
+    mango_rpt = crop_report('mango')
+    egg_rpt = crop_report('eggplant')
     from app import model_metadata
 
     def _algos(track):
@@ -221,19 +289,19 @@ def current_metrics():
                     _metric_row(rice.get('pest_model'))))
         out.append((f'Rice — Severity Model ({rs})',
                     _metric_row(rice.get('severity_model'))))
-    if 'mango' in crops:
+    if 'mango' in mango_rpt:
         mp, msv = _algos('mango')
         out.append((f'Mango — Pest Model ({mp})',
-                    _metric_row(crops['mango'].get('pest_model'))))
+                    _metric_row(mango_rpt['mango'].get('pest_model'))))
         out.append((f'Mango — Severity Model ({msv})',
-                    _metric_row(crops['mango'].get('severity_model'))))
-    if 'eggplant' in crops:
+                    _metric_row(mango_rpt['mango'].get('severity_model'))))
+    if 'eggplant' in egg_rpt:
         ep, esv = _algos('eggplant')
-        if 'pest_model' in crops['eggplant']:
+        if 'pest_model' in egg_rpt['eggplant']:
             out.append((f'Eggplant — Pest Model ({ep})',
-                        _metric_row(crops['eggplant'].get('pest_model'))))
+                        _metric_row(egg_rpt['eggplant'].get('pest_model'))))
         out.append((f'Eggplant — Severity Model ({esv})',
-                    _metric_row(crops['eggplant'].get('severity_model'))))
+                    _metric_row(egg_rpt['eggplant'].get('severity_model'))))
     return out
 
 
@@ -241,7 +309,8 @@ def last_trained():
     """Modification time of each track's primary model file."""
     out = {}
     for track, primary in (('rice', 'pest_model.pkl'),
-                           ('crops', 'mango_pest_rf.pkl')):
+                           ('mango', 'mango_pest_rf.pkl'),
+                           ('eggplant', 'eggplant_severity_rf.pkl')):
         path = os.path.join(MODELS_DIR, primary)
         out[track] = (datetime.fromtimestamp(os.path.getmtime(path))
                       .strftime('%b %d, %Y %I:%M %p')
@@ -316,18 +385,21 @@ def _archive_version(track, trained_by):
         if os.path.exists(src):
             shutil.copy2(src, dest)
 
-    report = ('evaluation_results.json' if track == 'rice'
-              else 'crop_models_report.json')
     metrics_summary = {}
-    full = _load_json(report)
-    if track == 'rice' and full:
-        # Same nesting as the crops summary ({crop: {model: metrics}}) so the
-        # version-history template can render both tracks identically.
-        metrics_summary = {'rice': {
-            'pest': _metric_row(full.get('pest_model')),
-            'severity': _metric_row(full.get('severity_model'))}}
-    elif full:
-        for crop in ('mango', 'eggplant'):
+    if track == 'rice':
+        full = _load_json('evaluation_results.json')
+        if full:
+            # Same nesting as the crop summaries ({crop: {model: metrics}}) so
+            # the version-history template renders every track identically.
+            metrics_summary = {'rice': {
+                'pest': _metric_row(full.get('pest_model')),
+                'severity': _metric_row(full.get('severity_model'))}}
+    else:
+        # A per-crop track summarises only its own crop. The legacy 'crops'
+        # track summarises both, which is what its archives actually contain.
+        crops = ['mango', 'eggplant'] if track == 'crops' else [track]
+        for crop in crops:
+            full = crop_report(crop)
             if crop in full:
                 metrics_summary[crop] = {
                     m.replace('_model', ''): _metric_row(full[crop].get(m))
@@ -349,9 +421,47 @@ def _archive_version(track, trained_by):
         # to a Linux host. See src/paths.py.
         (track, label, os.path.relpath(dest, BASE_DIR).replace(os.sep, '/'),
          json.dumps(metrics_summary), trained_by, fingerprints))
+    _retire_legacy_if_superseded(conn, track)
     conn.commit()
     conn.close()
     return label
+
+
+def _retire_legacy_if_superseded(conn, track):
+    """Clear the legacy shared row's active flag once every crop it covered has
+    a version of its own.
+
+    Runs in the SAME transaction as the insert above, so the pointer is never
+    momentarily wrong in either direction.
+
+    Why it is needed: the UPDATE above clears `active` only for the track being
+    written, so the old crops_v* row would otherwise stay active=1 forever. Once
+    both Mango and Eggplant have their own versions that row is simply false --
+    it claims to be the deployed model for two crops that have each moved on --
+    and active_versions() would report it alongside them. It is also what
+    resolve_active() and dataset_fingerprint_for() fall back to, so it must stop
+    being active at exactly the moment it stops being true.
+
+    Deliberately a cross-track write, which this module otherwise avoids. It is
+    confined to retiring a pointer that this very insert superseded, never to
+    creating or activating anything.
+    """
+    legacy = LEGACY_TRACK_OF.get(track)
+    if not legacy:
+        return
+    # The per-crop TRACKS this legacy track stands in for -- derived from the
+    # relation itself, not from TRACK_DATASETS, whose values are DATASET keys.
+    # They happen to be spelled the same; relying on that would be coincidence.
+    covered = sorted(t for t, lg in LEGACY_TRACK_OF.items() if lg == legacy)
+    if not covered:
+        return
+    rows = conn.execute(
+        "SELECT DISTINCT track FROM model_versions WHERE active = 1 "
+        "AND track IN (%s)" % ','.join('?' * len(covered)), covered).fetchall()
+    if {r['track'] for r in rows} != set(covered):
+        return          # at least one crop still relies on the shared version
+    conn.execute("UPDATE model_versions SET active = 0 WHERE track = ?",
+                 (legacy,))
 
 
 # ----------------------------------------------- dataset ↔ model fingerprints
@@ -365,9 +475,8 @@ def _current_dataset_fingerprints(track):
     return out
 
 
-def dataset_fingerprint_for(track):
-    """The dataset fingerprints recorded for the active model of a track, or
-    None if there is no active model / no fingerprint was stored."""
+def _stored_fingerprints(track):
+    """Raw {dataset_key: fingerprint} recorded on a track's active row, or None."""
     conn = _db()
     row = conn.execute(
         "SELECT dataset_fingerprint FROM model_versions "
@@ -380,6 +489,59 @@ def dataset_fingerprint_for(track):
         return json.loads(row['dataset_fingerprint'])
     except (json.JSONDecodeError, TypeError):
         return None
+
+
+def dataset_fingerprint_for(track):
+    """The dataset fingerprints recorded for the active model of a track, or
+    None if there is no active model / no fingerprint was stored.
+
+    LEGACY FALLBACK, and why it is not cosmetic
+    -------------------------------------------
+    A per-crop track has no version of its own until somebody retrains it. With
+    no fallback, this returns None, dataset_state() reports 'unverified',
+    dataset_matches_model() returns None, and model_status() reports **Active**
+    -- indistinguishable from a genuinely verified model. Worse, editing that
+    crop's dataset would then NOT mark it Needs Retraining, because the
+    comparison it relies on is unavailable. The staleness signal would vanish
+    silently for as long as the retrain was delayed.
+
+    The fingerprint is not missing, though: the legacy crops_v* row records BOTH
+    crops under their own keys ({"mango": ..., "eggplant": ...}), because
+    _current_dataset_fingerprints('crops') walked TRACK_DATASETS['crops']. So the
+    fallback reads a fact the system already stored, keyed exactly right -- it
+    invents nothing.
+    """
+    stored = _stored_fingerprints(track)
+    if stored:
+        return stored
+    legacy = LEGACY_TRACK_OF.get(track)
+    if not legacy:
+        return None
+    legacy_stored = _stored_fingerprints(legacy) or {}
+    # Only this crop's key. Handing back the whole two-crop dict would make
+    # model_restore.version_dataset_state's set(stored) == set(current) check
+    # fail, reporting 'unverified' for the very case this exists to fix.
+    keys = TRACK_DATASETS.get(track, [])
+    picked = {k: legacy_stored[k] for k in keys if k in legacy_stored}
+    return picked or None
+
+
+def resolve_active(track):
+    """(active_row, is_legacy) for the version answering for `track`.
+
+    Returns the track's own active row when it has one. Otherwise falls back to
+    the legacy shared row that genuinely is still deployed for this crop, with
+    is_legacy=True so every surface can SAY SO rather than quietly presenting a
+    shared version as the crop's own.
+    """
+    own = active_versions().get(track)
+    if own:
+        return own, False
+    legacy = LEGACY_TRACK_OF.get(track)
+    if not legacy:
+        return None, False
+    row = active_versions().get(legacy)
+    return (row, True) if row else (None, False)
 
 
 #: A managed dataset can be in a state the fingerprint comparison itself cannot
@@ -630,13 +792,15 @@ def _verify_outputs(task, start_ts):
             problems.append('evaluation_results.json has no pest-model metrics')
         else:
             facts['Metrics refreshed'] = 'evaluation_results.json'
-    elif task == 'train_crops':
-        report = _load_json('crop_models_report.json')
-        for crop in ('mango', 'eggplant'):
-            if crop not in report:
-                problems.append(f'crop_models_report.json has no {crop} section')
-        if not problems:
-            facts['Metrics refreshed'] = 'crop_models_report.json'
+    elif task in ('train_mango', 'train_eggplant'):
+        crop = task.split('_', 1)[1]
+        from src import train_crop_rf as tcr
+        name = tcr.REPORT_FILE[crop]
+        report = _load_json(name)
+        if crop not in report:
+            problems.append(f'{name} has no {crop} section')
+        else:
+            facts['Metrics refreshed'] = name
 
     return (not problems), '; '.join(problems), facts
 
@@ -860,9 +1024,11 @@ def task_results(task):
         out['report_file'] = _file_info(
             os.path.join(MODELS_DIR, 'evaluation_results.json'))
 
-    elif task == 'train_crops':
-        out['report'] = _load_json('crop_models_report.json')
+    elif task in ('train_mango', 'train_eggplant'):
+        crop = task.split('_', 1)[1]
+        from src import train_crop_rf as tcr
+        out['report'] = crop_report(crop)
         out['report_file'] = _file_info(
-            os.path.join(MODELS_DIR, 'crop_models_report.json'))
+            os.path.join(MODELS_DIR, tcr.REPORT_FILE[crop]))
 
     return out

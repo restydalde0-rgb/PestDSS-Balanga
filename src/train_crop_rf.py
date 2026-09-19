@@ -25,12 +25,24 @@ Honesty / class imbalance
     models can be re-fit on more real records later with no code change. This is
     stated in the report so it is defensible at the thesis defence.
 
-Artifacts written (NEW — nothing existing is overwritten)
-  models/mango_pest_rf.pkl, models/mango_severity_rf.pkl
-  models/eggplant_pest_rf.pkl, models/eggplant_severity_rf.pkl
-  models/mango_pest_categories.pkl, models/eggplant_pest_categories.pkl
+Per-crop independence
+  Mango and Eggplant are separate model tracks. run('mango') and run('eggplant')
+  train one crop each, from that crop's dataset, writing only that crop's
+  artifacts. run(None) trains both and additionally writes the legacy shared
+  artifacts, which is what run_rf_pipeline.py still expects.
+
+Artifacts written, per crop
+  models/<crop>_pest_rf.pkl, models/<crop>_severity_rf.pkl
+  models/<crop>_pest_categories.pkl
+  models/<crop>_feature_cols.pkl     — own copy of the feature-order contract
+  models/<crop>_model_report.json    — own metrics report
+
+Legacy shared artifacts, written only by a combined run(None)
   models/crop_feature_cols.pkl
   models/crop_models_report.json
+  Neither is split retroactively: the combined report is a historical evaluation
+  record belonging to the legacy 'crops' track, and rewriting its bytes to look
+  per-crop would falsify it.
 """
 
 import os
@@ -160,41 +172,81 @@ def _train_target(df, target, label_desc):
                    'feature_importance': _importance(model, CROP_FEATURE_COLS)}
 
 
-def run() -> dict:
-    mango_path = os.path.join(PROCESSED_DIR, 'mango_training.csv')
-    egg_path   = os.path.join(PROCESSED_DIR, 'eggplant_training.csv')
-    for p in (mango_path, egg_path):
-        if not os.path.exists(p):
-            raise FileNotFoundError(
-                f"{os.path.basename(p)} not found. Run src/build_crop_datasets.py first.")
+#: Prepared training table for each crop, under data/processed/.
+CROP_TABLE_FILE = {'mango': 'mango_training.csv', 'eggplant': 'eggplant_training.csv'}
 
-    mango = pd.read_csv(mango_path)
-    egg   = pd.read_csv(egg_path)
-    os.makedirs(MODELS_DIR, exist_ok=True)
-    joblib.dump(CROP_FEATURE_COLS, os.path.join(MODELS_DIR, 'crop_feature_cols.pkl'))
+#: Per-crop feature-order contract. Split out of the single shared
+#: crop_feature_cols.pkl so that each crop's version archive is a COMPLETE,
+#: independently restorable package. The two lists are identical today, which is
+#: exactly why the shared file was safe -- and exactly why it was safe only by
+#: coincidence: restoring a Mango archive must not depend on whatever a later
+#: Eggplant training happened to leave on disk.
+FEATURE_COLS_FILE = {'mango': 'mango_feature_cols.pkl',
+                     'eggplant': 'eggplant_feature_cols.pkl'}
 
-    report = {
-        'note': ('Mango/Eggplant Random Forests bootstrap the validated expert rules '
-                 'over REAL NASA POWER weather (2014-2024), anchored by real outbreak '
-                 'records. class_weight=balanced preserves natural imbalance. Accuracy '
-                 'reflects fidelity to the documented rules, not independent field '
-                 'validation; models can be re-fit on more real records later.'),
-        'feature_cols': CROP_FEATURE_COLS,
-    }
+#: Per-crop metrics report. The combined crop_models_report.json is NOT split
+#: retroactively -- it is a historical evaluation record, and rewriting its bytes
+#: to look per-crop would falsify it. It stays as the legacy 'crops' track's
+#: report; readers prefer the per-crop file and fall back to it.
+REPORT_FILE = {'mango': 'mango_model_report.json',
+               'eggplant': 'eggplant_model_report.json'}
 
-    # ── Mango ──────────────────────────────────────────────────────────────────
+#: Legacy shared artifacts, written only by a combined run(None).
+LEGACY_FEATURE_COLS_FILE = 'crop_feature_cols.pkl'
+LEGACY_REPORT_FILE = 'crop_models_report.json'
+
+CROPS = ('mango', 'eggplant')
+
+REPORT_NOTE = ('Mango/Eggplant Random Forests bootstrap the validated expert rules '
+               'over REAL NASA POWER weather (2014-2024), anchored by real outbreak '
+               'records. class_weight=balanced preserves natural imbalance. Accuracy '
+               'reflects fidelity to the documented rules, not independent field '
+               'validation; models can be re-fit on more real records later.')
+
+
+def _load_table(crop):
+    path = os.path.join(PROCESSED_DIR, CROP_TABLE_FILE[crop])
+    if not os.path.exists(path):
+        raise FileNotFoundError(
+            f"{os.path.basename(path)} not found. Import it from "
+            f"Admin -> Dataset Management, or run src/build_crop_datasets.py.")
+    return pd.read_csv(path)
+
+
+def _write_report(crop, section):
+    """Write one crop's metrics report.
+
+    Shape is deliberately the same as the combined file's -- the shared note, the
+    feature contract, and the crop's own section under its own crop key -- so a
+    reader that falls back to the legacy combined report needs no second code
+    path, only a different filename.
+    """
+    payload = {'note': REPORT_NOTE, 'feature_cols': CROP_FEATURE_COLS,
+               crop: section}
+    out = os.path.join(MODELS_DIR, REPORT_FILE[crop])
+    with open(out, 'w') as f:
+        json.dump(payload, f, indent=2)
+    return out
+
+
+def _train_mango(mango) -> dict:
+    """Train Mango's pest + severity forests and write its artifacts.
+
+    The "[Mango] training" marker is what the ML console keys its step timeline
+    on (static/js/admin_ml.js TASK_STEPS) -- do not reword it.
+    """
     print("\n[Mango] training pest + severity Random Forests")
     pest_cats = sorted(mango['Pest'].unique())
-    pest_map  = {p: i for i, p in enumerate(pest_cats)}
+    pest_map = {p: i for i, p in enumerate(pest_cats)}
     mango = mango.copy()
     mango['pest_label'] = mango['Pest'].map(pest_map)
     joblib.dump(pest_cats, os.path.join(MODELS_DIR, 'mango_pest_categories.pkl'))
 
     m_pest_model, m_pest_rep = _train_target(mango, 'pest_label', 'Mango pest')
-    m_sev_model,  m_sev_rep  = _train_target(mango, 'severity',   'Mango severity')
+    m_sev_model, m_sev_rep = _train_target(mango, 'severity', 'Mango severity')
     joblib.dump(m_pest_model, os.path.join(MODELS_DIR, 'mango_pest_rf.pkl'))
-    joblib.dump(m_sev_model,  os.path.join(MODELS_DIR, 'mango_severity_rf.pkl'))
-    report['mango'] = {
+    joblib.dump(m_sev_model, os.path.join(MODELS_DIR, 'mango_severity_rf.pkl'))
+    return {
         'n_rows': len(mango), 'n_real_anchors': int(mango['is_real'].sum()),
         'pest_classes': pest_cats,
         'pest_class_counts': mango['Pest'].value_counts().to_dict(),
@@ -202,44 +254,91 @@ def run() -> dict:
         'pest_model': m_pest_rep, 'severity_model': m_sev_rep,
     }
 
-    # ── Eggplant (pest + severity) ─────────────────────────────────────────────
-    # Eggplant is now MULTI-CLASS (Fruit Borer + Aphids + Bacterial Wilt + Phomopsis
-    # Blight + Cercospora Leaf Spot — see NEW_CLASS_AGRONOMY.md), so a genuine pest
-    # Random Forest is trained exactly like Mango's (no more hardcoded single class).
+
+def _train_eggplant(egg) -> dict:
+    """Train Eggplant's forests and write its artifacts.
+
+    Eggplant is MULTI-CLASS (Fruit Borer + Aphids + Bacterial Wilt + Phomopsis
+    Blight + Cercospora Leaf Spot -- see NEW_CLASS_AGRONOMY.md), so a genuine
+    pest Random Forest is trained exactly like Mango's. The degenerate
+    single-class fallback below is retained only for robustness; it never fires
+    on the current 5-class table.
+
+    The "[Eggplant]" marker is a console step marker -- do not reword it.
+    """
     egg_cats = sorted(egg['Pest'].unique())
     if len(egg_cats) > 1:
         print("\n[Eggplant] training pest + severity Random Forests")
         egg_pest_map = {p: i for i, p in enumerate(egg_cats)}
         egg = egg.copy()
         egg['pest_label'] = egg['Pest'].map(egg_pest_map)
-        joblib.dump(egg_cats, os.path.join(MODELS_DIR, 'eggplant_pest_categories.pkl'))
+        joblib.dump(egg_cats,
+                    os.path.join(MODELS_DIR, 'eggplant_pest_categories.pkl'))
         e_pest_model, e_pest_rep = _train_target(egg, 'pest_label', 'Eggplant pest')
         joblib.dump(e_pest_model, os.path.join(MODELS_DIR, 'eggplant_pest_rf.pkl'))
         e_sev_model, e_sev_rep = _train_target(egg, 'severity', 'Eggplant severity')
         joblib.dump(e_sev_model, os.path.join(MODELS_DIR, 'eggplant_severity_rf.pkl'))
-        report['eggplant'] = {
+        return {
             'n_rows': len(egg), 'n_real_anchors': int(egg['is_real'].sum()),
             'pest_classes': egg_cats,
             'pest_class_counts': egg['Pest'].value_counts().to_dict(),
             'severity_classes': SEV_NAMES,
             'pest_model': e_pest_rep, 'severity_model': e_sev_rep,
         }
-    else:
-        # Degenerate single-class fallback (kept for robustness if a build ever
-        # produces one eggplant class) — severity only, documented.
-        print("\n[Eggplant] single pest class detected — training severity RF only")
-        e_sev_model, e_sev_rep = _train_target(egg, 'severity', 'Eggplant severity')
-        joblib.dump(e_sev_model, os.path.join(MODELS_DIR, 'eggplant_severity_rf.pkl'))
-        report['eggplant'] = {
-            'n_rows': len(egg), 'n_real_anchors': int(egg['is_real'].sum()),
-            'pest': f'{egg_cats[0]} (single-class; no pest classifier built)',
-            'severity_classes': SEV_NAMES, 'severity_model': e_sev_rep,
-        }
 
-    out = os.path.join(MODELS_DIR, 'crop_models_report.json')
-    with open(out, 'w') as f:
-        json.dump(report, f, indent=2)
-    print(f"\n[CropRF] Saved models + {os.path.basename(out)}")
+    print("\n[Eggplant] single pest class detected — training severity RF only")
+    e_sev_model, e_sev_rep = _train_target(egg, 'severity', 'Eggplant severity')
+    joblib.dump(e_sev_model, os.path.join(MODELS_DIR, 'eggplant_severity_rf.pkl'))
+    return {
+        'n_rows': len(egg), 'n_real_anchors': int(egg['is_real'].sum()),
+        'pest': f'{egg_cats[0]} (single-class; no pest classifier built)',
+        'severity_classes': SEV_NAMES, 'severity_model': e_sev_rep,
+    }
+
+
+_TRAINER = {'mango': _train_mango, 'eggplant': _train_eggplant}
+
+
+def run(crop=None) -> dict:
+    """Train ONE crop's Random Forests, or both when `crop` is None.
+
+    Mango and Eggplant are independent model tracks: their own datasets, their
+    own training actions, their own model versions. The in-app path always names
+    a crop.
+
+    `crop=None` (train both) is retained deliberately rather than removed:
+    run_rf_pipeline.py does `from train_crop_rf import run` and calls it with no
+    arguments, so a required parameter would break that standalone pipeline. A
+    combined run additionally writes the legacy shared artifacts
+    (crop_feature_cols.pkl, crop_models_report.json), so the command-line
+    pipeline keeps producing exactly what its docstring documents.
+    """
+    if crop is not None and crop not in _TRAINER:
+        raise ValueError('unknown crop %r (known: %s)'
+                         % (crop, ', '.join(sorted(_TRAINER))))
+    crops = CROPS if crop is None else (crop,)
+
+    tables = {c: _load_table(c) for c in crops}
+    os.makedirs(MODELS_DIR, exist_ok=True)
+
+    report = {'note': REPORT_NOTE, 'feature_cols': CROP_FEATURE_COLS}
+    for c in crops:
+        # Each crop owns a copy of the feature-order contract, so its archive
+        # restores without depending on the other crop's training run.
+        joblib.dump(CROP_FEATURE_COLS,
+                    os.path.join(MODELS_DIR, FEATURE_COLS_FILE[c]))
+        report[c] = _TRAINER[c](tables[c])
+        written = _write_report(c, report[c])
+        print("[CropRF] Saved models + %s" % os.path.basename(written))
+
+    if crop is None:
+        joblib.dump(CROP_FEATURE_COLS,
+                    os.path.join(MODELS_DIR, LEGACY_FEATURE_COLS_FILE))
+        out = os.path.join(MODELS_DIR, LEGACY_REPORT_FILE)
+        with open(out, 'w') as f:
+            json.dump(report, f, indent=2)
+        print("\n[CropRF] Saved models + %s" % os.path.basename(out))
+
     print("[CropRF] These Random Forests are the PRODUCTION path for Mango/Eggplant "
           "(predict_crops.py), with rule_based.py as the automatic fallback.")
     return report

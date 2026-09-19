@@ -17,11 +17,13 @@ these tests exist to prove the two properties that matter:
   2. a failure at ANY point -- including a deliberately failed verification --
      leaves the original table exactly as it was.
 
-Nothing here writes a per-crop track into the application. This step changes
-what the schema CAN store, not what anything DOES store: after it, every writer
-still writes 'rice' or 'crops', and the Python-side allow-list
-(``mlops.TRACKS``) still contains only those two. Splitting the consumers is a
-later step.
+When this file was written the change was capability-only: the schema accepted
+'mango' but nothing wrote it. Phase 2 Step 2 then split Mango and Eggplant into
+independent tracks, so the capability is now in use --
+test_the_application_now_writes_per_crop_tracks() carries the assertion that
+used to say the opposite. Everything else here is unchanged and still tests the
+migration itself, which must keep working for as long as any database predates
+it (app._init_db re-runs it on a restored backup).
 
 SAFETY: every migration in this file runs against a throw-away database built
 in tmp_path. The live predictions.db is never opened.
@@ -271,12 +273,25 @@ def test_a_per_crop_track_can_now_be_stored(old_db, track):
                         (track,)).fetchone()[0] == 1
 
 
-def test_nothing_in_the_application_writes_a_per_crop_track_yet():
-    """Capability, not behaviour. The allow-list is still the two old values,
-    so this step cannot change what anything actually stores."""
-    assert mlops.TRACKS == frozenset({'rice', 'crops'})
-    assert mlops.valid_track('mango') is False
-    assert mlops.valid_track('eggplant') is False
+def test_the_application_now_writes_per_crop_tracks():
+    """The inverse of the assertion this file made when the schema change
+    shipped alone.
+
+    Step 1 was capability-only: the schema accepted 'mango' but the allow-list
+    was still {'rice', 'crops'}, and this test asserted exactly that. Phase 2
+    Step 2 split Mango and Eggplant into independent tracks, so the capability is
+    now used. Replaced rather than deleted, so the transition is visible in the
+    test history instead of a guard quietly disappearing.
+    """
+    assert mlops.TRACKS == frozenset({'rice', 'mango', 'eggplant', 'crops'})
+    assert mlops.valid_track('mango') is True
+    assert mlops.valid_track('eggplant') is True
+    # 'crops' remains VALID but LEGACY: model_restore writes it back when an
+    # administrator restores a historical crops_v* version, so it must stay
+    # acceptable -- while nothing trains it any more.
+    assert mlops.valid_track('crops') is True
+    assert mlops.LEGACY_TRACKS == frozenset({'crops'})
+    assert 'crops' not in {t['train_track'] for t in mlops.TASKS.values()}
 
 
 # ── 6. legacy crops rows stay readable and restorable ─────────────────────────
@@ -580,10 +595,16 @@ def test_rollback_refuses_an_unknown_archive(old_db):
 
 # ── the Python guards that replace the CHECK constraint ───────────────────────
 
+#: A value that is not, and will not become, a model track. These guard tests
+#: used to use 'mango' as their example of an unknown track; Phase 2 made it a
+#: real one, so the example had to become something that can never be valid.
+UNKNOWN_TRACK = 'durian'
+
+
 def test_valid_track_accepts_exactly_the_known_tracks():
-    assert mlops.valid_track('rice') is True
-    assert mlops.valid_track('crops') is True
-    for bad in ('mango', 'eggplant', '', 'RICE', None, 7, ['rice']):
+    for good in ('rice', 'mango', 'eggplant', 'crops'):
+        assert mlops.valid_track(good) is True
+    for bad in (UNKNOWN_TRACK, '', 'RICE', 'Mango', None, 7, ['rice']):
         assert mlops.valid_track(bad) is False
 
 
@@ -596,7 +617,7 @@ def test_archive_version_refuses_an_unknown_track(monkeypatch):
 
     monkeypatch.setattr(mlops, '_db', _boom)
     with pytest.raises(ValueError, match='unknown'):
-        mlops._archive_version('mango', 'pytest')
+        mlops._archive_version(UNKNOWN_TRACK, 'pytest')
 
 
 def test_removal_snapshot_refuses_an_unknown_track(monkeypatch, tmp_path):
@@ -605,7 +626,8 @@ def test_removal_snapshot_refuses_an_unknown_track(monkeypatch, tmp_path):
     monkeypatch.setattr(mlops, 'COMPANION_FILES', dict(mlops.COMPANION_FILES,
                                                        ghost=[]))
     monkeypatch.setattr(mlops, 'VERSIONS_DIR', str(tmp_path))
-    monkeypatch.setattr(mlops, 'TRACKS', frozenset({'rice', 'crops'}))
+    monkeypatch.setattr(mlops, 'TRACKS',
+                        frozenset({'rice', 'mango', 'eggplant', 'crops'}))
 
     def _boom(*a, **k):
         pytest.fail('a database connection was opened for an unknown track')
@@ -620,8 +642,8 @@ def test_restore_refuses_a_row_holding_an_unknown_track(sandbox_db, monkeypatch)
     recognises. Phase A must refuse it before touching a single file."""
     conn, _ = sandbox_db
     sm.migrate_model_versions_track(conn)
-    conn.execute("UPDATE model_versions SET track = 'mango' "
-                 "WHERE version_label = 'crops_vOLD'")
+    conn.execute("UPDATE model_versions SET track = ? "
+                 "WHERE version_label = 'crops_vOLD'", (UNKNOWN_TRACK,))
     conn.commit()
     vid = conn.execute("SELECT id FROM model_versions "
                        "WHERE version_label = 'crops_vOLD'").fetchone()[0]

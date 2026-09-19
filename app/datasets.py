@@ -37,7 +37,11 @@ RICE_ARTIFACTS = ['severity_thresholds.pkl', 'pest_label_map.pkl',
                   'pest_categories.pkl']
 
 # Which model track each managed dataset feeds ('weather' feeds no model).
-TRACK_OF = {'rice': 'rice', 'mango': 'crops', 'eggplant': 'crops'}
+# Mango and Eggplant are independent tracks: their own dataset, their own
+# training action, their own model version. They shared a single 'crops' track
+# until Phase 2; that track survives only so historical crops_v* versions stay
+# readable and restorable (app/mlops.py LEGACY_TRACKS).
+TRACK_OF = {'rice': 'rice', 'mango': 'mango', 'eggplant': 'eggplant'}
 
 _write_lock = threading.Lock()
 
