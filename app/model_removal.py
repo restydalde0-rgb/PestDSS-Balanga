@@ -58,10 +58,16 @@ TRACK GRANULARITY
 -----------------
 There are exactly two tracks, ``rice`` and ``crops``, and ``crops`` means Mango
 and Eggplant together. That is not a simplification made here: ``train_crop_rf``
-trains both in one run, both share ``crop_feature_cols.pkl``, and
-``model_versions.track`` carries ``CHECK (track IN ('rice','crops'))``. Removing
-one crop's forests alone is not expressible, and the UI says so rather than
-implying a granularity the schema does not have.
+trains both in one run, and both share ``crop_feature_cols.pkl``. Removing one
+crop's forests alone is not expressible, and the UI says so rather than implying
+a granularity the code does not have.
+
+``model_versions.track`` used to carry ``CHECK (track IN ('rice','crops'))``,
+which made that granularity a storage-level fact as well. The constraint has
+since been removed (app/schema_migrations.py) so that per-crop tracks CAN be
+stored; the allowed values are now ``app.mlops.TRACKS``, validated in Python.
+Nothing writes a per-crop track yet, and until the training, artifact and
+consumer layers are split, ``crops`` remains the only crop track there is.
 """
 import hashlib
 import json
@@ -299,6 +305,13 @@ def _snapshot(track):
     if missing:
         raise OSError('cannot snapshot a complete package — missing: %s'
                       % ', '.join(missing))
+
+    # The database no longer rejects an unknown track (the CHECK constraint was
+    # removed so per-crop tracks could exist); this is that backstop, moved up a
+    # layer. Checked before the transaction opens, so a bad value writes nothing.
+    if not mlops.valid_track(track):
+        raise OSError('refusing to register a removal snapshot for unknown '
+                      'track %r' % track)
 
     # Registry row. active = 0 AND every other row for the track cleared, in one
     # transaction: a removal that left a pointer at deleted files would make the

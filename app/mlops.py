@@ -58,6 +58,27 @@ COMPANION_FILES = {
     'crops': [],
 }
 
+#: Every value that may be written to model_versions.track.
+#:
+#: This REPLACES the SQL CHECK constraint the table used to carry. SQLite cannot
+#: alter a CHECK in place, so admitting per-crop tracks meant rebuilding a live
+#: table whose active=1 rows are the only pointer to the deployed classifiers
+#: (app/schema_migrations.py). Validating in Python instead is the same decision,
+#: for the same reason, in the same shape as forecast_ops.TRACKS — which was
+#: built that way precisely because of this table.
+#:
+#: No value reaching the writers is user-controlled: _archive_version takes
+#: TASKS[task]['train_track'], model_removal.remove is gated by an abort(404) on
+#: TRACK_LABELS, and model_restore reads a value the system itself wrote. This is
+#: a backstop against a programming error, which is exactly what the CHECK was.
+TRACKS = frozenset(TRACK_FILES)
+
+
+def valid_track(track):
+    """Server-side track validation. Every writer calls this before inserting."""
+    return isinstance(track, str) and track in TRACKS
+
+
 TASKS = {
     'eda': {
         'label': 'Run Exploratory Data Analysis',
@@ -269,6 +290,16 @@ def active_versions():
 def _archive_version(track, trained_by):
     """Copy the freshly-trained model files into a version folder and record
     it in model_versions as the new active version for its track."""
+    # FIRST, before anything is created on disk or in the database. The CHECK
+    # constraint model_versions used to carry was the backstop against an
+    # unknown track reaching the registry; it was removed so that per-crop
+    # tracks CAN be stored (app/schema_migrations.py), and this is that backstop
+    # moved up a layer. It has to precede os.makedirs below, or a bad value
+    # still leaves an empty archive directory behind before failing.
+    if not valid_track(track):
+        raise ValueError('refusing to register a model version for unknown '
+                         'track %r (known: %s)'
+                         % (track, ', '.join(sorted(TRACKS))))
     stamp = datetime.now().strftime('%Y%m%d_%H%M%S')
     label = f'{track}_v{stamp}'
     dest = os.path.join(VERSIONS_DIR, label)

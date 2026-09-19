@@ -2,10 +2,13 @@
 import os
 import secrets
 import sqlite3
+import sys
 from datetime import timedelta
 
 from flask import Flask, g, jsonify, render_template, request
 from werkzeug.security import generate_password_hash
+
+from app import schema_migrations
 
 _BASE_DIR = os.path.dirname(os.path.dirname(__file__))
 # Must stay in lock-step with app.db.DB_PATH — see the note there on why the
@@ -120,18 +123,13 @@ def _init_db():
             details    TEXT
         )
     """)
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS model_versions (
-            id            INTEGER PRIMARY KEY AUTOINCREMENT,
-            created_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            track         TEXT NOT NULL CHECK (track IN ('rice', 'crops')),
-            version_label TEXT NOT NULL,
-            archive_dir   TEXT NOT NULL,
-            metrics_json  TEXT,
-            trained_by    TEXT,
-            active        INTEGER NOT NULL DEFAULT 0
-        )
-    """)
+    # `track` deliberately carries NO CHECK constraint. It used to allow only
+    # 'rice' and 'crops'; SQLite cannot alter a CHECK in place, so admitting
+    # per-crop tracks meant rebuilding a live table whose active=1 rows are the
+    # only pointer to the deployed classifiers. Track values are validated in
+    # Python instead — app.mlops.TRACKS / valid_track() — exactly as
+    # forecast_versions below has always validated its enums.
+    conn.execute(schema_migrations.model_versions_ddl_if_not_exists())
     # Lightweight migration: record the fingerprint(s) of the dataset(s) a model
     # was trained from, so the system can truthfully tell whether the active
     # model still matches the current dataset on disk.
@@ -139,16 +137,38 @@ def _init_db():
     if 'dataset_fingerprint' not in mv_cols:
         conn.execute("ALTER TABLE model_versions ADD COLUMN dataset_fingerprint TEXT")
 
+    # Heavier migration: drop the legacy CHECK constraint from an EXISTING
+    # database by rebuilding the table. A no-op once done, so it is safe on
+    # every start — and it has to run here, not only in the standalone script,
+    # because admin.backups_restore swaps in an uploaded database and then calls
+    # _init_db() precisely so missing schema is recreated. Without this, a
+    # restore of any pre-migration backup silently reinstates the constraint.
+    #
+    # A precondition failure must not stop the application from starting: the
+    # constraint being present is exactly the state every release before this
+    # one ran in. It is reported loudly and left alone; the standalone runner
+    # (scripts/migrate_model_versions_track.py) treats the same condition as a
+    # hard failure, which is where a human is actually watching.
+    try:
+        schema_migrations.migrate_model_versions_track(conn)
+    except Exception as exc:                                    # noqa: BLE001
+        print('[PestDSS] model_versions track migration skipped: %s' % exc,
+              file=sys.stderr)
+
     # ── Forecast model registry ───────────────────────────────────────────────
     # Statistical OBSERVATION-FREQUENCY forecasting is a separate lifecycle from
     # the pest/severity classifiers, so it gets its own registry rather than
     # sharing model_versions. Two concrete reasons:
     #
-    #   1. model_versions.track carries CHECK (track IN ('rice','crops')), and
-    #      SQLite cannot alter a CHECK constraint. Admitting 'forecast_rice'
-    #      would mean rebuilding a live table whose active=1 rows are the only
-    #      pointer to the deployed classifiers — an unacceptable risk for a
-    #      purely additive feature.
+    #   1. model_versions.track CARRIED CHECK (track IN ('rice','crops')) when
+    #      this table was designed, and SQLite cannot alter a CHECK constraint.
+    #      Admitting 'forecast_rice' would have meant rebuilding a live table
+    #      whose active=1 rows are the only pointer to the deployed classifiers
+    #      — an unacceptable risk for a purely additive feature. (That rebuild
+    #      has since been done deliberately, on its own, to admit per-crop
+    #      classifier tracks: see app/schema_migrations.py. The reasoning for
+    #      keeping the two registries separate is unchanged — point 2 alone
+    #      settles it.)
     #   2. The two entities share almost no columns: a forecast version needs a
     #      backtest design, per-candidate metrics, interval coverage, and
     #      separate approval + activation lifecycles, none of which mean

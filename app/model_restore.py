@@ -532,7 +532,13 @@ def restore(version_id, username):
         return False, (message or reason)
 
     # ── Phase A: pre-flight, read-only ───────────────────────────────────────
-    if track not in mlops.TRACK_FILES:
+    # Two checks, deliberately both: TRACK_FILES answers "can this package be
+    # assembled", mlops.valid_track answers "is this a value we are willing to
+    # write back". The second replaces the CHECK constraint model_versions used
+    # to carry (app/schema_migrations.py) — Phase C re-writes this track into the
+    # active pointer, so a row holding a value the registry no longer recognises
+    # must be refused here, before anything on disk is touched.
+    if track not in mlops.TRACK_FILES or not mlops.valid_track(track):
         return _fail(f'unknown model track {track!r}',
                      'This version references an unknown model track.')
     if version.get('active'):
