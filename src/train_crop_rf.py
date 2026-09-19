@@ -172,30 +172,21 @@ def _train_target(df, target, label_desc):
                    'feature_importance': _importance(model, CROP_FEATURE_COLS)}
 
 
-#: Prepared training table for each crop, under data/processed/.
-CROP_TABLE_FILE = {'mango': 'mango_training.csv', 'eggplant': 'eggplant_training.csv'}
+# Artifact filenames live in src/paths.py: the Flask app and src/predict_crops.py
+# need the same names, and src/ cannot import app/. The module-level aliases
+# below keep this file's call sites readable and are the SAME objects, not
+# copies, so the two can never drift.
+try:
+    from src import paths as _paths
+except ImportError:                                  # run as a script from src/
+    import paths as _paths
 
-#: Per-crop feature-order contract. Split out of the single shared
-#: crop_feature_cols.pkl so that each crop's version archive is a COMPLETE,
-#: independently restorable package. The two lists are identical today, which is
-#: exactly why the shared file was safe -- and exactly why it was safe only by
-#: coincidence: restoring a Mango archive must not depend on whatever a later
-#: Eggplant training happened to leave on disk.
-FEATURE_COLS_FILE = {'mango': 'mango_feature_cols.pkl',
-                     'eggplant': 'eggplant_feature_cols.pkl'}
-
-#: Per-crop metrics report. The combined crop_models_report.json is NOT split
-#: retroactively -- it is a historical evaluation record, and rewriting its bytes
-#: to look per-crop would falsify it. It stays as the legacy 'crops' track's
-#: report; readers prefer the per-crop file and fall back to it.
-REPORT_FILE = {'mango': 'mango_model_report.json',
-               'eggplant': 'eggplant_model_report.json'}
-
-#: Legacy shared artifacts, written only by a combined run(None).
-LEGACY_FEATURE_COLS_FILE = 'crop_feature_cols.pkl'
-LEGACY_REPORT_FILE = 'crop_models_report.json'
-
-CROPS = ('mango', 'eggplant')
+CROP_TABLE_FILE = {c: _paths.CROP_TABLE_FILE[c] for c in _paths.RF_CROPS}
+FEATURE_COLS_FILE = _paths.CROP_FEATURE_COLS_FILE
+REPORT_FILE = _paths.CROP_REPORT_FILE
+LEGACY_FEATURE_COLS_FILE = _paths.LEGACY_CROP_FEATURE_COLS_FILE
+LEGACY_REPORT_FILE = _paths.LEGACY_CROP_REPORT_FILE
+CROPS = _paths.RF_CROPS
 
 REPORT_NOTE = ('Mango/Eggplant Random Forests bootstrap the validated expert rules '
                'over REAL NASA POWER weather (2014-2024), anchored by real outbreak '

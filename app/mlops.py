@@ -258,11 +258,11 @@ def crop_report(crop):
     still served by the legacy shared version keeps reporting the metrics that
     version actually produced.
     """
-    from src import train_crop_rf as tcr
-    own = _load_json(tcr.REPORT_FILE[crop]) if crop in tcr.REPORT_FILE else {}
+    own = (_load_json(P.CROP_REPORT_FILE[crop])
+           if crop in P.CROP_REPORT_FILE else {})
     if crop in own:
         return own
-    return _load_json(tcr.LEGACY_REPORT_FILE)
+    return _load_json(P.LEGACY_CROP_REPORT_FILE)
 
 
 def current_metrics():
@@ -668,20 +668,32 @@ def model_status(track):
 
 def training_readiness():
     """Per-track summary for the ML Management page: model status + each
-    dataset's readiness. Read-only."""
+    dataset's readiness. Read-only.
+
+    Legacy tracks are skipped: nothing trains them, so the page has no tile to
+    give them. Each per-crop entry carries `legacy_version` -- the shared
+    crops_v* label while the crop is still served by it, else None -- so the
+    tile can SAY that its crop has not been trained on its own yet, instead of
+    presenting the shared version as the crop's own.
+    """
     from app import datasets as ds_mod
     out = {}
     for track, keys in TRACK_DATASETS.items():
+        if track in LEGACY_TRACKS:
+            continue
         datasets = []
         for key in keys:
             meta = ds_mod.DATASETS[key]
             datasets.append({'key': key, 'label': meta['label'],
                              'status': ds_mod.dataset_status(key)})
+        row, is_legacy = resolve_active(track)
         out[track] = {
             'model_status': model_status(track),
             'datasets': datasets,
             'needs_retrain': any(d['status'] == 'Ready to Retrain'
                                  for d in datasets),
+            'legacy_version': (row['version_label']
+                               if row and is_legacy else None),
         }
     return out
 
@@ -794,8 +806,7 @@ def _verify_outputs(task, start_ts):
             facts['Metrics refreshed'] = 'evaluation_results.json'
     elif task in ('train_mango', 'train_eggplant'):
         crop = task.split('_', 1)[1]
-        from src import train_crop_rf as tcr
-        name = tcr.REPORT_FILE[crop]
+        name = P.CROP_REPORT_FILE[crop]
         report = _load_json(name)
         if crop not in report:
             problems.append(f'{name} has no {crop} section')
@@ -1026,9 +1037,8 @@ def task_results(task):
 
     elif task in ('train_mango', 'train_eggplant'):
         crop = task.split('_', 1)[1]
-        from src import train_crop_rf as tcr
         out['report'] = crop_report(crop)
         out['report_file'] = _file_info(
-            os.path.join(MODELS_DIR, tcr.REPORT_FILE[crop]))
+            os.path.join(MODELS_DIR, P.CROP_REPORT_FILE[crop]))
 
     return out

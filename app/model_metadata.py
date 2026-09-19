@@ -267,13 +267,21 @@ def build_prediction_details(result):
             details['method_severity'] = sev_algo
 
     # Model Version — the registry label, else the artifact actually on disk.
+    #
+    # resolve_active() rather than active_versions().get(track): a crop that has
+    # not been retrained on its own since Mango and Eggplant were split is still
+    # served by the legacy shared crops_v* version. That IS the deployed model,
+    # so it is the right label -- but it must be declared as shared, never
+    # presented as the crop's own ('legacy_shared', which the card renders with
+    # a note).
     if track:
         try:
             from app import mlops
-            active = mlops.active_versions().get(track)
+            active, is_legacy = mlops.resolve_active(track)
             if active and active.get('version_label'):
                 details['model_version'] = active['version_label']
-                details['model_version_kind'] = 'version'
+                details['model_version_kind'] = ('legacy_shared' if is_legacy
+                                                 else 'version')
                 details['model_trained'] = active.get('created_at')
         except Exception:                          # noqa: BLE001
             pass

@@ -1113,9 +1113,9 @@ def backups_restore():
 # application reads any more. Neither must come back.
 _ML_ADVANCED_TASKS = ('eda', 'evaluate')
 
-# Tracks whose algorithm names the page resolves live. NOTE: 'crops' is a
-# TRAINING track, not a model track — track_algorithms() only knows
-# rice/mango/eggplant, so the crops tile is composed from mango + eggplant.
+# Tracks whose algorithm names the page resolves live -- one per independent
+# model track. (This was always per-crop: track_algorithms() never knew the
+# legacy 'crops' training track, which is now history only.)
 _ML_ALGO_TRACKS = ('rice', 'mango', 'eggplant')
 
 # Badge styling for model_restore's dataset-fingerprint states. Kept next to the
@@ -1163,8 +1163,10 @@ def ml_page():
         track_labels=model_removal.TRACK_LABELS,
         # The exact artifact set each button would delete, named in the modal so
         # the administrator confirms against a list rather than a promise.
+        # Live tracks only: the legacy 'crops' track has no tile and cannot be
+        # removed (model_removal.remove refuses it).
         removal_files={t: model_removal.all_files(t)
-                       for t in model_removal.TRACK_LABELS},
+                       for t in model_removal.ui_tracks()},
         # Post-removal banner: the snapshot just taken, so the administrator can
         # undo without hunting through the version table.
         just_removed=request.args.get('removed'),

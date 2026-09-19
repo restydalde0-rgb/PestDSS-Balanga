@@ -45,13 +45,13 @@ import rule_based as _rb                                 # noqa: E402
 RISK_STYLE = {'Low': 'success', 'Moderate': 'warning', 'High': 'danger'}
 SEV_TO_INT = {'Low': 0, 'Moderate': 1, 'High': 2}
 
-# Crop → (dataset key, model track). Mango/Eggplant share the "crops" model track.
+# Crop → (dataset key, model track). Every crop is its own independent track.
 # The 'algorithm' here is a FALLBACK only — the live label is resolved from the
 # deployed estimators via _live_algorithm() so a retrain/model-swap is reflected.
 CROP_MAP = {
-    'Rice':     {'dataset': 'rice',     'track': 'rice',  'algorithm': 'Decision Tree'},
-    'Mango':    {'dataset': 'mango',    'track': 'crops', 'algorithm': 'Random Forest'},
-    'Eggplant': {'dataset': 'eggplant', 'track': 'crops', 'algorithm': 'Random Forest'},
+    'Rice':     {'dataset': 'rice',     'track': 'rice',     'algorithm': 'Decision Tree'},
+    'Mango':    {'dataset': 'mango',    'track': 'mango',    'algorithm': 'Random Forest'},
+    'Eggplant': {'dataset': 'eggplant', 'track': 'eggplant', 'algorithm': 'Random Forest'},
 }
 
 
@@ -185,7 +185,9 @@ _STALE_NOTE = {
 
 def _s1_summary(row, cfg):
     track = cfg['track']
-    active = mlops.active_versions().get(track)
+    # resolve_active: a crop not yet retrained on its own is still served by the
+    # legacy shared version -- the right answer, declared as such.
+    active, active_is_legacy = mlops.resolve_active(track)
     dkey = cfg['dataset']
     fp = ds.fingerprint(dkey)
     # Staleness: has the crop's model/dataset changed since this prediction?
@@ -209,6 +211,7 @@ def _s1_summary(row, cfg):
         'algorithm': _live_algorithm(cfg),
         'model_track': track,
         'model_version': active['version_label'] if active else None,
+        'model_version_shared': bool(active and active_is_legacy),
         'model_trained': active['created_at'] if active else None,
         'dataset': ds.DATASETS[dkey]['label'],
         'dataset_fingerprint': fp,
@@ -269,7 +272,7 @@ def _feature_importance(cfg, kind='pest'):
     if track == 'rice':
         rep = mlops._load_json('evaluation_results.json').get(f'{kind}_model', {})
     else:
-        rep = (mlops._load_json('crop_models_report.json')
+        rep = (mlops.crop_report(cfg['dataset'])
                .get(cfg['dataset'], {}).get(f'{kind}_model', {}))
     fi = sorted(rep.get('feature_importance', []),
                 key=lambda d: d.get('importance', 0), reverse=True)

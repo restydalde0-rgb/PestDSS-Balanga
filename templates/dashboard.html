@@ -797,19 +797,22 @@
         <p class="small text-muted mb-1">
           Gini importance <strong>as recorded in the stored training reports</strong> — how much each input feature
           contributed to the model's splits when that model was last trained and evaluated. Read from
-          <code>{{ fi_reports.Rice.file if fi_reports else 'evaluation_results.json' }}</code> for Rice and
-          <code>{{ fi_reports.crops.file if fi_reports else 'crop_models_report.json' }}</code> for Mango/Eggplant;
+          <code>{{ fi_reports.Rice.file if fi_reports else 'evaluation_results.json' }}</code> for Rice,
+          <code>{{ fi_reports.Mango.file if fi_reports else 'crop_models_report.json' }}</code> for Mango and
+          <code>{{ fi_reports.Eggplant.file if fi_reports else 'crop_models_report.json' }}</code> for Eggplant;
           not recomputed from the deployed classifier at page load. Identical method for every crop's pest model
           (Decision Tree for Rice, Random Forest for Mango/Eggplant).
         </p>
         <p class="small text-muted mb-2">
           <i class="bi bi-clock-history me-1"></i>
-          <strong>The two reports were generated separately, so these figures are not from one run.</strong>
-          {%- if fi_reports and fi_reports.Rice.generated_at and fi_reports.crops.generated_at %}
+          <strong>Each crop's report was generated separately, so these figures are not from one run.</strong>
+          {#- Mango and Eggplant are trained independently, so each has its own
+              report date. A crop not yet retrained on its own still reads the
+              legacy combined report, and then shares its date with the other. #}
+          {%- if fi_reports and fi_reports.Rice.generated_at and fi_reports.Mango.generated_at and fi_reports.Eggplant.generated_at %}
           Rice: {{ fi_reports.Rice.generated_at.strftime('%d %b %Y') }}.
-          Mango/Eggplant: {{ fi_reports.crops.generated_at.strftime('%d %b %Y') }}.
-          {%- set _gap = (fi_reports.Rice.generated_at - fi_reports.crops.generated_at).days | abs %}
-          {%- if _gap %} They are {{ _gap }} day{{ 's' if _gap != 1 }} apart{% endif %}.
+          Mango: {{ fi_reports.Mango.generated_at.strftime('%d %b %Y') }}.
+          Eggplant: {{ fi_reports.Eggplant.generated_at.strftime('%d %b %Y') }}.
           {%- else %}
           Report timestamps are unavailable at render time.
           {%- endif %}

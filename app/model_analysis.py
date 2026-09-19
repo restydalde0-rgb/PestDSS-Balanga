@@ -32,6 +32,7 @@ from app import datasets as ds
 from app import mlops
 from app.db import get_db
 from app.eda_analysis import _py
+from src import paths as P
 
 MODELS_DIR = mlops.MODELS_DIR
 SEV_LABELS = ['Low', 'Moderate', 'High']
@@ -40,10 +41,13 @@ SEV_LABELS = ['Low', 'Moderate', 'High']
 TRACKS = {
     'rice':     {'label': 'Rice', 'algorithm': 'Decision Tree', 'model_track': 'rice',
                  'report': 'evaluation_results.json', 'flat': True},
-    'mango':    {'label': 'Mango', 'algorithm': 'Random Forest', 'model_track': 'crops',
-                 'report': 'crop_models_report.json', 'flat': False},
-    'eggplant': {'label': 'Eggplant', 'algorithm': 'Random Forest', 'model_track': 'crops',
-                 'report': 'crop_models_report.json', 'flat': False},
+    # Mango and Eggplant are independent tracks. `report` names the crop's OWN
+    # report; _compute reads through mlops.crop_report(), which falls back to
+    # the legacy combined report while a crop has not been retrained on its own.
+    'mango':    {'label': 'Mango', 'algorithm': 'Random Forest', 'model_track': 'mango',
+                 'report': P.CROP_REPORT_FILE['mango'], 'flat': False},
+    'eggplant': {'label': 'Eggplant', 'algorithm': 'Random Forest', 'model_track': 'eggplant',
+                 'report': P.CROP_REPORT_FILE['eggplant'], 'flat': False},
 }
 
 # Files that make up each crop's on-disk model (for the "model size" figure).
@@ -55,11 +59,18 @@ _MODEL_FILES = {
 }
 
 # The audit action whose Start/Finish pair times each track's training run.
+#: The label every training run before the Mango/Eggplant split was logged
+#: under. Retired as a task, kept as a lookup key: those audit rows are history.
+_LEGACY_CROPS_ACTION = 'Train Mango & Eggplant Models (Random Forest)'
+
 _TRAIN_ACTION = {
     # Must stay byte-identical to mlops.TASKS[...]['label'] — the training-events
-    # timeline pairs audit rows on this exact action string.
-    'rice':  'Train Rice Model (Decision Tree + Random Forest)',
-    'crops': 'Train Mango & Eggplant Models (Random Forest)',
+    # timeline pairs audit rows on this exact action string. The per-crop labels
+    # are READ from mlops.TASKS rather than restated, so they cannot drift.
+    'rice':     'Train Rice Model (Decision Tree + Random Forest)',
+    'mango':    mlops.TASKS['train_mango']['label'],
+    'eggplant': mlops.TASKS['train_eggplant']['label'],
+    'crops':    _LEGACY_CROPS_ACTION,                     # legacy, never logged again
 }
 
 # Retired labels that named the SAME training action in earlier releases.
@@ -71,6 +82,10 @@ _TRAIN_ACTION_ALIASES = {
     # §22.12 promoted Rice severity to Random Forest and renamed the task; runs
     # before that rename were logged as "Train Rice Model (Decision Tree)".
     'rice':  ['Train Rice Model (Decision Tree)'],
+    # Every run before the split trained BOTH crops, so it belongs in BOTH
+    # crops' timelines. _s12_training_history labels those rows as shared.
+    'mango':    [_LEGACY_CROPS_ACTION],
+    'eggplant': [_LEGACY_CROPS_ACTION],
     'crops': [],
 }
 
@@ -178,11 +193,33 @@ def _track_algos(track):
                 'combined': None, 'uniform': False}
 
 
+def _versions_for(model_track):
+    """The track's own version rows, then -- for a per-crop track -- the legacy
+    shared crops_v* rows, which ARE part of that crop's history. Each row gains
+    `shared` so a page can label the pre-split ones honestly."""
+    legacy = mlops.LEGACY_TRACK_OF.get(model_track)
+    out = []
+    for v in mlops.list_versions():
+        if v['track'] == model_track:
+            out.append(dict(v, shared=False))
+        elif legacy and v['track'] == legacy:
+            out.append(dict(v, shared=True))
+    return out
+
+
 def _s1_overview(track, cfg, report, ta):
     model_track = cfg['model_track']
-    versions = [v for v in mlops.list_versions() if v['track'] == model_track]
-    active = next((v for v in versions if v['active']), None)
-    previous = next((v for v in versions if not v['active']), None)
+    versions = _versions_for(model_track)
+    resolved, is_legacy = mlops.resolve_active(model_track)
+    # resolve_active() returns the slim active_versions() row; the overview also
+    # needs trained_by, so take the full history row carrying the same label.
+    active = (next((v for v in versions
+                    if v['version_label'] == resolved['version_label']), resolved)
+              if resolved else None)
+    previous = next((v for v in versions
+                     if not v['active']
+                     and (not active or v['version_label'] != active['version_label'])),
+                    None)
     n_records = None
     if track == 'rice':
         n_records = ds.get_meta('rice')['records']
@@ -200,12 +237,15 @@ def _s1_overview(track, cfg, report, ta):
         'model_version': active['version_label'] if active else None,
         'previous_version': previous['version_label'] if previous else None,
         'status': mlops.model_status(model_track),
-        'trained_by': active['trained_by'] if active else None,
+        'trained_by': active.get('trained_by') if active else None,
         'model_size': _human_bytes(_model_size(track)),
         'training_duration': ta.get('duration'),
         'n_versions': len(versions),
-        'model_track_note': ('Mango and Eggplant are trained together as the '
-                             '"crops" Random-Forest track.' if model_track == 'crops' else None),
+        'model_track_note': (
+            ('Served by the shared Mango & Eggplant version %s, from before the '
+             'two crops were split. Train %s to give it an independent version.'
+             % (active['version_label'], cfg['label']))
+            if active and is_legacy else None),
     }
 
 
@@ -474,7 +514,7 @@ COMPARISON_FIGS = [
 def _s10_comparison(track):
     if track != 'rice':
         # Crops have no stored head-to-head; surface RF calibration honestly.
-        report = mlops._load_json('crop_models_report.json').get(track, {})
+        report = mlops.crop_report(track).get(track, {})
         cal = {}
         for kind in ('pest', 'severity'):
             c = report.get(f'{kind}_model', {}).get('calibration')
@@ -513,9 +553,7 @@ def _s10_comparison(track):
 def _s11_versions(cfg):
     model_track = cfg['model_track']
     out = []
-    for v in mlops.list_versions():
-        if v['track'] != model_track:
-            continue
+    for v in _versions_for(model_track):
         fp = v.get('dataset_fingerprint')
         try:
             fp_map = json.loads(fp) if fp else {}
@@ -525,6 +563,8 @@ def _s11_versions(cfg):
             'version': v['version_label'], 'created_at': v['created_at'],
             'active': bool(v['active']), 'trained_by': v.get('trained_by'),
             'fingerprint': fp_map, 'metrics': v.get('metrics', {}),
+            # Pre-split version that trained Mango and Eggplant together.
+            'shared': v.get('shared', False),
         })
     return {'available': bool(out), 'track': model_track, 'versions': out}
 
@@ -580,6 +620,9 @@ def _s12_training_history(cfg):
                  ', '.join(f'"{L}"' for L in legacy) +
                  ') are included — the audit rows are unchanged; only the lookup '
                  'recognises the retired name.')
+    if _LEGACY_CROPS_ACTION in legacy:
+        note += (' Those runs trained Mango and Eggplant together, before the two '
+                 'crops were split, so each appears in both crops\' histories.')
     return {'available': bool(events), 'events': events, 'note': note,
             'current_action': _TRAIN_ACTION.get(cfg['model_track']),
             'legacy_actions': legacy}
@@ -678,7 +721,8 @@ def _signature():
         versions = ()
     mtimes = []
     for name in ('pest_model.pkl', 'mango_pest_rf.pkl', 'eggplant_pest_rf.pkl',
-                 'evaluation_results.json', 'crop_models_report.json'):
+                 'evaluation_results.json', P.LEGACY_CROP_REPORT_FILE,
+                 P.CROP_REPORT_FILE['mango'], P.CROP_REPORT_FILE['eggplant']):
         p = os.path.join(MODELS_DIR, name)
         mtimes.append(os.path.getmtime(p) if os.path.exists(p) else 0)
     return (versions, tuple(mtimes))
@@ -686,7 +730,8 @@ def _signature():
 
 def _compute(track):
     cfg = TRACKS[track]
-    full = mlops._load_json(cfg['report'])
+    full = (mlops._load_json(cfg['report']) if cfg['flat']
+            else mlops.crop_report(track))
     report = full if cfg['flat'] else full.get(track, {})
     if not report:
         return {'exists': False, 'track': track,

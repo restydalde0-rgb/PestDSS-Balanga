@@ -74,8 +74,9 @@ document.addEventListener('DOMContentLoaded', () => {
   // those exact strings — so the friendly wording lives here, next to the UI
   // that shows it. Unmapped tasks fall through to the backend label.
   const DISPLAY_TITLES = {
-    train_rice:  'Training Rice Prediction Models',
-    train_crops: 'Training Mango & Eggplant Prediction Models',
+    train_rice:     'Training Rice Prediction Models',
+    train_mango:    'Training Mango Prediction Models',
+    train_eggplant: 'Training Eggplant Prediction Models',
   };
 
   function displayTitle(task, label) {
@@ -117,11 +118,19 @@ document.addEventListener('DOMContentLoaded', () => {
       ],
       post: [{ label: 'Script finished', re: FINISH_RE }],
     },
-    train_crops: {
+    // One crop per run. The markers are the exact strings src/train_crop_rf.py
+    // prints (pinned by tests/test_per_crop_tracks.py).
+    train_mango: {
       pre: [
         { label: 'Training Mango Random Forests', re: /\[Mango\] training/ },
+        { label: 'Saving model & metrics report', re: /\[CropRF\] Saved models/ },
+      ],
+      post: [{ label: 'Script finished', re: FINISH_RE }],
+    },
+    train_eggplant: {
+      pre: [
         { label: 'Training Eggplant Random Forests', re: /\[Eggplant\]/ },
-        { label: 'Saving models & metrics report', re: /\[CropRF\] Saved models/ },
+        { label: 'Saving model & metrics report', re: /\[CropRF\] Saved models/ },
       ],
       post: [{ label: 'Script finished', re: FINISH_RE }],
     },
@@ -137,7 +146,7 @@ document.addEventListener('DOMContentLoaded', () => {
     },
   };
 
-  const TRAIN_TASKS = { train_rice: 'rice', train_crops: 'crops' };
+  const TRAIN_TASKS = { train_rice: 'rice', train_mango: 'mango', train_eggplant: 'eggplant' };
 
   // ---------------------------------------------------------------- state
 
@@ -525,7 +534,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (task === 'eda') renderEda(res, body);
     else if (task === 'train_rice' || task === 'evaluate') renderRiceReport(task, res, body, summary);
-    else if (task === 'train_crops') renderCropsReport(res, body);
+    // renderCropsReport skips any crop section the report lacks, so a
+    // single-crop report renders just that crop.
+    else if (task === 'train_mango' || task === 'train_eggplant') renderCropsReport(res, body);
 
     panel.classList.remove('d-none');
     panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -777,7 +788,8 @@ document.addEventListener('DOMContentLoaded', () => {
     // Last-trained stamps
     if (res.last_trained) {
       if ($('ltRice')) $('ltRice').textContent = res.last_trained.rice;
-      if ($('ltCrops')) $('ltCrops').textContent = res.last_trained.crops;
+      if ($('ltMango')) $('ltMango').textContent = res.last_trained.mango;
+      if ($('ltEggplant')) $('ltEggplant').textContent = res.last_trained.eggplant;
     }
     renderVersions(res.versions || []);
   }
@@ -797,11 +809,17 @@ document.addEventListener('DOMContentLoaded', () => {
       tdV.appendChild(h('code', 'small', v.version_label));
       tr.appendChild(tdV);
       const tdT = h('td');
-      tdT.appendChild(v.track === 'rice'
-        ? h('span', 'badge bg-success-subtle text-success border border-success',
-            `Rice (${algo('rice', 'badge', '—')})`)
-        : h('span', 'badge bg-warning-subtle text-warning border border-warning',
-            `Mango & Eggplant (${algo('mango', 'badge', '—')})`));
+      // Must match the server-rendered badges in templates/admin_ml.html.
+      const TRACK_BADGE = {
+        rice:     ['bg-success-subtle text-success border border-success', () => `Rice (${algo('rice', 'badge', '—')})`],
+        mango:    ['bg-warning-subtle text-warning border border-warning', () => `Mango (${algo('mango', 'badge', '—')})`],
+        eggplant: ['bg-info-subtle text-info border border-info', () => `Eggplant (${algo('eggplant', 'badge', '—')})`],
+      };
+      const tb = TRACK_BADGE[v.track];
+      tdT.appendChild(tb
+        ? h('span', 'badge ' + tb[0], tb[1]())
+        : h('span', 'badge bg-secondary-subtle text-secondary border border-secondary',
+            'Mango & Eggplant (shared, pre-split)'));
       tr.appendChild(tdT);
       tr.appendChild(h('td', 'text-muted', v.created_at));
       const tdBy = h('td');

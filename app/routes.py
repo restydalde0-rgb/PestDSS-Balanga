@@ -494,13 +494,18 @@ def _report_generated_at(filename: str):
 
 
 def load_crop_models():
-    """Compact Mango/Eggplant Random Forest metrics for the dashboard, read from
-    the evaluation report written by train_crop_rf.py. Returns {} if absent."""
-    path = os.path.join(MODELS_DIR, 'crop_models_report.json')
-    if not os.path.exists(path):
+    """Compact Mango/Eggplant Random Forest metrics for the dashboard. Each crop
+    is read from its OWN report, falling back to the legacy combined report
+    while it has not been retrained on its own (mlops.crop_report). Returns {}
+    if neither exists."""
+    from app import mlops
+    rep = {}
+    for crop in ('mango', 'eggplant'):
+        section = mlops.crop_report(crop).get(crop)
+        if section:
+            rep[crop] = section
+    if not rep:
         return {}
-    with open(path) as f:
-        rep = json.load(f)
 
     def _m(d):
         cv = d.get('cross_validation', {})
@@ -680,7 +685,12 @@ def _model_removal_states() -> dict:
     """
     try:
         from app import model_removal
-        return model_removal.all_states()
+        # Live tracks only. The legacy 'crops' track shares filenames with the
+        # independent Mango and Eggplant models, so removing Mango leaves it
+        # "unavailable" -- and the dashboard would then raise a second, false
+        # "no model deployed" alert for a track nobody can train or remove.
+        states = model_removal.all_states()
+        return {t: states[t] for t in model_removal.ui_tracks() if t in states}
     except Exception:                                           # noqa: BLE001
         return {}
 
@@ -1700,12 +1710,20 @@ def dashboard():
     # separately-generated JSON reports, not recomputed from the live estimators,
     # so the page discloses which report each crop comes from and when each was
     # written (mtime - the reports carry no self-declared timestamp).
+    # One entry per crop, naming the file each crop's figures ACTUALLY came
+    # from: its own report once it has been retrained independently, else the
+    # legacy combined report it is still served by.
+    from src import paths as _P
     fi_reports = {
         'Rice': {'file': 'evaluation_results.json',
                  'generated_at': _report_generated_at('evaluation_results.json')},
-        'crops': {'file': 'crop_models_report.json',
-                  'generated_at': _report_generated_at('crop_models_report.json')},
     }
+    for _crop in ('mango', 'eggplant'):
+        _own = _P.CROP_REPORT_FILE[_crop]
+        _file = (_own if os.path.exists(os.path.join(MODELS_DIR, _own))
+                 else _P.LEGACY_CROP_REPORT_FILE)
+        fi_reports[_crop.title()] = {'file': _file,
+                                     'generated_at': _report_generated_at(_file)}
     monthly_data, pest_data, sev_data, recent, total_count = _load_db_chart_data(
         barangay_filter, crop_filter
     )

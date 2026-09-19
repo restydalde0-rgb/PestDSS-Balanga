@@ -45,8 +45,8 @@ STUDY_AREA = 'Balanga City, Bataan, Philippines'
 # comparison always reflects the deployed models (Rice is now hybrid).
 CROPS = [
     ('Rice', 'rice', 'rice', 'Decision Tree'),
-    ('Mango', 'mango', 'crops', 'Random Forest'),
-    ('Eggplant', 'eggplant', 'crops', 'Random Forest'),
+    ('Mango', 'mango', 'mango', 'Random Forest'),
+    ('Eggplant', 'eggplant', 'eggplant', 'Random Forest'),
 ]
 
 
@@ -303,7 +303,7 @@ def _s6_validation(profiles, preps, models, pred_conf):
     # Names each track's ACTUAL status rather than assuming the remedy is a
     # retrain: 'Dataset Removed' cannot be retrained away, there is nothing left
     # to train from. See mlops.model_status.
-    track_status = {t: mlops.model_status(t) for t in ('rice', 'crops')}
+    track_status = {t: mlops.model_status(t) for t in ('rice', 'mango', 'eggplant')}
     stale = {t: st for t, st in track_status.items() if st != 'Active'}
     add('Model currency', 'Passed' if not stale else 'Warning',
         'All active models match their training datasets.' if not stale
@@ -410,10 +410,13 @@ def _compute():
     # Same hazard as the readiness guard in _s6_validation: a track with no
     # trained-model report yields a truthy {'exists': False, ...} dict with no
     # 'sections' key. Chained .get() keeps the page up with an empty history.
-    training_events = {t: (models.get('rice' if t == 'rice' else 'mango', {})
+    # One timeline per track. Pre-split runs appear under both Mango and
+    # Eggplant (they trained both); _s3_experiments keys durations by version
+    # label, so the duplicate is harmless.
+    training_events = {t: (models.get(t, {})
                            .get('sections', {})
                            .get('training_history', {}).get('events', []))
-                       for t in ('rice', 'crops')}
+                       for t in ('rice', 'mango', 'eggplant')}
     versions = mlops.list_versions()
     pred_conf = _pred_confidence()
 

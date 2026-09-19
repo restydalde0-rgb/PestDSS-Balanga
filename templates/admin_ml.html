@@ -177,7 +177,7 @@
                       remove_label, rm_files) %}
   {% set rd = readiness[track] %}
   {% set mstyle = model_style.get(rd.model_status, ('secondary','bi-question-circle')) %}
-  <div class="col-md-6">
+  <div class="col-lg-4 col-md-6">
     <div class="border rounded p-3 h-100 d-flex flex-column" data-readiness-track="{{ track }}">
       <div class="d-flex align-items-center gap-2 mb-2">
         <h6 class="fw-bold mb-0">{{ title|safe }}</h6>
@@ -235,7 +235,15 @@
          lifecycle, but it is visually subordinate: outline, not filled. It is
          hidden while a run is in progress and while the set is already absent
          -- there is nothing to remove, and the restore path is the way back. #}
-      {% if rm and rm.available %}
+      {% if rm and rm.available and rm.legacy_files %}
+      {# Still served by the shared pre-split files: there is no independent
+         version to snapshot, and model_removal.remove refuses. Say why here
+         rather than offer a button that can only fail. #}
+      <p class="small text-muted mb-0 mt-2" data-remove-blocked>
+        <i class="bi bi-info-circle me-1"></i>Removal becomes available once this
+        crop has been trained on its own.
+      </p>
+      {% elif rm and rm.available %}
       <button type="button"
               class="btn btn-outline-danger btn-sm w-100 fw-semibold mt-2 ml-remove-btn"
               data-track="{{ track }}"
@@ -245,6 +253,13 @@
               {% if job.running %}disabled{% endif %}>
         <i class="bi bi-trash3 me-1"></i>{{ remove_label }}
       </button>
+      {% endif %}
+      {% if rd.legacy_version %}
+      <div class="alert alert-info py-2 px-3 small mb-0 mt-2" data-legacy-version>
+        <i class="bi bi-diagram-2 me-1"></i>Currently served by the shared Mango &amp;
+        Eggplant model <code>{{ rd.legacy_version }}</code>, from before the two crops
+        were split. Train to create an independent version.
+      </div>
       {% endif %}
       <p class="text-muted small mb-0 mt-2">{{ footnote }}</p>
     </div>
@@ -282,26 +297,38 @@
           </li>
         {% endcall %}
 
-        {# Title is rendered with |safe (entity), the button labels are not (plain &). #}
-        {# The remove label names BOTH crops. They share crop_feature_cols.pkl,
-           train in one run, and model_versions.track has no per-crop value, so
-           per-crop removal is not expressible -- the button must not imply it. #}
-        {% call train_tile('crops', 'Mango &amp; Eggplant Prediction Models', 'train_crops',
-                           'Train Mango & Eggplant Models', 'Retrain Mango & Eggplant Models',
-                           'Both crops are trained by the same script, so they are retrained together.',
-                           'Remove crop models (Mango & Eggplant)',
-                           removal_files['crops']) %}
-          {% set mu = algos.mango %}{% set eu = algos.eggplant %}
-          {% if mu.uniform and eu.uniform and mu.pest == eu.pest %}
+        {# Mango and Eggplant are independent: their own dataset, their own
+           training action, their own model version, their own removal. Nothing
+           here may imply they are trained together. The legacy shared 'crops'
+           track has no tile -- it survives only in version history. #}
+        {% call train_tile('mango', 'Mango Prediction Models', 'train_mango',
+                           'Train Mango Prediction Models', 'Retrain Mango Prediction Models',
+                           'Trains both models, re-evaluates them, and archives a new version — in one step.',
+                           'Remove Mango model',
+                           removal_files['mango']) %}
           <li>
-            <i class="bi bi-dot"></i><span data-i18n="result-pd-method-pest">Pest Model</span> &amp;
-            <span data-i18n="result-pd-method-severity">Severity Model</span>
-            — <span class="fw-semibold text-body">{{ mu.pest|algorithm_name }}</span>
+            <i class="bi bi-dot"></i><span data-i18n="result-pd-method-pest">Pest Model</span>
+            — <span class="fw-semibold text-body">{{ algos.mango.pest|algorithm_name or 'Unknown' }}</span>
           </li>
-          {% else %}
-          <li><i class="bi bi-dot"></i>Mango — <span class="fw-semibold text-body">{{ mu.combined or 'Unknown' }}</span></li>
-          <li><i class="bi bi-dot"></i>Eggplant — <span class="fw-semibold text-body">{{ eu.combined or 'Unknown' }}</span></li>
-          {% endif %}
+          <li>
+            <i class="bi bi-dot"></i><span data-i18n="result-pd-method-severity">Severity Model</span>
+            — <span class="fw-semibold text-body">{{ algos.mango.severity|algorithm_name or 'Unknown' }}</span>
+          </li>
+        {% endcall %}
+
+        {% call train_tile('eggplant', 'Eggplant Prediction Models', 'train_eggplant',
+                           'Train Eggplant Prediction Models', 'Retrain Eggplant Prediction Models',
+                           'Trains both models, re-evaluates them, and archives a new version — in one step.',
+                           'Remove Eggplant model',
+                           removal_files['eggplant']) %}
+          <li>
+            <i class="bi bi-dot"></i><span data-i18n="result-pd-method-pest">Pest Model</span>
+            — <span class="fw-semibold text-body">{{ algos.eggplant.pest|algorithm_name or 'Unknown' }}</span>
+          </li>
+          <li>
+            <i class="bi bi-dot"></i><span data-i18n="result-pd-method-severity">Severity Model</span>
+            — <span class="fw-semibold text-body">{{ algos.eggplant.severity|algorithm_name or 'Unknown' }}</span>
+          </li>
         {% endcall %}
 
       </div>
@@ -315,7 +342,8 @@
       <div class="text-muted small">
         <span data-i18n="ml-last-trained">Last trained</span> —
         Rice: <span class="fw-semibold" id="ltRice">{{ last_trained.rice }}</span> ·
-        Mango &amp; Eggplant: <span class="fw-semibold" id="ltCrops">{{ last_trained.crops }}</span>
+        Mango: <span class="fw-semibold" id="ltMango">{{ last_trained.mango }}</span> ·
+        Eggplant: <span class="fw-semibold" id="ltEggplant">{{ last_trained.eggplant }}</span>
       </div>
     </div>
     <div class="card-body p-0">
@@ -383,10 +411,16 @@
             <tr{% if loop.index > 10 %} class="ml-version-extra d-none"{% endif %}>
               <td class="ps-3"><code class="small">{{ v.version_label }}</code></td>
               <td>
+                {# One badge per independent track. 'crops' rows are pre-split
+                   versions that trained Mango and Eggplant together. #}
                 {% if v.track == 'rice' %}
                 <span class="badge bg-success-subtle text-success border border-success">Rice ({{ algos.rice.badge or '—' }})</span>
+                {% elif v.track == 'mango' %}
+                <span class="badge bg-warning-subtle text-warning border border-warning">Mango ({{ algos.mango.badge or '—' }})</span>
+                {% elif v.track == 'eggplant' %}
+                <span class="badge bg-info-subtle text-info border border-info">Eggplant ({{ algos.eggplant.badge or '—' }})</span>
                 {% else %}
-                <span class="badge bg-warning-subtle text-warning border border-warning">Mango &amp; Eggplant ({{ algos.mango.badge or '—' }})</span>
+                <span class="badge bg-secondary-subtle text-secondary border border-secondary">Mango &amp; Eggplant (shared, pre-split)</span>
                 {% endif %}
               </td>
               <td class="text-muted">{{ v.created_at }}</td>

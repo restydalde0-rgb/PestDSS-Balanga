@@ -552,6 +552,31 @@ def restore(version_id, username):
                      'before restoring a version — a restore must not overwrite '
                      'models while training is writing them.')
 
+    # A legacy shared version (crops_v*) writes the SAME filenames the
+    # independent per-crop models now own -- mango_pest_rf.pkl and the rest.
+    # Once either crop has a version of its own, restoring the shared package
+    # would silently overwrite that crop's deployed forests while its own row
+    # stayed active, and resolve_active() would then name a version that is no
+    # longer on disk. Allowed only while every crop it covers is still served
+    # by the legacy version (the gap), where it replaces like with like.
+    if track in mlops.LEGACY_TRACKS:
+        moved_on = sorted(t for t, lg in mlops.LEGACY_TRACK_OF.items()
+                          if lg == track and mlops.active_versions().get(t))
+        if moved_on:
+            names = ' and '.join(t.title() for t in moved_on)
+            return _fail(
+                'legacy version refused: %s already %s an independent '
+                'version' % (', '.join(moved_on),
+                             'has' if len(moved_on) == 1 else 'have'),
+                'This is a shared Mango & Eggplant version from before the two '
+                'crops were split. %s already %s an independently trained '
+                'version, and restoring this one would overwrite %s deployed '
+                'files. Restore %s own version history instead. Nothing was '
+                'changed.' % (names, 'has' if len(moved_on) == 1 else 'have',
+                              'its' if len(moved_on) == 1 else 'their',
+                              'that crop\'s' if len(moved_on) == 1
+                              else 'each crop\'s'))
+
     ok, problems = verify_archive(version)
     if not ok:
         reason = 'archive verification failed: ' + '; '.join(problems)
@@ -631,6 +656,11 @@ def restore(version_id, username):
             raise sqlite3.IntegrityError(
                 f'{n} active versions for track {track} after the update — '
                 f'exactly one is required')
+        # Same rule training follows (mlops._archive_version): restoring a
+        # per-crop version can be the moment every crop the legacy shared row
+        # covered has its own, and that row must stop claiming to be deployed
+        # in the same transaction, never a moment later.
+        mlops._retire_legacy_if_superseded(conn, track)
         conn.execute('COMMIT')
     except Exception as exc:                                    # noqa: BLE001
         if conn is not None:

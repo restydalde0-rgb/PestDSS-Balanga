@@ -283,8 +283,10 @@
             <i class="bi bi-diagram-3 flex-shrink-0 mt-1"></i>
             <div>
               <strong>This was not produced by a machine-learning model.</strong>
-              {% if model_removal.get('crops') and not model_removal['crops'].available %}
-              {{ model_removal['crops'].note }}
+              {# Each crop is its own model track now; look up this crop's. #}
+              {% set _crop_rm = model_removal.get((result.crop_type or '')|lower) %}
+              {% if _crop_rm and not _crop_rm.available %}
+              {{ _crop_rm.note }}
               {% else %}
               The {{ result.crop_type }} model could not be loaded, so the
               rule-based expert system answered instead.
@@ -476,6 +478,10 @@
                 <dt class="col-sm-5" data-i18n="result-pd-version">Model Version</dt>
                 <dd class="col-sm-7">
                   {% if pd.model_version %}<span class="font-monospace">{{ pd.model_version }}</span>
+                  {% if pd.model_version_kind == 'legacy_shared' %}
+                  <div class="small text-muted">Shared Mango &amp; Eggplant version from before
+                    the two crops were split &mdash; this crop has not been retrained on its own yet.</div>
+                  {% endif %}
                   {% else %}<span data-i18n="result-pd-unknown">Unknown</span>{% endif %}
                 </dd>
 

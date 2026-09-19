@@ -25,6 +25,18 @@ The four training scripts (feature_engineering, train_model, evaluate_model,
 compare_models) and experiment_rainfall keep their own local constants on
 purpose. They are read-once module globals that play no part in dataset-absence
 handling, and leaving them alone keeps this refactor out of the training path.
+
+WHAT IS HERE THAT LOOKS LIKE A TRAINING CONSTANT
+-------------------------------------------------
+The per-crop Mango/Eggplant artifact filenames (CROP_FEATURE_COLS_FILE,
+CROP_REPORT_FILE) and their legacy shared equivalents (LEGACY_ARTIFACT_OF) DO
+live here, and that is not an exception to the rule above. They are not
+read-once training globals: the training script writes them, the Flask app
+checks them for "is this model deployed?", and src/predict_crops.py loads them
+at inference time. Three layers, one set of names -- which is exactly what this
+module is for. They were first defined in src/train_crop_rf.py and moved here
+when inference needed them, because src/ cannot import app/ and the web layer
+should not import a training module (and scikit-learn with it) to read strings.
 """
 import os
 
@@ -54,6 +66,49 @@ CROP_TABLE = {key: os.path.join(PROCESSED_DIR, name)
 
 #: The three prepared tables, in the fixed order the health checks report them.
 CROP_TABLE_FILES = tuple(CROP_TABLE_FILE[k] for k in ('rice', 'mango', 'eggplant'))
+
+# -- Per-crop Mango / Eggplant model artifacts ---------------------------------
+#
+# Mango and Eggplant are independent model tracks. Each writes its OWN copy of
+# the feature-order contract and its OWN metrics report, so a crop's version
+# archive restores without depending on the other crop's training run.
+
+#: The two Random-Forest crops, in display order.
+RF_CROPS = ('mango', 'eggplant')
+
+#: Per-crop feature-order contract (a 10-element list, identical for both crops
+#: today -- which is why a single shared file worked, and why it only worked by
+#: coincidence).
+CROP_FEATURE_COLS_FILE = {'mango': 'mango_feature_cols.pkl',
+                          'eggplant': 'eggplant_feature_cols.pkl'}
+
+#: Per-crop metrics report. Same shape as the legacy combined report (a dict
+#: keyed by crop), so a reader falling back to it needs a different filename,
+#: not a different code path.
+CROP_REPORT_FILE = {'mango': 'mango_model_report.json',
+                    'eggplant': 'eggplant_model_report.json'}
+
+#: The legacy shared artifacts from when both crops trained as one 'crops'
+#: track. Never split or rewritten: crop_models_report.json is a historical
+#: evaluation record. Still written by a combined train_crop_rf.run(None).
+LEGACY_CROP_FEATURE_COLS_FILE = 'crop_feature_cols.pkl'
+LEGACY_CROP_REPORT_FILE = 'crop_models_report.json'
+
+#: Per-crop artifact -> the legacy shared file that serves in its place until
+#: the crop is retrained on its own.
+#:
+#: Every existing deployment is in this state the moment the split ships: the
+#: per-crop forests are on disk, but mango_feature_cols.pkl and
+#: mango_model_report.json are not, because only a per-crop training run writes
+#: them. "Is Mango deployed?" (app.model_removal) and "can Mango be loaded?"
+#: (src.predict_crops) both resolve through this one map, so they cannot give
+#: different answers.
+LEGACY_ARTIFACT_OF = {
+    CROP_FEATURE_COLS_FILE['mango']:    LEGACY_CROP_FEATURE_COLS_FILE,
+    CROP_FEATURE_COLS_FILE['eggplant']: LEGACY_CROP_FEATURE_COLS_FILE,
+    CROP_REPORT_FILE['mango']:          LEGACY_CROP_REPORT_FILE,
+    CROP_REPORT_FILE['eggplant']:       LEGACY_CROP_REPORT_FILE,
+}
 
 #: Preprocessing output that feature engineering consumes.
 MERGED_CSV = os.path.join(PROCESSED_DIR, 'merged_data.csv')

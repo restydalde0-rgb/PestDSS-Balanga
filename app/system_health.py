@@ -56,8 +56,26 @@ DOC_IN_APP = [
     ('Glossary', 'Model Understanding → Help Panel (accuracy / precision / recall / F1 / CV …).'),
 ]
 
+# Reports that must exist as-is. The per-crop Mango/Eggplant reports are checked
+# separately (see _s4_diagnostics): until a crop is retrained on its own, its
+# report legitimately IS the legacy combined one, and listing the per-crop file
+# here would report every freshly split deployment as broken.
 REPORT_JSONS = ['evaluation_results.json', 'crop_models_report.json',
                 'model_comparison.json', 'rf_params.json', 'training_ranges.json']
+
+#: The model tracks a deployment actually runs on. The legacy 'crops' track is
+#: history only, so it is never a health card or a readiness requirement.
+LIVE_TRACKS = ('rice',) + tuple(P.RF_CROPS)
+
+
+def _served_by_legacy(track):
+    """(True, 'crops_v...') while a crop is still served by the pre-split
+    shared version, else (False, None)."""
+    try:
+        row, is_legacy = mlops.resolve_active(track)
+    except Exception:                                          # noqa: BLE001
+        return False, None
+    return (True, row['version_label']) if row and is_legacy else (False, None)
 
 STORAGE_DIRS = ['models', 'data', 'backups', 'eda_output', 'comparison_output', 'logs']
 
@@ -180,10 +198,17 @@ def _s1_health(db_counts, integrity, storage_total, preds):
                       'detail': f"{meta['records']} records · {meta['status']}" if ok else 'File missing'})
 
     # Models
-    for track in ('rice', 'crops'):
+    for track in LIVE_TRACKS:
         st = mlops.model_status(track)
         status = 'Healthy' if st == 'Active' else ('Warning' if st == 'Needs Retraining' else 'Failed' if 'Failed' in st else 'Warning')
-        cards.append({'name': f'{track.title()} model', 'group': 'Model', 'status': status, 'detail': st})
+        detail = st
+        shared, label = _served_by_legacy(track)
+        if shared and st == 'Active':
+            # Working, but not independently trained yet -- say so rather than
+            # reporting the shared pre-split version as fully healthy.
+            status = 'Warning'
+            detail = 'Active (shared legacy model %s)' % label
+        cards.append({'name': f'{track.title()} model', 'group': 'Model', 'status': status, 'detail': detail})
 
     # Prediction
     npred = db_counts.get('predictions') or 0
@@ -311,14 +336,30 @@ def _s3_integrity():
     for f in P.CROP_TABLE_FILES:
         checks.append(_check(f'Prepared: {f}', _exists('data', 'processed', f), f))
     # Model files
-    for track, files in mlops.TRACK_FILES.items():
-        missing = [f for f in files if not _exists('models', f)]
-        checks.append(_check(f'{track.title()} model files', not missing,
-                             'all present' if not missing else 'missing: ' + ', '.join(missing)))
+    # Live tracks only, through the same legacy-aware rule model_status uses:
+    # a crop still served by the shared pre-split files is deployed, not broken.
+    from app import model_removal
+    for track in LIVE_TRACKS:
+        missing = model_removal.missing_required(track)
+        legacy = model_removal.served_by_legacy(track)
+        detail = ('all present' if not missing else 'missing: ' + ', '.join(missing))
+        if not missing and legacy:
+            detail = 'present (via shared legacy files: %s)' % ', '.join(
+                sorted({P.LEGACY_ARTIFACT_OF[f] for f in legacy}))
+        checks.append(_check(f'{track.title()} model files', not missing, detail))
     # Report JSONs (parse-check)
     for j in REPORT_JSONS:
         ok = bool(mlops._load_json(j)) if _exists('models', j) else False
         checks.append(_check(f'Report: {j}', ok, 'parsed OK' if ok else 'missing / unreadable'))
+    for crop in P.RF_CROPS:
+        rpt = mlops.crop_report(crop)
+        own = _exists('models', P.CROP_REPORT_FILE[crop])
+        ok = crop in rpt
+        checks.append(_check(
+            f'Report: {crop} metrics', ok,
+            ('parsed OK (%s)' % (P.CROP_REPORT_FILE[crop] if own
+                                 else 'shared legacy ' + P.LEGACY_CROP_REPORT_FILE))
+            if ok else 'missing / unreadable'))
     # Exports
     eda_pngs = len([f for f in os.listdir(mlops.EDA_DIR) if f.endswith('.png')]) if os.path.isdir(mlops.EDA_DIR) else 0
     cmp_pngs = len([f for f in os.listdir(os.path.join(BASE_DIR, 'comparison_output'))
@@ -373,12 +414,16 @@ def _interpreter_check(resolution=None):
 def _s4_diagnostics():
     checks = []
     # Models present + non-empty (NOT loaded/executed)
-    model_files = mlops.TRACK_FILES['rice'] + mlops.TRACK_FILES['crops']
-    empty = [f for f in model_files if _exists('models', f) and _size('models', f) == 0]
-    missing = [f for f in model_files if not _exists('models', f)]
-    checks.append(_check('Models', not missing and not empty,
+    # Through model_removal.missing_required, so a crop still served by the
+    # legacy shared files during the gap is not reported as missing artifacts --
+    # the same rule the Predict page and model_status use.
+    from app import model_removal
+    problems = []
+    for track in LIVE_TRACKS:
+        problems += model_removal.missing_required(track)
+    checks.append(_check('Models', not problems,
                          'all model artifacts present and non-empty (not executed)'
-                         if not missing and not empty else f'issues: {missing + empty}'))
+                         if not problems else f'issues: {problems}'))
     # Datasets readable (header only)
     readable = True
     for k in ('rice', 'mango', 'eggplant', 'weather'):
@@ -389,12 +434,19 @@ def _s4_diagnostics():
             readable = False
     checks.append(_check('Datasets readable', readable, 'all four parse (header read only)'))
     # Prediction pipeline present (files only — no run)
-    pipe_ok = _exists('src', 'predict.py') and _exists('src', 'predict_crops.py') and not missing
+    # `problems` is the legacy-aware missing-artifact list computed above (it
+    # replaced a raw file check that also produced a `missing` list).
+    pipe_ok = _exists('src', 'predict.py') and _exists('src', 'predict_crops.py') and not problems
     checks.append(_check('Prediction pipeline', pipe_ok, 'predict.py + predict_crops.py + models present (not run)'))
     # Background-task interpreter (resolved, never launched)
     checks.append(_interpreter_check())
     # Training outputs
-    checks.append(_check('Training outputs', _exists('models', 'evaluation_results.json') and _exists('models', 'crop_models_report.json'),
+    # Each crop needs a metrics report: its own, or the legacy combined one it
+    # is still served by.
+    crop_reports_ok = all(
+        _exists('models', P.CROP_REPORT_FILE[c])
+        or _exists('models', P.LEGACY_CROP_REPORT_FILE) for c in P.RF_CROPS)
+    checks.append(_check('Training outputs', _exists('models', 'evaluation_results.json') and crop_reports_ok,
                          'evaluation reports present'))
     # Research reports
     checks.append(_check('Research documentation', _exists('AUTH_RBAC_DEVELOPER_AUDIT.md') and _exists('PROJECT_ROADMAP.md'),
@@ -434,9 +486,14 @@ def _s5_deployment(research, db_counts):
     checks.append(_check('Prepared datasets available',
                          all(_exists('data', 'processed', f) for f in P.CROP_TABLE_FILES),
                          '3/3 prepared crop tables present'))
-    active = mlops.active_versions()
-    checks.append(_check('Models trained', 'rice' in active and 'crops' in active,
-                         f'active versions: {", ".join(active.keys())}'))
+    resolved = {t: mlops.resolve_active(t) for t in LIVE_TRACKS}
+    shared = sorted(t for t, (row, leg) in resolved.items() if row and leg)
+    detail = 'active versions: ' + ', '.join(
+        '%s=%s' % (t, row['version_label']) for t, (row, _l) in resolved.items() if row)
+    if shared:
+        detail += ' (%s served by the shared legacy model)' % ', '.join(shared)
+    checks.append(_check('Models trained', all(row for row, _l in resolved.values()),
+                         detail))
     checks.append(_check('Predictions working', (db_counts.get('predictions') or 0) > 0,
                          f'{db_counts.get("predictions")} predictions recorded'))
     checks.append(_check('Research reports generated', _exists('models', 'evaluation_results.json'), 'evaluation + crop reports present'))
@@ -532,7 +589,7 @@ def _s10_release(s3, s4, s5, db_counts):
         ('Dataset', s3['overall'] != 'Failed', 'Managed datasets present and validated.'),
         ('Preparation', all(_exists('data', 'processed', f) for f in P.CROP_TABLE_FILES),
          'Prepared crop tables present.'),
-        ('Models', 'rice' in mlops.active_versions() and 'crops' in mlops.active_versions(), 'Both model tracks trained & active.'),
+        ('Models', all(mlops.resolve_active(t)[0] for t in LIVE_TRACKS), 'Rice, Mango and Eggplant models trained & active.'),
         ('Prediction', (db_counts.get('predictions') or 0) > 0, 'Prediction pipeline in use (records present).'),
         ('Research validation', s5.get('research_readiness') is not None, 'Research Validation module composes all phases.'),
         ('Documentation', all(os.path.isfile(os.path.join(BASE_DIR, d)) for d in DOC_WHITELIST), 'Core documents present.'),

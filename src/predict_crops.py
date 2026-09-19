@@ -26,13 +26,11 @@ Random Forest decides the pest + severity, and the curated guidance for that
 pest/severity is attached (ML decision + documented expert guidance).
 
 Artifacts consumed (written by train_crop_rf.py)
-  models/mango_pest_rf.pkl
-  models/mango_severity_rf.pkl
-  models/mango_pest_categories.pkl
-  models/eggplant_pest_rf.pkl
-  models/eggplant_severity_rf.pkl
-  models/eggplant_pest_categories.pkl
-  models/crop_feature_cols.pkl
+  models/<crop>_pest_rf.pkl, models/<crop>_severity_rf.pkl
+  models/<crop>_pest_categories.pkl
+  models/<crop>_feature_cols.pkl -- each crop's own feature contract; until a
+      crop is retrained on its own, the legacy shared crop_feature_cols.pkl
+      serves in its place (see _resolve_artifact).
 """
 
 import os
@@ -44,6 +42,11 @@ sys.path.insert(0, os.path.dirname(__file__))
 
 from feature_engineering import classify_humidity, classify_season
 from ood_check import check_inputs
+
+try:
+    from src import paths as _paths
+except ImportError:                                  # imported with src/ on sys.path
+    import paths as _paths
 from rule_based import (
     RISK_COLORS,
     predict_mango as _rule_mango,
@@ -85,17 +88,40 @@ def _load(name):
     return _CACHE[name]
 
 
-def _feature_cols():
-    """Return the training feature order, validated against the in-code contract."""
-    cols = _load('crop_feature_cols.pkl')
+def _resolve_artifact(name):
+    """The file that actually serves `name` right now.
+
+    The crop's own artifact when it exists; otherwise its legacy shared
+    equivalent (src/paths.LEGACY_ARTIFACT_OF) -- the state of every deployment
+    between splitting Mango and Eggplant and each crop's first independent
+    training, when mango_feature_cols.pkl does not exist yet but the shared
+    crop_feature_cols.pkl does. app.model_removal.missing_required applies the
+    SAME rule, so "is this crop deployed?" and "can it be loaded?" always agree.
+
+    Returns `name` itself when neither exists, so the resulting error names the
+    file the crop is actually supposed to have.
+    """
+    if os.path.exists(os.path.join(MODELS_DIR, name)):
+        return name
+    legacy = _paths.LEGACY_ARTIFACT_OF.get(name)
+    if legacy and os.path.exists(os.path.join(MODELS_DIR, legacy)):
+        return legacy
+    return name
+
+
+def _feature_cols(crop):
+    """Return `crop`'s training feature order, validated against the in-code
+    contract. Each crop has its own copy since the Mango/Eggplant split."""
+    name = _resolve_artifact(_paths.CROP_FEATURE_COLS_FILE[crop])
+    cols = _load(name)
     if list(cols) != CROP_FEATURE_COLS:
         raise ValueError(
-            f"crop_feature_cols.pkl {list(cols)} != expected {CROP_FEATURE_COLS}")
+            f"{name} {list(cols)} != expected {CROP_FEATURE_COLS}")
     return list(cols)
 
 
 def _build_crop_row(month, temp, tempmax, tempmin, humidity, rainfall,
-                    growth_stage, stage_map) -> pd.DataFrame:
+                    growth_stage, stage_map, crop) -> pd.DataFrame:
     """Build the single inference row using the SAME transforms as training."""
     row = {
         'Month':            int(month),
@@ -109,7 +135,7 @@ def _build_crop_row(month, temp, tempmax, tempmin, humidity, rainfall,
         'season':           classify_season(int(month)),
         'growth_stage_enc': stage_map.get(growth_stage, 0),
     }
-    return pd.DataFrame([row])[_feature_cols()]
+    return pd.DataFrame([row])[_feature_cols(crop)]
 
 
 # ── Mango — Random Forest (pest + severity), rule-based fallback ──────────────
@@ -126,7 +152,7 @@ def predict_mango_ml(month: int, temp: float, tempmax: float, tempmin: float,
         pest_cats  = list(_load('mango_pest_categories.pkl'))
 
         X = _build_crop_row(month, temp, tempmax, tempmin, humidity, rainfall,
-                            growth_stage, MANGO_STAGES)
+                            growth_stage, MANGO_STAGES, 'mango')
 
         pest_idx        = int(pest_model.predict(X)[0])
         pest_proba      = pest_model.predict_proba(X)[0]
@@ -207,7 +233,7 @@ def predict_eggplant_ml(month: int, temp: float, tempmax: float, tempmin: float,
         pest_cats  = list(_load('eggplant_pest_categories.pkl'))
 
         X = _build_crop_row(month, temp, tempmax, tempmin, humidity, rainfall,
-                            growth_stage, EGGPLANT_STAGES)
+                            growth_stage, EGGPLANT_STAGES, 'eggplant')
 
         pest_idx        = int(pest_model.predict(X)[0])
         pest_proba      = pest_model.predict_proba(X)[0]
@@ -277,7 +303,9 @@ def crop_runtime_status() -> dict:
         'eggplant': ['eggplant_pest_rf.pkl', 'eggplant_severity_rf.pkl', 'eggplant_pest_categories.pkl'],
     }.items():
         ok, detail = True, {}
-        for f in files + ['crop_feature_cols.pkl']:
+        # This crop's own feature contract, or the legacy shared one serving in
+        # its place -- whichever inference would actually load.
+        for f in files + [_resolve_artifact(_paths.CROP_FEATURE_COLS_FILE[key])]:
             try:
                 obj = _load(f)
                 detail[f] = type(obj).__name__

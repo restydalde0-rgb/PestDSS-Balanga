@@ -56,18 +56,27 @@ deployable set.
 
 TRACK GRANULARITY
 -----------------
-There are exactly two tracks, ``rice`` and ``crops``, and ``crops`` means Mango
-and Eggplant together. That is not a simplification made here: ``train_crop_rf``
-trains both in one run, and both share ``crop_feature_cols.pkl``. Removing one
-crop's forests alone is not expressible, and the UI says so rather than implying
-a granularity the code does not have.
+Rice, Mango and Eggplant are three independent tracks, each removable on its
+own. Mango and Eggplant used to be one ``crops`` track, trained together and
+sharing ``crop_feature_cols.pkl``; that track is now LEGACY (mlops.LEGACY_TRACKS),
+kept so historical crops_v* versions stay readable and restorable, and never
+removable. Removing it would delete all eight shared filenames, including
+per-crop files that may by then belong to an independently trained version.
 
-``model_versions.track`` used to carry ``CHECK (track IN ('rice','crops'))``,
-which made that granularity a storage-level fact as well. The constraint has
-since been removed (app/schema_migrations.py) so that per-crop tracks CAN be
-stored; the allowed values are now ``app.mlops.TRACKS``, validated in Python.
-Nothing writes a per-crop track yet, and until the training, artifact and
-consumer layers are split, ``crops`` remains the only crop track there is.
+THE GAP BEFORE A CROP'S FIRST OWN TRAINING
+------------------------------------------
+Until a crop is retrained on its own, two of its required files
+(<crop>_feature_cols.pkl, <crop>_model_report.json) do not exist; the legacy
+shared files (src/paths.LEGACY_ARTIFACT_OF) serve in their place. Two rules
+follow, and both matter:
+
+  * missing_required() counts a legacy equivalent as present. Otherwise a
+    working Mango model reads "Model Unavailable" -- the defect found in
+    commit 63c2a3f.
+  * remove() REFUSES a track in that state. Its snapshot would have to be
+    assembled from the shared legacy files -- a crops-wide report filed as
+    Mango's own -- and an archive must never contain anything that was not
+    genuinely that version. Train the crop first.
 """
 import hashlib
 import json
@@ -78,6 +87,7 @@ from datetime import datetime
 
 from app import mlops
 from app.db import DB_PATH
+from src import paths as P
 
 #: Where the "this was removed deliberately" record lives, one JSON per track.
 #: A sibling of models/versions/ rather than a database table: adding a table
@@ -87,8 +97,12 @@ STATE_DIR = os.path.join(mlops.MODELS_DIR, '_model_state')
 
 #: Human labels for a track, used in prose and in the typed confirmation.
 TRACK_LABELS = {
-    'rice':  'Rice Prediction Models',
-    'crops': 'Mango & Eggplant Prediction Models',
+    'rice':     'Rice Prediction Models',
+    'mango':    'Mango Prediction Models',
+    'eggplant': 'Eggplant Prediction Models',
+    # LEGACY: kept so version history and restore messages can name it. It is
+    # never offered for removal (ui_tracks) and remove() refuses it.
+    'crops':    'Mango & Eggplant Prediction Models (legacy shared)',
 }
 
 #: Vocabulary shared with the dataset side. 'removed' is an administrator's
@@ -121,6 +135,25 @@ def all_files(track):
     return required_files(track) + companion_files(track)
 
 
+def _usable(name):
+    """Is models/<name> a real, non-empty file?"""
+    path = os.path.join(mlops.MODELS_DIR, name)
+    try:
+        return os.path.isfile(path) and os.path.getsize(path) > 0
+    except OSError:
+        return False
+
+
+def served_by_legacy(track):
+    """Required files of `track` that are absent themselves but covered by a
+    legacy shared equivalent -- i.e. the crop is still in the gap before its
+    first independent training. [] for any track not in that state."""
+    return [name for name in required_files(track)
+            if not _usable(name)
+            and P.LEGACY_ARTIFACT_OF.get(name)
+            and _usable(P.LEGACY_ARTIFACT_OF[name])]
+
+
 def missing_required(track):
     """Required artifacts that are absent or empty in models/ right now.
 
@@ -128,16 +161,15 @@ def missing_required(track):
     that way: a zero-byte pickle is not a model, and reporting the track as
     healthy because a file name exists would be the exact dishonesty this
     module was written to end.
+
+    A per-crop file whose legacy shared equivalent is present is NOT missing:
+    src/predict_crops.py loads the equivalent in exactly that case, so the model
+    genuinely is deployed and usable. Reporting it absent was the 63c2a3f
+    defect -- a working Mango model shown as "Model Unavailable".
     """
-    out = []
-    for name in required_files(track):
-        path = os.path.join(mlops.MODELS_DIR, name)
-        try:
-            if not os.path.isfile(path) or os.path.getsize(path) <= 0:
-                out.append(name)
-        except OSError:
-            out.append(name)
-    return out
+    legacy_ok = set(served_by_legacy(track))
+    return [name for name in required_files(track)
+            if not _usable(name) and name not in legacy_ok]
 
 
 def artifacts_present(track):
@@ -177,7 +209,12 @@ def describe(track):
     if state == STATE_PRESENT:
         return {'track': track, 'label': label, 'available': True,
                 'state': state, 'status': None, 'phrase': '', 'note': '',
-                'missing': []}
+                'missing': [],
+                # Non-empty while the crop is still served by the shared
+                # pre-split files. remove() refuses in exactly this state, so
+                # the page reads the same fact to explain it instead of
+                # offering a button that can only fail.
+                'legacy_files': served_by_legacy(track)}
     removed = state == STATE_REMOVED
     st = read_state(track)
     return {
@@ -201,12 +238,21 @@ def describe(track):
 
 
 def all_states():
-    """``{track: describe(track)}`` for every track — the page-level view."""
+    """``{track: describe(track)}`` for every track, legacy included -- version
+    history and restore still need to describe the legacy 'crops' track."""
     return {t: describe(t) for t in mlops.TRACK_FILES}
 
 
+def ui_tracks():
+    """Tracks a page may offer to train or remove: every track except the
+    legacy ones, in a stable display order."""
+    order = ('rice',) + tuple(P.RF_CROPS)
+    live = [t for t in mlops.TRACK_FILES if t not in mlops.LEGACY_TRACKS]
+    return sorted(live, key=lambda t: order.index(t) if t in order else len(order))
+
+
 #: Which track answers for a crop, for the surfaces that speak per crop.
-TRACK_OF_CROP = {'Rice': 'rice', 'Mango': 'crops', 'Eggplant': 'crops'}
+TRACK_OF_CROP = {'Rice': 'rice', 'Mango': 'mango', 'Eggplant': 'eggplant'}
 
 
 def crop_available(crop):
@@ -365,6 +411,22 @@ def remove(track, username=None):
         return False, ('A training run is in progress. Wait for it to finish '
                        'before removing a model — a removal must not delete '
                        'files while training is writing them.'), None
+
+    if track in mlops.LEGACY_TRACKS:
+        return False, ('%s is a legacy record kept only for version history. '
+                       'It cannot be removed: its files share names with the '
+                       'independent Mango and Eggplant models. Remove those '
+                       'individually instead.' % label), None
+
+    if served_by_legacy(track):
+        row, _is_legacy = mlops.resolve_active(track)
+        via = (' (%s)' % row['version_label']) if row else ''
+        crop = label.split()[0]
+        return False, ('%s are still served by the shared legacy Mango & '
+                       'Eggplant model%s, so there is no independent %s version '
+                       'to snapshot. Train %s first to give it its own version; '
+                       'it can then be removed on its own. Nothing was changed.'
+                       % (label, via, crop, crop)), None
 
     if not artifacts_present(track):
         return False, 'Those model artifacts are already absent.', None
