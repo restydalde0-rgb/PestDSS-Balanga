@@ -44,11 +44,16 @@ from app import schema_migrations as sm
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-#: The column contract, in order. Duplicated from
-#: tests/test_forecast_rbac.py::test_model_versions_table_is_untouched on
-#: purpose, so the contract is asserted from both sides of the migration.
+#: The nine columns the CHECK-removal rebuild copies, in order. The migration
+#: tests below operate on exactly this shape and must keep doing so.
 CONTRACT = ['id', 'created_at', 'track', 'version_label', 'archive_dir',
             'metrics_json', 'trained_by', 'active', 'dataset_fingerprint']
+
+#: The LIVE schema: the nine above, then the four review-workflow columns that
+#: app._init_db adds AFTER the migration (schema_migrations.REVIEW_COLUMNS).
+#: Duplicated from tests/test_forecast_rbac.py::test_model_versions_table_is_untouched
+#: on purpose, so the live contract is asserted from both files.
+LIVE_CONTRACT = CONTRACT + ['status', 'reviewed_by', 'reviewed_at', 'review_note']
 
 #: The schema exactly as it was before this change: eight columns with the CHECK
 #: constraint, plus the ninth appended by ALTER TABLE, which is how every
@@ -486,7 +491,9 @@ def test_init_db_migrates_a_restored_pre_migration_database(tmp_path, monkeypatc
     try:
         assert 'CHECK' not in ddl(conn).upper()
         assert snapshot(conn) == before
-        assert columns(conn) == CONTRACT
+        # Migrated first (nine columns copied intact, `before` compares them),
+        # then widened by the review columns.
+        assert columns(conn) == LIVE_CONTRACT
     finally:
         conn.close()
 
@@ -500,7 +507,7 @@ def test_a_fresh_database_is_born_without_the_check(tmp_path, monkeypatch):
     conn = sqlite3.connect(path)
     try:
         assert 'CHECK' not in ddl(conn).upper()
-        assert columns(conn) == CONTRACT
+        assert columns(conn) == LIVE_CONTRACT
         assert sm.model_versions_has_track_check(conn) is False
         # A fresh database needs no rebuild, so it keeps no archive table.
         assert not _tables_like(conn, 'model_versions_pre_split_%')
@@ -558,7 +565,7 @@ def test_the_live_schema_matches_the_contract(app):
     from app.db import get_db
     conn = get_db()
     try:
-        assert columns(conn) == CONTRACT
+        assert columns(conn) == LIVE_CONTRACT
     finally:
         conn.close()
 

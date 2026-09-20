@@ -155,6 +155,18 @@ def _init_db():
         print('[PestDSS] model_versions track migration skipped: %s' % exc,
               file=sys.stderr)
 
+    # Review workflow columns, then the one-active-version-per-track index.
+    # AFTER the migration above on purpose: the rebuild copies exactly the
+    # original nine columns (and refuses to run on a table carrying more).
+    # Neither step can stop the app starting: duplicate active rows make the
+    # index impossible, so it is skipped and reported (System Health shows it).
+    schema_migrations.add_review_columns(conn)
+    _index_ok, _dupes = schema_migrations.ensure_active_index(conn)
+    if _dupes:
+        print('[PestDSS] ux_model_active NOT created: more than one active '
+              'model version for %s. Resolve by hand.' % ', '.join(_dupes),
+              file=sys.stderr)
+
     # ── Forecast model registry ───────────────────────────────────────────────
     # Statistical OBSERVATION-FREQUENCY forecasting is a separate lifecycle from
     # the pest/severity classifiers, so it gets its own registry rather than

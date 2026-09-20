@@ -181,3 +181,9 @@ $RECYCLE.BIN/
 .ipynb_checkpoints/
 
 .cache/
+
+# Cross-process pipeline lock (app/pipeline_lock.py). Runtime state, never
+# committed; stale locks are moved aside to _pipeline.lock.stale-<time>.
+models/_pipeline.lock
+models/_pipeline.lock.stale-*
+models/_pipeline.lock.*.tmp

@@ -235,7 +235,7 @@ def status_follows_restore(key):
     return ds.TRACK_OF.get(key) is not None
 
 
-def restore(key, filename):
+def _restore_unlocked(key, filename):
     """Restore one snapshot over the live dataset file. Returns (ok, message).
 
     Order matters and mirrors the existing mutating functions:
@@ -342,7 +342,7 @@ def _mark_removed(key, snapshot):
         json.dump(state, f, indent=2)
 
 
-def remove(key):
+def _remove_unlocked(key):
     """Delete the live dataset file, snapshotting it first. Returns
     (ok, message, snapshot_name).
 
@@ -397,3 +397,39 @@ def remove(key):
     ds._invalidate_caches()
     return True, (f'{ds.DATASETS[key]["label"]} was removed. A snapshot was '
                   f'saved as {snapshot}, so it can be restored.'), snapshot
+
+
+# -- Cross-process locking ------------------------------------------------------
+#
+# Restoring or removing a crop training CSV is a write to a model's training
+# data, so it takes app.pipeline_lock like every other such write (see
+# app.datasets). Weather stays unlocked. The bodies above are unchanged.
+
+def _busy_result(exc, arity):
+    return (False, str(exc)) if arity == 2 else (False, str(exc), None)
+
+
+def restore(key, filename):
+    """Restore one snapshot over the live dataset -- see _restore_unlocked.
+    Returns (ok, message)."""
+    from app import pipeline_lock
+    if key not in pipeline_lock.LOCKED_DATASETS:
+        return _restore_unlocked(key, filename)
+    try:
+        with pipeline_lock.held('dataset_restore', crop=key):
+            return _restore_unlocked(key, filename)
+    except pipeline_lock.PipelineBusy as exc:
+        return _busy_result(exc, 2)
+
+
+def remove(key):
+    """Remove the live dataset file after snapshotting it -- see
+    _remove_unlocked. Returns (ok, message, snapshot_name)."""
+    from app import pipeline_lock
+    if key not in pipeline_lock.LOCKED_DATASETS:
+        return _remove_unlocked(key)
+    try:
+        with pipeline_lock.held('dataset_remove', crop=key):
+            return _remove_unlocked(key)
+    except pipeline_lock.PipelineBusy as exc:
+        return _busy_result(exc, 3)

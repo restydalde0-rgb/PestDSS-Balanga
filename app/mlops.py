@@ -13,9 +13,14 @@ import shutil
 import sqlite3
 import subprocess
 import threading
+# Bound directly, not reached through `subprocess.`: tests (and anything else)
+# may replace this module's `subprocess` attribute to intercept Popen, and the
+# heartbeat loop must still recognise a timeout.
+from subprocess import TimeoutExpired as _TimeoutExpired
 import time
 from datetime import datetime
 
+from app import pipeline_lock
 from app.db import DB_PATH, log_action
 
 from src import interpreter
@@ -79,7 +84,13 @@ TRACK_FILES = {
 # every archive created before this was added has none of them, and those
 # versions must remain restorable. See app/model_restore.py.
 COMPANION_FILES = {
-    'rice': ['pest_label_map.pkl', 'severity_thresholds.pkl'],
+    # test_split.pkl is written by training and read back by evaluate_model.
+    # It belongs to the version that produced it: archived and restored WITH
+    # it, or Evaluate scores a restored model on another run's held-out rows
+    # -- rows that may be in that model's own training set. A companion, not a
+    # required file, so every existing Rice archive (none carries it) stays
+    # restorable; model_restore handles those archives explicitly.
+    'rice': ['pest_label_map.pkl', 'severity_thresholds.pkl', 'test_split.pkl'],
     'mango': [],
     'eggplant': [],
     'crops': [],
@@ -104,6 +115,18 @@ TRACKS = frozenset(TRACK_FILES)
 def valid_track(track):
     """Server-side track validation. Every writer calls this before inserting."""
     return isinstance(track, str) and track in TRACKS
+
+
+#: Review state of a model version (model_versions.status). NULL means the row
+#: predates the review workflow. Validated here rather than by a CHECK
+#: constraint -- the same decision as TRACKS above, for the same reason.
+VERSION_STATUSES = frozenset(('candidate', 'approved', 'rejected'))
+
+
+def valid_status(status):
+    """None (a pre-review row) or one of VERSION_STATUSES."""
+    return status is None or (isinstance(status, str)
+                              and status in VERSION_STATUSES)
 
 
 TASKS = {
@@ -164,6 +187,18 @@ TASKS = {
         'train_track': None,
     },
 }
+
+#: Tasks that write models/ and therefore take the cross-process pipeline lock.
+#: 'eda' writes only eda_output/ and EDA_REPORT.md, and only READS the Rice
+#: table (whose writers replace it atomically), so it does not.
+LOCKING_TASKS = frozenset(t for t, spec in TASKS.items()
+                          if spec['train_track']) | {'evaluate'}
+
+NO_TEST_SPLIT_MESSAGE = (
+    'The deployed Rice version has no stored test split -- it was restored from '
+    'an archive made before the split was kept with each version. Evaluating it '
+    'against another run\'s split could score it on rows it was trained on, so '
+    'Evaluate is unavailable. Retrain Rice to evaluate it.')
 
 # Every file (or glob) a task may create/overwrite, relative to BASE_DIR.
 # Used for the timestamped pre-run backup, failure restore, and the
@@ -704,7 +739,10 @@ def _snapshot_for_rollback(track):
     dest = os.path.join(VERSIONS_DIR, f'_rollback_{track}')
     shutil.rmtree(dest, ignore_errors=True)
     os.makedirs(dest, exist_ok=True)
-    for name in TRACK_FILES[track]:
+    # Companions too. Training rewrites them (the Rice label map, severity
+    # audit and test split), so a failed run restored from required files alone
+    # would leave the old models beside a new run's split and label map.
+    for name in TRACK_FILES[track] + COMPANION_FILES.get(track, []):
         src = os.path.join(MODELS_DIR, name)
         if os.path.exists(src):
             shutil.copy2(src, dest)
@@ -865,15 +903,55 @@ def start_task(task, username):
     python = interpreter.resolve()
     if python.path is None:
         return False, interpreter.UNRESOLVED_MESSAGE
+
+    # Evaluate scores the deployed Rice models on the held-out rows stored WITH
+    # them. A version restored from an archive that predates storing its split
+    # has none -- and scoring it on another run's split can leak its own
+    # training rows into the test set. Refuse rather than report inflated
+    # figures. Checked before any state changes, like the interpreter above.
+    if task == 'evaluate' and not os.path.isfile(
+            os.path.join(MODELS_DIR, 'test_split.pkl')):
+        return False, NO_TEST_SPLIT_MESSAGE
+
+    # Cross-process lock, for every task that writes models/. Taken AFTER the
+    # checks above (a refusal must change nothing) and released by the worker
+    # thread when the run ends -- see _run's finally.
+    lock_token = None
+    if task in LOCKING_TASKS:
+        try:
+            lock_token = pipeline_lock.acquire(
+                'evaluate' if task == 'evaluate' else 'train',
+                crop=TASKS[task]['train_track'] or 'rice', owner=username)
+        except pipeline_lock.PipelineBusy as exc:
+            return False, str(exc)
+
     start_ts = time.time()
     with _lock:
         if _job['running']:
+            if lock_token:
+                pipeline_lock.release(lock_token)
             return False, (f"Another operation ({_job['label']}) is still "
                            "running. Please wait for it to finish.")
         _job.update(running=True, task=task, label=TASKS[task]['label'],
                     started_at=datetime.now().strftime('%b %d, %Y %I:%M %p'),
                     started_ts=start_ts, phase='running',
                     started_by=username)
+    try:
+        return _launch(task, username, python, start_ts, lock_token)
+    except BaseException:
+        # Anything that fails before the worker thread owns the lock must give
+        # it back, or every write in the app is refused until it goes stale.
+        if lock_token:
+            pipeline_lock.release(lock_token)
+        with _lock:
+            _job.update(running=False, task=None, label=None, started_at=None,
+                        started_ts=None, phase=None, started_by=None,
+                        log_path=None)
+        raise
+
+
+def _launch(task, username, python, start_ts, lock_token):
+    """The body of start_task after the job slot and lock are claimed."""
 
     os.makedirs(ML_LOG_DIR, exist_ok=True)
     stamp = datetime.now().strftime('%Y%m%d_%H%M%S')
@@ -910,13 +988,59 @@ def start_task(task, username):
                username=username)
 
     def _run():
+        try:
+            _run_body()
+        except Exception as exc:                               # noqa: BLE001
+            # Anything escaping the body used to kill this thread with the job
+            # slot still claimed -- the ML page then showed "running" forever
+            # and refused every task. With the pipeline lock released in the
+            # finally below, that would also leave the lock free but the slot
+            # stuck. Record the run as failed so the two agree again.
+            detail = 'internal error: %s' % exc
+            try:
+                log_action(f'ML Task Finish: {TASKS[task]["label"]}',
+                           target=task, status='Failed', details=detail[:900],
+                           username=username)
+            except Exception:                                  # noqa: BLE001
+                pass
+            with _lock:
+                if _job['running'] and _job['task'] == task:
+                    _job.update(running=False, task=None, label=None,
+                                started_at=None, started_ts=None, phase=None,
+                                started_by=None, log_path=None,
+                                last_result={
+                                    'task': task,
+                                    'label': TASKS[task]['label'],
+                                    'status': 'Failed', 'detail': detail,
+                                    'version': None, 'log_path': log_path,
+                                    'exit_code': None, 'verified': {},
+                                    'elapsed_seconds': round(
+                                        time.time() - start_ts, 1),
+                                    'backup_dir': None,
+                                    'finished_at': datetime.now()
+                                    .strftime('%b %d, %Y %I:%M %p'),
+                                })
+        finally:
+            if lock_token:
+                pipeline_lock.release(lock_token)
+
+    def _run_body():
         status, detail, rc, verified = 'Success', '', None, {}
         try:
             with open(log_path, 'w', encoding='utf-8') as logf:
                 proc = subprocess.Popen(
                     [python.path, '-u', RUNNER, task],
                     cwd=BASE_DIR, stdout=logf, stderr=subprocess.STDOUT)
-                rc = proc.wait()
+                # Wait in slices so the lock's heartbeat stays fresh for as
+                # long as the run genuinely lives; a dead worker stops beating
+                # and its lock goes stale on its own.
+                while True:
+                    try:
+                        rc = proc.wait(timeout=pipeline_lock.HEARTBEAT_SECONDS)
+                        break
+                    except _TimeoutExpired:
+                        if lock_token:
+                            pipeline_lock.heartbeat(lock_token)
             if rc != 0:
                 status = 'Failed'
                 detail = f'exit code {rc} — see log {os.path.basename(log_path)}'

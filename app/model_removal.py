@@ -394,7 +394,7 @@ def _snapshot(track):
     return label, version_id, copied
 
 
-def remove(track, username=None):
+def _remove_unlocked(track, username=None):
     """Remove a track's deployed artifacts as a unit. ``(ok, message, info)``.
 
     Snapshot first, always — and verified before a single file is deleted, so a
@@ -475,3 +475,19 @@ def remove(track, username=None):
         'version_id': version_id,
         'files': deleted,
     }
+
+
+# -- Cross-process locking ------------------------------------------------------
+#
+# Removing a model deletes files from models/, so it takes app.pipeline_lock
+# like every other write there. The body above is unchanged.
+
+def remove(track, username=None):
+    """Remove a track's deployed artifacts as a unit -- see _remove_unlocked.
+    Returns (ok, message, info)."""
+    from app import pipeline_lock
+    try:
+        with pipeline_lock.held('model_remove', crop=track, owner=username):
+            return _remove_unlocked(track, username)
+    except pipeline_lock.PipelineBusy as exc:
+        return False, str(exc), None

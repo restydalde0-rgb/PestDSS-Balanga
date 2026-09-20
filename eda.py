@@ -696,7 +696,10 @@ def build_report(df, real, by_year, by_month, corr):
       'should not be read as certain future events.')
     pest_top, sev_top = _top_features(top_n=3)
     if pest_top and sev_top:
-        w(f'- In the **production Decision Trees** (`models/evaluation_results.json`), the most '
+        # Rice is a hybrid: a Decision Tree for pest, a Random Forest for severity
+        # (src/train_model.py PEST_ALGORITHM / SEVERITY_ALGORITHM).
+        w(f'- In the **production Rice models** -- a Decision Tree for pest, a Random '
+          f'Forest for severity (`models/evaluation_results.json`) -- the most '
           f'informative features are **{", ".join(pest_top)}** for the pest model and '
           f'**{", ".join(sev_top)}** for the severity model. The two models lean on different '
           f'signals: the **pest** model is driven mainly by **temperature and humidity**, while '

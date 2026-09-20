@@ -282,8 +282,11 @@ def test_model_versions_table_is_untouched(app):
     conn = get_db()
     cols = [r[1] for r in conn.execute("PRAGMA table_info(model_versions)")]
     conn.close()
+    # The nine original columns, then the four review-workflow columns added
+    # by app._init_db (app/schema_migrations.py REVIEW_COLUMNS), all nullable.
     assert cols == ['id', 'created_at', 'track', 'version_label', 'archive_dir',
-                    'metrics_json', 'trained_by', 'active', 'dataset_fingerprint']
+                    'metrics_json', 'trained_by', 'active', 'dataset_fingerprint',
+                    'status', 'reviewed_by', 'reviewed_at', 'review_note']
 
 
 def test_no_prediction_records_are_created_by_the_forecast_module(app):

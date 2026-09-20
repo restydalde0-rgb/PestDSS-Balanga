@@ -334,27 +334,25 @@ def get_status():
 
 
 def _ml_busy_conflict(track):
-    """One-way interlock with ML Management.
+    """One-way interlock with everything that writes this crop's dataset.
 
-    A forecast run reads the managed dataset CSV. If an ML task is currently
-    REBUILDING that CSV (feature engineering rewrites data/processed/features.csv),
-    the forecast would read a half-written file. Refuse in that one case only.
-    Training runs are not a conflict: they consume the dataset, they do not
-    rewrite it. mlops.start_task() is never modified, so a forecast run can
-    never block a retrain.
+    A forecast run reads the managed dataset CSV, so it must not start while
+    that CSV is being imported, edited, restored or removed, or while a
+    pipeline for the same crop holds app.pipeline_lock. Other crops are not a
+    conflict. The forecast never TAKES the lock, so a forecast run can never
+    block a retrain.
+
+    This used to key on an ML task's `rebuilds_dataset` attribute, which only
+    the Feature Engineering task ever set. Since that task was removed the
+    check could not fire at all -- while dataset imports, which do rewrite the
+    CSV, were never covered. Reading the cross-process lock fixes both.
     """
     try:
-        from app import mlops
-        st = mlops.get_status()
-        if not st.get('running'):
-            return None
-        task = st.get('task')
-        spec = mlops.TASKS.get(task, {})
-        rebuilds = spec.get('rebuilds_dataset')
-        if rebuilds and rebuilds == dataset_key(track):
-            return (f'ML Management is currently rebuilding the '
-                    f'{dataset_key(track)} dataset ("{spec.get("label", task)}"). '
-                    f'Wait for it to finish, then run the forecast.')
+        from app import pipeline_lock
+        holder = pipeline_lock.status()
+        if holder and holder.get('crop') == dataset_key(track):
+            return ('The %s dataset is in use: %s'
+                    % (dataset_key(track), pipeline_lock.describe(holder)))
     except Exception:
         return None
     return None

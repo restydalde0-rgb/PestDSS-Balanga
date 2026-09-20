@@ -24,6 +24,7 @@ from datetime import datetime
 import pandas as pd
 
 from app import dataset_validation as dv
+from app import pipeline_lock
 from src import paths as P
 
 BASE_DIR    = os.path.dirname(os.path.dirname(__file__))
@@ -720,7 +721,7 @@ def _validate_and_rederive_row(key, values, df=None):
     return [str(prepared.get(c, '')) for c in cols]
 
 
-def add_row(key, form):
+def _add_row_unlocked(key, form):
     with _write_lock:
         df = read_df(key)
         row = _validate_and_rederive_row(key, _form_to_row(key, form), df)
@@ -735,7 +736,7 @@ def add_row(key, form):
     return bak
 
 
-def edit_row(key, row_id, form):
+def _edit_row_unlocked(key, row_id, form):
     with _write_lock:
         df = read_df(key)
         if not 0 <= row_id < len(df):
@@ -751,7 +752,7 @@ def edit_row(key, row_id, form):
     return bak
 
 
-def delete_row(key, row_id):
+def _delete_row_unlocked(key, row_id):
     with _write_lock:
         df = read_df(key)
         if not 0 <= row_id < len(df):
@@ -818,7 +819,7 @@ def _schema_error(key, got):
     return msg
 
 
-def prepare_import(key, file_storage):
+def _prepare_import_unlocked(key, file_storage):
     """Full Import Dataset pipeline for a bulk upload (UI label: "Import
     Dataset"; the function name is the stable backend contract):
 
@@ -914,6 +915,45 @@ def prepare_import(key, file_storage):
     summary['status'] = 'Ready for Analytics' if key == 'weather' else 'Ready to Retrain'
     _write_state(key, summary['status'], summary)
     return summary
+
+
+# -- Cross-process locking for writes to a model's training data ---------------
+#
+# Every write to a crop training CSV takes app.pipeline_lock, so a dataset can
+# never change underneath a training run (whose recorded fingerprint would then
+# describe a file it was not trained on) or under a model restore. The weather
+# dataset feeds no model and stays unlocked. Bodies above are unchanged; these
+# wrappers only add the lock and turn a busy lock into the DatasetError every
+# caller already reports to the administrator.
+
+def _locked(purpose, key, fn, *args, lock_token=None):
+    if key not in pipeline_lock.LOCKED_DATASETS:
+        return fn(*args)
+    try:
+        with pipeline_lock.held(purpose, crop=key, token=lock_token):
+            return fn(*args)
+    except pipeline_lock.PipelineBusy as exc:
+        raise DatasetError(str(exc))
+
+
+def add_row(key, form):
+    return _locked('record_edit', key, _add_row_unlocked, key, form)
+
+
+def edit_row(key, row_id, form):
+    return _locked('record_edit', key, _edit_row_unlocked, key, row_id, form)
+
+
+def delete_row(key, row_id):
+    return _locked('record_edit', key, _delete_row_unlocked, key, row_id)
+
+
+def prepare_import(key, file_storage, lock_token=None):
+    """Import a CSV into a managed dataset -- see _prepare_import_unlocked for
+    the full pipeline. Takes the cross-process lock for crop datasets, or runs
+    inside one the caller already holds when `lock_token` is given."""
+    return _locked('import', key, _prepare_import_unlocked, key, file_storage,
+                   lock_token=lock_token)
 
 
 # Backwards-compatible alias (older callers / tests may import import_csv).

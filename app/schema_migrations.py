@@ -38,10 +38,12 @@ DESIGN CONSTRAINTS
 import sqlite3
 from datetime import datetime
 
-#: The ordered column contract of ``model_versions``.
+#: The ordered column contract of ``model_versions`` as the CHECK-removal
+#: rebuild knows it -- the nine original columns. REVIEW_COLUMNS (below) are
+#: added after it, so the live table is these nine followed by those four;
+#: tests/test_forecast_rbac.py pins the full thirteen.
 #:
-#: Order matters and is asserted by tests/test_forecast_rbac.py, which pins this
-#: exact list. ``dataset_fingerprint`` is LAST because it was originally appended
+#: Order matters. ``dataset_fingerprint`` is LAST because it was originally appended
 #: by ALTER TABLE, and a rebuild must reproduce the same order rather than
 #: quietly renumbering the columns underneath every ``SELECT *`` in the codebase.
 MODEL_VERSIONS_COLUMNS = (
@@ -202,6 +204,19 @@ def migrate_model_versions_track(conn, stamp=None, log=None):
                     raise MigrationAborted(
                         'table %s already exists -- a previous migration may be '
                         'half-finished. Investigate before retrying.' % name)
+
+            # This rebuild copies exactly MODEL_VERSIONS_COLUMNS. It must run
+            # before any later column is added (app._init_db's order ensures
+            # that); if it ever met a table carrying columns it does not know,
+            # the copy would drop their data without a word. Refuse instead.
+            unknown = [r[1] for r in conn.execute(
+                'PRAGMA table_info(model_versions)')
+                if r[1] not in MODEL_VERSIONS_COLUMNS]
+            if unknown:
+                raise MigrationAborted(
+                    'model_versions has columns this rebuild would not copy '
+                    '(%s) -- refusing rather than dropping their data.'
+                    % ', '.join(unknown))
 
             extras = conn.execute(
                 "SELECT type, name FROM sqlite_master "
@@ -388,3 +403,62 @@ def rollback_model_versions_track(conn, archive):
     finally:
         conn.isolation_level = previous_isolation
     return parked
+
+
+# -- Review workflow (Phase 3) ---------------------------------------------------
+#
+# Plain ADD COLUMN -- no rebuild. Possible without one because the CHECK
+# constraint is gone (above), and every column is nullable: NULL marks a row that
+# predates the review workflow. Values are validated in Python
+# (app.mlops.VERSION_STATUSES), never by the database.
+
+#: Columns added after MODEL_VERSIONS_COLUMNS, in this order.
+REVIEW_COLUMNS = (
+    ('status',      'TEXT'),        # 'candidate' | 'approved' | 'rejected' | NULL
+    ('reviewed_by', 'TEXT'),
+    ('reviewed_at', 'TIMESTAMP'),
+    ('review_note', 'TEXT'),
+)
+
+
+def add_review_columns(conn):
+    """Add any missing review column. Idempotent. Returns the names added."""
+    have = {r[1] for r in conn.execute('PRAGMA table_info(model_versions)')}
+    added = []
+    for name, decl in REVIEW_COLUMNS:
+        if name not in have:
+            conn.execute('ALTER TABLE model_versions ADD COLUMN %s %s'
+                         % (name, decl))
+            added.append(name)
+    return added
+
+
+def duplicate_active_tracks(conn):
+    """Tracks with more than one active version -- which the unique index
+    below forbids, and which must be resolved by hand before it can exist."""
+    return [r[0] for r in conn.execute(
+        'SELECT track FROM model_versions WHERE active = 1 '
+        'GROUP BY track HAVING COUNT(*) > 1')]
+
+
+def ensure_active_index(conn):
+    """Create ux_model_active -- at most one active version per track, enforced
+    by the storage engine (the forecast registry's ux_forecast_active, applied
+    here). Returns (present, duplicates).
+
+    Never raises for duplicates: CREATE UNIQUE INDEX would fail on them, and a
+    failure here runs at application start. The index is skipped instead and
+    the duplicates are returned so the caller (and System Health) can report
+    them loudly. An existing index is left as it is.
+    """
+    exists = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'index' "
+        "AND name = 'ux_model_active'").fetchone()
+    if exists:
+        return True, []
+    dupes = duplicate_active_tracks(conn)
+    if dupes:
+        return False, dupes
+    conn.execute('CREATE UNIQUE INDEX IF NOT EXISTS ux_model_active '
+                 'ON model_versions(track) WHERE active = 1')
+    return True, []

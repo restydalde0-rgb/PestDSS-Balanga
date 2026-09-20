@@ -424,6 +424,28 @@ def _s4_diagnostics():
     checks.append(_check('Models', not problems,
                          'all model artifacts present and non-empty (not executed)'
                          if not problems else f'issues: {problems}'))
+    # One active version per track, enforced by the database (ux_model_active).
+    # _init_db skips the index -- rather than refusing to start -- when duplicate
+    # active rows already exist; this is where that becomes visible.
+    try:
+        from app import schema_migrations as _sm
+        _conn = get_db()
+        try:
+            _has_ix = _conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'index' "
+                "AND name = 'ux_model_active'").fetchone() is not None
+            _dupes = _sm.duplicate_active_tracks(_conn)
+        finally:
+            _conn.close()
+        checks.append(_check(
+            'Active-version guard', _has_ix and not _dupes,
+            'one active version per track is enforced by the database'
+            if _has_ix and not _dupes else
+            ('more than one active version for %s -- resolve by hand'
+             % ', '.join(_dupes) if _dupes else 'ux_model_active index missing')))
+    except Exception as _exc:                                  # noqa: BLE001
+        checks.append(_check('Active-version guard', False,
+                             'could not be checked: %s' % _exc))
     # Datasets readable (header only)
     readable = True
     for k in ('rice', 'mango', 'eggplant', 'weather'):

@@ -100,6 +100,20 @@ def _sandbox_versions(app, sandbox_dir, monkeypatch):
     yield
 
 
+@pytest.fixture(autouse=True)
+def _sandbox_pipeline_lock(monkeypatch):
+    """Point the cross-process pipeline lock at a per-test file, never the real
+    models/_pipeline.lock. Every lock site -- dataset import, record edits,
+    dataset and model restore/removal, training -- would otherwise create and
+    delete a file in the live models/ tree during the suite. A fresh path per
+    test also means one test's leftover lock cannot refuse the next test."""
+    from app import pipeline_lock
+    path = _TMP_DIR / 'locks' / ('%s.lock' % uuid.uuid4().hex)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(pipeline_lock, 'LOCK_PATH', str(path))
+    yield
+
+
 # ── HTTP clients ──────────────────────────────────────────────────────────────
 
 import re  # noqa: E402

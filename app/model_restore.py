@@ -503,7 +503,7 @@ def _settle_rice_label_map(archived_map):
 
 # ── Restore ───────────────────────────────────────────────────────────────────
 
-def restore(version_id, username):
+def _restore_unlocked(version_id, username):
     """Restore an archived classifier version into production. (ok, message).
 
     Phase A  read-only pre-flight — a refusal writes nothing.
@@ -601,6 +601,7 @@ def restore(version_id, username):
 
     touched = []
     map_notice = None
+    split_notice = None
     try:
         for name in names + companions:
             _deploy_file(os.path.join(vdir, name),
@@ -616,6 +617,22 @@ def restore(version_id, username):
         if bad:
             raise OSError('deployed artifacts do not match the archive: '
                           + ', '.join(bad))
+
+        # Rice test split: it belongs to the version that produced it. An
+        # archive made before splits were stored with each version has none,
+        # and leaving the live one in place would let Evaluate score this
+        # older model on another run's held-out rows -- possibly rows it was
+        # trained on. Remove it so Evaluate refuses (mlops.start_task) instead
+        # of reporting inflated figures. The live file was captured by
+        # _snapshot_deployed (it is a companion), so any rollback below puts it
+        # back.
+        if track == 'rice' and 'test_split.pkl' not in companions:
+            live_split = os.path.join(_models_dir(), 'test_split.pkl')
+            if os.path.exists(live_split):
+                os.remove(live_split)
+            split_notice = ('This version was archived before test splits were '
+                            'kept with each version, so Evaluate is unavailable '
+                            'for it until Rice is retrained.')
 
         # Rice label map: verified when the archive carried one, rebuilt from
         # the restored categories when it did not. Runs INSIDE the try so a
@@ -703,6 +720,8 @@ def restore(version_id, username):
     warnings = []
     if map_notice:
         warnings.append(map_notice)
+    if split_notice:
+        warnings.append(split_notice)
     state = version_dataset_state(version)
     if state == 'changed':
         warnings.append('This version was trained on an earlier version of the '
@@ -727,3 +746,26 @@ def restore(version_id, username):
     if warnings:
         message += ' ' + ' '.join(warnings)
     return True, message
+
+
+# -- Cross-process locking ------------------------------------------------------
+#
+# A restore overwrites models/, so it takes app.pipeline_lock like every other
+# write there: it can never land in the middle of a training run, an import, or
+# another restore. The body above is unchanged.
+
+def restore(version_id, username):
+    """Restore an archived classifier version -- see _restore_unlocked.
+    Returns (ok, message)."""
+    from app import pipeline_lock
+    version = get_version(version_id) or {}
+    try:
+        with pipeline_lock.held('model_restore', crop=version.get('track'),
+                                owner=username):
+            return _restore_unlocked(version_id, username)
+    except pipeline_lock.PipelineBusy as exc:
+        log_action(ACTION_FAILED,
+                   target=version.get('version_label') or str(version_id),
+                   status='Failed', details=('refused: %s' % exc)[:900],
+                   username=username)
+        return False, str(exc)
