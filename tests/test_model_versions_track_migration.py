@@ -617,14 +617,22 @@ def test_valid_track_accepts_exactly_the_known_tracks():
 
 def test_archive_version_refuses_an_unknown_track(monkeypatch):
     """The CHECK constraint used to catch this. Now mlops does — and before any
-    write, so a bad value leaves the registry untouched."""
+    write, so a bad value leaves the registry untouched.
+
+    _archive_version became _register_candidate (training stages a proposal
+    instead of deploying). Both ends of the rename are checked: the label
+    generator refuses before a directory could be created, and the registrar
+    refuses before a database connection is opened.
+    """
     def _boom(*a, **k):
-        pytest.fail('_archive_version opened a database connection for an '
+        pytest.fail('_register_candidate opened a database connection for an '
                     'unknown track')
 
     monkeypatch.setattr(mlops, '_db', _boom)
     with pytest.raises(ValueError, match='unknown'):
-        mlops._archive_version(UNKNOWN_TRACK, 'pytest')
+        mlops.new_candidate_label(UNKNOWN_TRACK)
+    with pytest.raises(ValueError, match='unknown'):
+        mlops._register_candidate(UNKNOWN_TRACK, 'x_v1', 'x', 'pytest', {})
 
 
 def test_removal_snapshot_refuses_an_unknown_track(monkeypatch, tmp_path):

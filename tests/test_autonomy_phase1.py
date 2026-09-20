@@ -514,7 +514,10 @@ def test_pipeline_errors_shown_in_the_ml_console_point_at_the_admin_ui(
         train_model.load_features()
     assert not _offending(str(exc.value))
 
-    monkeypatch.setattr(evaluate_model, 'MODELS_DIR', str(tmp_path))
+    # evaluate_model has no module-level MODELS_DIR any more: it resolves its
+    # directory per call, so a candidate run can evaluate its own package
+    # instead of the deployed one. Redirected through that same mechanism.
+    monkeypatch.setenv('PESTDSS_MODELS_OUT', str(tmp_path))
     with pytest.raises(FileNotFoundError) as exc:
         evaluate_model._load_artifacts()
     assert not _offending(str(exc.value))

@@ -45,7 +45,24 @@ from sklearn.ensemble import RandomForestClassifier
 from sklearn.model_selection import train_test_split
 
 sys.path.insert(0, os.path.dirname(__file__))
-from train_model import FEATURE_COLS, load_features, MODELS_DIR, RICE_RF_KWARGS
+from train_model import FEATURE_COLS, load_features, RICE_RF_KWARGS
+
+# MODELS_DIR used to come from train_model, which no longer has one: a training
+# run's output directory is now resolved per call, because the in-app path
+# redirects it to a candidate directory awaiting approval
+# (src/paths.models_out).
+#
+# This script is NOT on that path. It is an offline comparison experiment, never
+# dispatched by scripts/run_admin_task.py, and its artifacts (pest_model_rf.pkl, severity_model_rf.pkl, rf_params.json)
+# are evaluation records that belong beside the deployed models. So it keeps a
+# fixed models/ directory -- the same one it always wrote to -- taken straight
+# from the path registry.
+try:
+    from src import paths as _paths
+except ImportError:                                  # run as a script from src/
+    import paths as _paths
+
+MODELS_DIR = _paths.MODELS_DIR
 
 # ── Random Forest hyperparameters ─────────────────────────────────────────────
 # Imported from train_model.RICE_RF_KWARGS (the single source of truth) so the RF

@@ -105,7 +105,7 @@ COMPANION_FILES = {
 #: for the same reason, in the same shape as forecast_ops.TRACKS — which was
 #: built that way precisely because of this table.
 #:
-#: No value reaching the writers is user-controlled: _archive_version takes
+#: No value reaching the writers is user-controlled: _register_candidate takes
 #: TASKS[task]['train_track'], model_removal.remove is gated by an abort(404) on
 #: TRACK_LABELS, and model_restore reads a value the system itself wrote. This is
 #: a backstop against a programming error, which is exactly what the CHECK was.
@@ -143,11 +143,11 @@ TASKS = {
         'label': 'Train Rice Model (Decision Tree + Random Forest)',
         'script': 'src/train_model.py + src/evaluate_model.py',
         'icon': 'bi-cpu',
-        'description': 'Retrains the Rice pest Decision Tree and severity Random Forest '
-                       'on the current Rice Training Dataset, then re-evaluates and '
-                       'refreshes all metrics.',
-        'warning': 'Replaces the production Rice models. The previous version is '
-                   'archived automatically and restored if training fails.',
+        'description': 'Trains the Rice pest Decision Tree and severity Random Forest '
+                       'on the current Rice Training Dataset and evaluates them, as a '
+                       'candidate awaiting your approval.',
+        'warning': 'Does NOT replace the deployed Rice models. The result is staged '
+                   'as a candidate for review; it goes live only when you approve it.',
         'train_track': 'rice',
     },
     # Mango and Eggplant are INDEPENDENT. There is deliberately no "train both"
@@ -159,22 +159,22 @@ TASKS = {
         'label': 'Train Mango Model (Random Forest)',
         'script': 'src/train_crop_rf.py',
         'icon': 'bi-cpu-fill',
-        'description': 'Retrains the Mango pest and severity Random Forests on the '
-                       'current Mango Training Dataset, then re-evaluates and '
-                       'refreshes its metrics.',
-        'warning': 'Replaces the production Mango models. The previous version is '
-                   'archived automatically and restored if training fails.',
+        'description': 'Trains the Mango pest and severity Random Forests on the '
+                       'current Mango Training Dataset and evaluates them, as a '
+                       'candidate awaiting your approval.',
+        'warning': 'Does NOT replace the deployed Mango models. The result is staged '
+                   'as a candidate for review; it goes live only when you approve it.',
         'train_track': 'mango',
     },
     'train_eggplant': {
         'label': 'Train Eggplant Model (Random Forest)',
         'script': 'src/train_crop_rf.py',
         'icon': 'bi-cpu-fill',
-        'description': 'Retrains the Eggplant pest and severity Random Forests on the '
-                       'current Eggplant Training Dataset, then re-evaluates and '
-                       'refreshes its metrics.',
-        'warning': 'Replaces the production Eggplant models. The previous version is '
-                   'archived automatically and restored if training fails.',
+        'description': 'Trains the Eggplant pest and severity Random Forests on the '
+                       'current Eggplant Training Dataset and evaluates them, as a '
+                       'candidate awaiting your approval.',
+        'warning': 'Does NOT replace the deployed Eggplant models. The result is staged '
+                   'as a candidate for review; it goes live only when you approve it.',
         'train_track': 'eggplant',
     },
     'evaluate': {
@@ -203,46 +203,40 @@ NO_TEST_SPLIT_MESSAGE = (
 # Every file (or glob) a task may create/overwrite, relative to BASE_DIR.
 # Used for the timestamped pre-run backup, failure restore, and the
 # post-run output verification that gates the "Success" status.
+#
+# THE TRAINING TASKS ARE DELIBERATELY ABSENT FROM BOTH DICTS.
+#
+# They used to list every models/ file they overwrote, plus training_ranges.json,
+# because training deployed straight into models/ and a failed run had to be able
+# to put the previous artifacts back. A training run now writes ONLY into its own
+# candidate directory under models/versions/ and touches no deployed file at all,
+# so there is nothing to back up, nothing to restore, and nothing in models/ whose
+# freshness could be checked. A stale entry here would claim otherwise.
+#
+# Their verification moved to _verify_candidate(), which checks the candidate
+# directory against the track's FULL required artifact set — see that function
+# for why it is stricter than the manifest it replaces.
 TASK_OUTPUTS = {
     'eda':        ['eda_output/*.png', 'EDA_REPORT.md'],
-    # training_ranges.json is listed for BOTH training tracks and belongs to
-    # NEITHER of them. It is one document covering Rice, Mango and Eggplant, and
-    # build_training_ranges.run() rewrites the whole thing from whichever crop
-    # tables are on disk — so each training task rewrites it, and each therefore
-    # has to be able to put it back. It is deliberately absent from TRACK_FILES
-    # and from app.model_removal's removal unit for the same reason: a
-    # track-scoped archive or deletion must not carry a file that describes the
-    # other crops (see the note in app/model_removal.py).
-    'train_rice':  ['models/' + f for f in TRACK_FILES['rice']]
-                   + ['models/training_ranges.json'],
-    'train_mango':    ['models/' + f for f in TRACK_FILES['mango']]
-                      + ['models/training_ranges.json'],
-    'train_eggplant': ['models/' + f for f in TRACK_FILES['eggplant']]
-                      + ['models/training_ranges.json'],
     'evaluate':   ['models/evaluation_results.json'],
 }
 
-# Freshness verification checks only the files the run itself rewrites.
-# TASK_OUTPUTS above stays broader on purpose: it drives the pre-run backup,
-# which must also cover companion files (e.g. pest_categories.pkl belongs to
-# the rice track archive but is written by feature engineering, and the
-# eggplant pest files are only written when >1 pest class exists).
+#: Freshness verification for the non-staged tasks. Same entries today; kept as
+#: a separate name because the two answer different questions (what to back up
+#: vs. what proves the run happened) and have diverged before.
 TASK_VERIFY = dict(TASK_OUTPUTS)
-TASK_VERIFY['train_rice'] = ['models/pest_model.pkl',
-                             'models/severity_model.pkl',
-                             'models/feature_cols.pkl',
-                             'models/evaluation_results.json']
-TASK_VERIFY['train_mango'] = ['models/mango_feature_cols.pkl',
-                              'models/mango_pest_rf.pkl',
-                              'models/mango_severity_rf.pkl',
-                              'models/mango_model_report.json']
-# eggplant_pest_rf.pkl is deliberately absent: it is written only when the table
-# has more than one pest class (src/train_crop_rf._train_eggplant). It stays a
-# REQUIRED file of the track for archive/restore purposes, where its absence
-# really is a broken package.
-TASK_VERIFY['train_eggplant'] = ['models/eggplant_feature_cols.pkl',
-                                 'models/eggplant_severity_rf.pkl',
-                                 'models/eggplant_model_report.json']
+
+#: Tasks that stage their output as a candidate for review instead of deploying
+#: it. Every task that trains a model, and only those.
+STAGED_TASKS = frozenset(t for t, spec in TASKS.items() if spec['train_track'])
+
+#: The out-of-distribution training envelope. One document covering all three
+#: crops when deployed; a one-crop PARTIAL inside a candidate, which approval
+#: merges into the deployed file. Names mirrored from src/build_training_ranges
+#: rather than imported: this module must stay importable without pandas.
+RANGES_FILE = 'training_ranges.json'
+RANGES_PARTIAL_KEY = 'partial_crop'
+RANGES_CROP_NAME = {'rice': 'Rice', 'mango': 'Mango', 'eggplant': 'Eggplant'}
 
 _lock = threading.Lock()
 _job = {
@@ -261,8 +255,15 @@ _job = {
 
 # ------------------------------------------------------------------ metrics
 
-def _load_json(name):
-    path = os.path.join(MODELS_DIR, name)
+def _load_json_at(dirpath, name):
+    """Parse one JSON artifact from `dirpath`, or {} if absent/unreadable.
+
+    The directory is a parameter because the same reports are read from two
+    places now: models/ for the DEPLOYED model, and a candidate's own version
+    directory for one awaiting review. Reading a candidate's metrics out of
+    models/ would report the deployed model's numbers as the candidate's.
+    """
+    path = os.path.join(dirpath, name)
     if os.path.exists(path):
         try:
             with open(path) as f:
@@ -270,6 +271,11 @@ def _load_json(name):
         except (json.JSONDecodeError, OSError):
             return {}
     return {}
+
+
+def _load_json(name):
+    """One JSON artifact of the DEPLOYED model package."""
+    return _load_json_at(MODELS_DIR, name)
 
 
 def _metric_row(d):
@@ -391,72 +397,101 @@ def active_versions():
     return {r['track']: dict(r) for r in rows}
 
 
-def _archive_version(track, trained_by):
-    """Copy the freshly-trained model files into a version folder and record
-    it in model_versions as the new active version for its track."""
-    # FIRST, before anything is created on disk or in the database. The CHECK
-    # constraint model_versions used to carry was the backstop against an
-    # unknown track reaching the registry; it was removed so that per-crop
-    # tracks CAN be stored (app/schema_migrations.py), and this is that backstop
-    # moved up a layer. It has to precede os.makedirs below, or a bad value
-    # still leaves an empty archive directory behind before failing.
+def new_candidate_label(track):
+    """Version label for a training run about to start: `<track>_v<stamp>`.
+
+    Unchanged in shape from the labels training has always produced, so version
+    history reads continuously across this change.
+    """
+    if not valid_track(track):
+        raise ValueError('refusing to name a model version for unknown '
+                         'track %r (known: %s)'
+                         % (track, ', '.join(sorted(TRACKS))))
+    return '%s_v%s' % (track, datetime.now().strftime('%Y%m%d_%H%M%S'))
+
+
+def candidate_dir(label):
+    """Absolute directory a candidate's artifacts are trained into.
+
+    The SAME place an approved version's archive lives, because it is the same
+    directory: a training run writes its package straight into
+    models/versions/<label>/ and approval deploys out of it. Nothing is copied
+    from models/ any more, which also removes the window where an import landing
+    mid-run could be archived against the previous run's files.
+    """
+    return os.path.join(VERSIONS_DIR, label)
+
+
+def _track_metrics_summary(track, from_dir):
+    """The compact per-model metrics stored on a version row.
+
+    `from_dir` is the package being summarised -- a candidate's own directory,
+    never models/ -- so the numbers recorded against a version are the ones that
+    version's own evaluation produced.
+    """
+    summary = {}
+    if track == 'rice':
+        full = _load_json_at(from_dir, 'evaluation_results.json')
+        if full:
+            # Same nesting as the crop summaries ({crop: {model: metrics}}) so
+            # the version-history template renders every track identically.
+            summary = {'rice': {
+                'pest': _metric_row(full.get('pest_model')),
+                'severity': _metric_row(full.get('severity_model'))}}
+        return summary
+    # A per-crop track summarises only its own crop. The legacy 'crops' track
+    # summarises both, which is what its archives actually contain.
+    crops = ['mango', 'eggplant'] if track == 'crops' else [track]
+    for crop in crops:
+        full = _load_json_at(from_dir, P.CROP_REPORT_FILE[crop]) \
+            if crop in P.CROP_REPORT_FILE else {}
+        if crop not in full:
+            full = _load_json_at(from_dir, P.LEGACY_CROP_REPORT_FILE)
+        if crop in full:
+            summary[crop] = {
+                m.replace('_model', ''): _metric_row(full[crop].get(m))
+                for m in ('pest_model', 'severity_model')
+                if m in full[crop]}
+    return summary
+
+
+def _register_candidate(track, label, cand_dir, trained_by, fingerprints):
+    """Record a finished training run as a CANDIDATE awaiting review.
+
+    This is what `_archive_version` became. The differences are the whole point
+    of Stage 2:
+
+      * active = 0. A training run no longer deploys anything. The row is a
+        proposal; app/model_review.approve is the only path to active = 1, and
+        it goes through the same verified restore an administrator would use on
+        any archived version.
+      * status = 'candidate', so every surface can tell a reviewed version from
+        one nobody has looked at, and from the NULL-status rows that predate the
+        workflow.
+      * Nothing is copied. The candidate directory IS the training output.
+      * `fingerprints` is passed in, captured when the run STARTED. Recording it
+        here would date it to the moment training finished, and the lock this
+        run holds is released moments later -- an import landing in between
+        would then be stamped onto a model trained from the previous file.
+    """
     if not valid_track(track):
         raise ValueError('refusing to register a model version for unknown '
                          'track %r (known: %s)'
                          % (track, ', '.join(sorted(TRACKS))))
-    stamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-    label = f'{track}_v{stamp}'
-    dest = os.path.join(VERSIONS_DIR, label)
-    os.makedirs(dest, exist_ok=True)
-    for name in TRACK_FILES[track]:
-        src = os.path.join(MODELS_DIR, name)
-        if os.path.exists(src):
-            shutil.copy2(src, dest)
-    # Companion artifacts: archived so a future restore can put the whole
-    # package back together. Archiving only — what a training run DEPLOYS is
-    # unchanged, as are TASK_OUTPUTS/TASK_VERIFY and the row written below.
-    for name in COMPANION_FILES.get(track, []):
-        src = os.path.join(MODELS_DIR, name)
-        if os.path.exists(src):
-            shutil.copy2(src, dest)
-
-    metrics_summary = {}
-    if track == 'rice':
-        full = _load_json('evaluation_results.json')
-        if full:
-            # Same nesting as the crop summaries ({crop: {model: metrics}}) so
-            # the version-history template renders every track identically.
-            metrics_summary = {'rice': {
-                'pest': _metric_row(full.get('pest_model')),
-                'severity': _metric_row(full.get('severity_model'))}}
-    else:
-        # A per-crop track summarises only its own crop. The legacy 'crops'
-        # track summarises both, which is what its archives actually contain.
-        crops = ['mango', 'eggplant'] if track == 'crops' else [track]
-        for crop in crops:
-            full = crop_report(crop)
-            if crop in full:
-                metrics_summary[crop] = {
-                    m.replace('_model', ''): _metric_row(full[crop].get(m))
-                    for m in ('pest_model', 'severity_model')
-                    if m in full[crop]}
-
-    fingerprints = json.dumps(_current_dataset_fingerprints(track))
-
     conn = _db()
-    conn.execute("UPDATE model_versions SET active = 0 WHERE track = ?", (track,))
     conn.execute(
         "INSERT INTO model_versions "
         "(track, version_label, archive_dir, metrics_json, trained_by, active, "
-        " dataset_fingerprint) "
-        "VALUES (?, ?, ?, ?, ?, 1, ?)",
+        " dataset_fingerprint, status) "
+        "VALUES (?, ?, ?, ?, ?, 0, ?, 'candidate')",
         # Forward slashes regardless of host: relpath emits the host's
         # separator, and a backslash spelling does not resolve on POSIX, so a
         # version registered on Windows would be unrestorable after deployment
         # to a Linux host. See src/paths.py.
-        (track, label, os.path.relpath(dest, BASE_DIR).replace(os.sep, '/'),
-         json.dumps(metrics_summary), trained_by, fingerprints))
-    _retire_legacy_if_superseded(conn, track)
+        (track, label,
+         os.path.relpath(cand_dir, BASE_DIR).replace(os.sep, '/'),
+         json.dumps(_track_metrics_summary(track, cand_dir)),
+         trained_by, json.dumps(fingerprints)))
     conn.commit()
     conn.close()
     return label
@@ -559,6 +594,141 @@ def dataset_fingerprint_for(track):
     keys = TRACK_DATASETS.get(track, [])
     picked = {k: legacy_stored[k] for k in keys if k in legacy_stored}
     return picked or None
+
+
+def pending_candidates(track=None):
+    """Candidate versions awaiting review, newest first.
+
+    One track's, or every track's when `track` is None. Read-only.
+
+    Only status = 'candidate' rows. A rejected version is not pending -- it has
+    been reviewed -- and a NULL-status row predates the workflow and was
+    deployed by the training run that made it, so neither belongs in a queue of
+    things somebody still has to decide about.
+    """
+    sql = ("SELECT * FROM model_versions WHERE status = 'candidate'"
+           + (" AND track = ?" if track else "")
+           + " ORDER BY id DESC")
+    conn = _db()
+    try:
+        rows = conn.execute(sql, (track,) if track else ()).fetchall()
+    except sqlite3.OperationalError:
+        # The review columns are missing: a database that has not been through
+        # _init_db's add_review_columns yet. Report "nothing pending" rather
+        # than propagate -- this function feeds training_readiness(), which
+        # feeds the whole ML Management page and its one-second status poll, so
+        # raising here would replace the page with a 500.
+        #
+        # Degrading this way is safe in the direction that matters. A database
+        # with no status column can hold no candidates, because the column the
+        # writer sets does not exist, so there is nothing being hidden. And
+        # nothing is deployed by staying quiet: approval is the only path to
+        # active = 1, and it cannot run without the row it would approve.
+        rows = []
+    finally:
+        conn.close()
+    out = []
+    for r in rows:
+        d = dict(r)
+        try:
+            d['metrics'] = json.loads(d['metrics_json']) if d['metrics_json'] else {}
+        except json.JSONDecodeError:
+            d['metrics'] = {}
+        out.append(d)
+    return out
+
+
+#: How much a metric must move before the comparison calls it a change rather
+#: than noise. Held-out accuracy on a few-hundred-row crop table shifts in the
+#: third decimal between identical runs; presenting that as an improvement would
+#: teach a reviewer to ignore the column.
+METRIC_EPSILON = 0.005
+
+
+def _metrics_of(version):
+    """The stored metrics summary of a version row, as {crop: {model: row}}."""
+    if not version:
+        return {}
+    if isinstance(version.get('metrics'), dict):
+        return version['metrics']
+    try:
+        return json.loads(version.get('metrics_json') or '{}')
+    except (json.JSONDecodeError, TypeError):
+        return {}
+
+
+def candidate_comparison(candidate):
+    """Side-by-side metrics for a candidate against the model it would replace.
+
+    Returns {'baseline_label', 'baseline_is_legacy', 'rows': [...]}, where each
+    row is {'name', 'metric', 'candidate', 'baseline', 'delta', 'direction'}.
+
+    WHAT THIS IS FOR
+    A reviewer being asked to approve a model needs the one fact the training
+    log does not give them: is it better than what is running now? Without it
+    "Approve" is a button pressed on trust, which is the thing this whole stage
+    exists to replace.
+
+    WHAT IT DELIBERATELY DOES NOT DO
+    It does not recommend. `direction` says 'up', 'down' or 'flat' about each
+    number and nothing decides on the reviewer's behalf, because a lower
+    held-out accuracy on a dataset that just grew is not automatically a worse
+    model, and a rule that claimed otherwise would be wrong often enough to be
+    ignored.
+
+    Both sides are read from the metrics recorded ON THE VERSION ROWS, never
+    from models/: the deployed report on disk is rewritten by a plain Evaluate
+    run and would not necessarily describe the active version any more.
+    """
+    track = (candidate or {}).get('track')
+    baseline, is_legacy = resolve_active(track) if track else (None, False)
+    if baseline:
+        # resolve_active returns the slim active_versions() row, which carries
+        # no metrics. Re-read the full row -- by ITS OWN track, which is the
+        # legacy one when the crop is still served by a shared crops_v*
+        # version, not the track being compared.
+        conn = _db()
+        row = conn.execute("SELECT * FROM model_versions WHERE track = ? "
+                           "AND active = 1 ORDER BY id DESC LIMIT 1",
+                           (baseline['track'],)).fetchone()
+        conn.close()
+        baseline = dict(row) if row else None
+
+    cand_m = _metrics_of(candidate)
+    base_m = _metrics_of(baseline)
+
+    rows = []
+    for crop in sorted(cand_m):
+        for model in ('pest', 'severity'):
+            if model not in (cand_m.get(crop) or {}):
+                continue
+            for metric, label in (('accuracy', 'Accuracy'), ('f1', 'F1'),
+                                  ('cv_mean', 'CV mean')):
+                cur = (cand_m[crop][model] or {}).get(metric)
+                old = ((base_m.get(crop) or {}).get(model) or {}).get(metric)
+                if cur is None and old is None:
+                    continue
+                delta = (round(cur - old, 4)
+                         if isinstance(cur, (int, float))
+                         and isinstance(old, (int, float)) else None)
+                if delta is None:
+                    direction = 'new'
+                elif delta > METRIC_EPSILON:
+                    direction = 'up'
+                elif delta < -METRIC_EPSILON:
+                    direction = 'down'
+                else:
+                    direction = 'flat'
+                rows.append({
+                    'name': '%s — %s' % (crop.title(), model.title()),
+                    'metric': label, 'candidate': cur, 'baseline': old,
+                    'delta': delta, 'direction': direction,
+                })
+    return {
+        'baseline_label': (baseline or {}).get('version_label'),
+        'baseline_is_legacy': bool(is_legacy),
+        'rows': rows,
+    }
 
 
 def resolve_active(track):
@@ -710,6 +880,12 @@ def training_readiness():
     crops_v* label while the crop is still served by it, else None -- so the
     tile can SAY that its crop has not been trained on its own yet, instead of
     presenting the shared version as the crop's own.
+
+    `pending_candidate` is the newest version awaiting review for the track, or
+    None. It is reported ALONGSIDE model_status rather than folded into it:
+    those are two different facts. model_status describes the model serving
+    predictions right now, which a candidate has not changed and must not
+    appear to have changed; the candidate is a decision waiting for someone.
     """
     from app import datasets as ds_mod
     out = {}
@@ -722,6 +898,7 @@ def training_readiness():
             datasets.append({'key': key, 'label': meta['label'],
                              'status': ds_mod.dataset_status(key)})
         row, is_legacy = resolve_active(track)
+        pending = pending_candidates(track)
         out[track] = {
             'model_status': model_status(track),
             'datasets': datasets,
@@ -729,31 +906,47 @@ def training_readiness():
                                  for d in datasets),
             'legacy_version': (row['version_label']
                                if row and is_legacy else None),
+            'pending_candidate': (pending[0]['version_label']
+                                  if pending else None),
+            'pending_candidate_id': pending[0]['id'] if pending else None,
+            'pending_count': len(pending),
         }
     return out
 
 
-def _snapshot_for_rollback(track):
-    """Copy the current model files aside so a failed training run can be
-    rolled back (the training scripts overwrite models/ in place)."""
-    dest = os.path.join(VERSIONS_DIR, f'_rollback_{track}')
-    shutil.rmtree(dest, ignore_errors=True)
-    os.makedirs(dest, exist_ok=True)
-    # Companions too. Training rewrites them (the Rice label map, severity
-    # audit and test split), so a failed run restored from required files alone
-    # would leave the old models beside a new run's split and label map.
-    for name in TRACK_FILES[track] + COMPANION_FILES.get(track, []):
-        src = os.path.join(MODELS_DIR, name)
-        if os.path.exists(src):
-            shutil.copy2(src, dest)
-    return dest
+# WHERE THE TRAINING ROLLBACK WENT
+#
+# _snapshot_for_rollback() and _rollback() used to copy the deployed artifacts
+# aside before every training run and put them back when it failed, because the
+# training scripts overwrote models/ in place and a crash halfway through left
+# a half-new, half-old package deployed.
+#
+# A training run now writes only into its own candidate directory
+# (src/paths.models_out) and never touches a deployed file, so there is nothing
+# to snapshot and nothing that could need restoring. Keeping the snapshot would
+# be worse than useless: it would copy the deployed package on every run to
+# guard against a write that can no longer happen, and read as though training
+# still overwrote models/.
+#
+# A failed run instead has its candidate directory deleted (_discard_candidate)
+# and records no version, so it leaves nothing behind in either place.
 
 
-def _rollback(track, snapshot_dir):
-    for name in os.listdir(snapshot_dir):
-        shutil.copy2(os.path.join(snapshot_dir, name),
-                     os.path.join(MODELS_DIR, name))
-    shutil.rmtree(snapshot_dir, ignore_errors=True)
+def _discard_candidate(cand_dir):
+    """Delete a failed run's candidate directory.
+
+    Confined to VERSIONS_DIR before deleting anything. `cand_dir` is built by
+    candidate_dir() from a label this module generated, so it is already inside
+    the tree -- this is a guard against a future caller passing something else
+    into a recursive delete, not a suspicion about the current one.
+    """
+    if not cand_dir:
+        return
+    root = os.path.abspath(VERSIONS_DIR)
+    path = os.path.abspath(cand_dir)
+    if path == root or os.path.commonpath([path, root]) != root:
+        return
+    shutil.rmtree(path, ignore_errors=True)
 
 
 # ----------------------------------------- pre-run backup / output verification
@@ -836,21 +1029,112 @@ def _verify_outputs(task, start_ts):
         facts['Charts generated'] = len(pngs)
         if os.path.isfile(EDA_REPORT) and os.path.getmtime(EDA_REPORT) >= slack:
             facts['Report generated'] = 'EDA_REPORT.md'
-    elif task in ('train_rice', 'evaluate'):
+    elif task == 'evaluate':
         report = _load_json('evaluation_results.json')
         if report.get('pest_model', {}).get('accuracy') is None:
             problems.append('evaluation_results.json has no pest-model metrics')
         else:
             facts['Metrics refreshed'] = 'evaluation_results.json'
-    elif task in ('train_mango', 'train_eggplant'):
-        crop = task.split('_', 1)[1]
-        name = P.CROP_REPORT_FILE[crop]
-        report = _load_json(name)
-        if crop not in report:
-            problems.append(f'{name} has no {crop} section')
-        else:
-            facts['Metrics refreshed'] = name
 
+    # The train_rice / train_mango / train_eggplant branches that used to sit
+    # here are gone rather than left unreachable. They read the DEPLOYED report
+    # out of models/, which a staged run never writes, so they would have been
+    # checking the previous model's metrics and calling them this run's. Staged
+    # tasks go through _verify_candidate instead; keeping a dead branch that
+    # looks live is how _ml_busy_conflict quietly stopped working (see
+    # app/pipeline_lock.py).
+
+    return (not problems), '; '.join(problems), facts
+
+
+def _verify_candidate(track, cand_dir, start_ts):
+    """Is this candidate a complete, well-formed, freshly-written package?
+
+    (ok, problem, facts), the same shape as _verify_outputs.
+
+    STRICTER THAN THE MANIFEST IT REPLACES, deliberately. TASK_VERIFY listed a
+    subset of each track's files, and for Eggplant it deliberately omitted
+    eggplant_pest_rf.pkl because src/train_crop_rf only writes that file when the
+    table holds more than one pest class. That omission made sense when a
+    training run deployed in place: the run had still produced a working model.
+
+    It does not survive staging. The candidate directory IS the archive, and
+    app/model_restore refuses to restore an archive missing any member of
+    TRACK_FILES -- so a candidate passing verification without one would be
+    recorded as a version that can never be approved. Checking the full required
+    set here turns that into an honest training failure at the moment it
+    happens, with the file named.
+
+    The consequence worth stating plainly: a single-pest-class Eggplant table
+    now FAILS the training task instead of producing an unapprovable version.
+    """
+    slack = start_ts - 5          # small clock slack, as in _verify_outputs
+    problems, facts = [], {}
+    required = TRACK_FILES[track]
+
+    for name in required:
+        path = os.path.join(cand_dir, name)
+        if not os.path.isfile(path):
+            problems.append(f'missing expected output {name}')
+            continue
+        try:
+            if os.path.getsize(path) <= 0:
+                problems.append(f'{name} is empty')
+            elif os.path.getmtime(path) < slack:
+                problems.append(f'{name} was not written by this run')
+        except OSError as exc:
+            problems.append(f'{name} could not be read ({exc})')
+    if problems:
+        return False, '; '.join(problems), facts
+
+    # Reports are the only human/machine-readable members. A truncated JSON is a
+    # malformed package even at non-zero size, and model_restore's verification
+    # would reject it at approval time -- catch it now, while the run that
+    # produced it is still on screen.
+    for name in required:
+        if not name.lower().endswith('.json'):
+            continue
+        try:
+            with open(os.path.join(cand_dir, name), 'r', encoding='utf-8') as f:
+                json.load(f)
+        except (OSError, ValueError) as exc:
+            problems.append(f'{name} is not valid JSON ({exc})')
+
+    # The metrics the reviewer will compare must actually be in there.
+    if track == 'rice':
+        report = _load_json_at(cand_dir, 'evaluation_results.json')
+        if report.get('pest_model', {}).get('accuracy') is None:
+            problems.append('evaluation_results.json has no pest-model metrics')
+        else:
+            facts['Metrics staged'] = 'evaluation_results.json'
+    else:
+        name = P.CROP_REPORT_FILE[track]
+        report = _load_json_at(cand_dir, name)
+        if track not in report:
+            problems.append(f'{name} has no {track} section')
+        else:
+            facts['Metrics staged'] = name
+
+    # The OOD envelope block this run staged for the merge that approval
+    # performs. A candidate without it would approve into a deployed envelope
+    # still describing the previous dataset -- a STALE, wider envelope produces
+    # fewer reliability warnings than the new model warrants, which is the wrong
+    # direction for this signal to fail in.
+    envelope = _load_json_at(cand_dir, RANGES_FILE)
+    expected = RANGES_CROP_NAME.get(track)
+    if not envelope:
+        problems.append(f'missing expected output {RANGES_FILE}')
+    elif envelope.get(RANGES_PARTIAL_KEY) != expected:
+        problems.append(
+            f'{RANGES_FILE} is not a {expected}-only envelope '
+            f'(partial_crop={envelope.get(RANGES_PARTIAL_KEY)!r})')
+    elif expected not in (envelope.get('ranges') or {}):
+        problems.append(f'{RANGES_FILE} has no {expected} block')
+    else:
+        facts['Training envelope staged'] = expected
+
+    if not problems:
+        facts['Artifacts staged'] = len(required)
     return (not problems), '; '.join(problems), facts
 
 
@@ -892,10 +1176,31 @@ def get_status():
     return status
 
 
-def start_task(task, username):
-    """Launch a task in a background subprocess. Returns (ok, message)."""
+def start_task(task, username, candidate=True):
+    """Launch a task in a background subprocess. Returns (ok, message).
+
+    `candidate` states, at the call site, that a training run produces a
+    proposal rather than a deployment. It is not a choice: passing False for a
+    training task is REFUSED, because no auto-activating path exists any more
+    (see below). The parameter earns its place by making that explicit where
+    training is started from, including the automated trigger Stage 4 adds --
+    a reader of that call should not have to come here to learn that a human
+    still has to approve the result.
+
+    WHY AUTO-ACTIVATION WAS REMOVED RATHER THAN MADE OPTIONAL
+    A successful run used to flip model_versions.active and overwrite models/ in
+    the same breath, so the deployed classifier changed the moment training
+    finished -- before anyone had seen a single metric. Leaving that as an
+    option would leave the hazard in the codebase behind a flag, and a flag that
+    deploys an unreviewed model to a public prediction service is one default
+    away from being the behaviour again.
+    """
     if task not in TASKS:
         return False, 'Unknown task.'
+    if not candidate and task in STAGED_TASKS:
+        return False, ('Training always produces a candidate for review. '
+                       'There is no path that deploys a model without '
+                       'approval.')
     # Resolve the interpreter BEFORE any state changes: an unresolvable one
     # must be refused here, not discovered after the job is marked running
     # and the rollback snapshot taken. See src/interpreter.py for why this is
@@ -960,10 +1265,25 @@ def _launch(task, username, python, start_ts, lock_token):
         _job['log_path'] = log_path
 
     track = TASKS[task]['train_track']
-    rollback_dir = _snapshot_for_rollback(track) if track else None
 
-    # Timestamped backup of every output file this task may overwrite
-    # (in addition to the track rollback snapshot for training tasks).
+    # ── Candidate staging ────────────────────────────────────────────────────
+    # A training task gets its own output directory and an environment that
+    # points every artifact-writing script at it. models/ is not opened for
+    # writing at any point in the run.
+    cand_label = cand_dir = None
+    fingerprints = {}
+    if track:
+        cand_label = new_candidate_label(track)
+        cand_dir = candidate_dir(cand_label)
+        os.makedirs(cand_dir, exist_ok=True)
+        # Captured NOW, not when the run finishes. This is the state of the
+        # datasets the model is about to be fitted on; recording it at the end
+        # would date it to a moment after the lock is released.
+        fingerprints = _current_dataset_fingerprints(track)
+
+    # Timestamped backup of every output file this task may overwrite. Training
+    # tasks overwrite nothing, so TASK_OUTPUTS has no entry for them and this is
+    # a no-op for the staged path -- see the note above TASK_OUTPUTS.
     try:
         pre_backup_dir = _backup_outputs(task, stamp)
     except OSError:
@@ -1020,9 +1340,30 @@ def _launch(task, username, python, start_ts, lock_token):
                                     'finished_at': datetime.now()
                                     .strftime('%b %d, %Y %I:%M %p'),
                                 })
+            # The half-written package goes too. _run_body discards it on every
+            # path it controls, but an exception escaping it would otherwise
+            # leave a directory that no version row points at -- invisible to
+            # every page, and indistinguishable from a real archive on disk.
+            _discard_candidate(cand_dir)
         finally:
             if lock_token:
                 pipeline_lock.release(lock_token)
+
+    def _child_env():
+        """Environment for the training subprocess.
+
+        The redirect is SET for a staged run and explicitly REMOVED otherwise,
+        never just left alone: a value inherited from the parent environment
+        would send a plain Evaluate's results into some previous candidate's
+        directory, and the run would then fail verification for a reason with no
+        visible cause.
+        """
+        env = dict(os.environ)
+        if cand_dir:
+            env[P.MODELS_OUT_ENV] = cand_dir
+        else:
+            env.pop(P.MODELS_OUT_ENV, None)
+        return env
 
     def _run_body():
         status, detail, rc, verified = 'Success', '', None, {}
@@ -1030,7 +1371,8 @@ def _launch(task, username, python, start_ts, lock_token):
             with open(log_path, 'w', encoding='utf-8') as logf:
                 proc = subprocess.Popen(
                     [python.path, '-u', RUNNER, task],
-                    cwd=BASE_DIR, stdout=logf, stderr=subprocess.STDOUT)
+                    cwd=BASE_DIR, stdout=logf, stderr=subprocess.STDOUT,
+                    env=_child_env())
                 # Wait in slices so the lock's heartbeat stays fresh for as
                 # long as the run genuinely lives; a dead worker stops beating
                 # and its lock goes stale on its own.
@@ -1052,7 +1394,11 @@ def _launch(task, username, python, start_ts, lock_token):
         if status == 'Success':
             with _lock:
                 _job['phase'] = 'verifying'
-            ok, problem, verified = _verify_outputs(task, start_ts)
+            if cand_dir:
+                ok, problem, verified = _verify_candidate(
+                    track, cand_dir, start_ts)
+            else:
+                ok, problem, verified = _verify_outputs(task, start_ts)
             if not ok:
                 status = 'Failed'
                 detail = f'output verification failed: {problem}'
@@ -1061,15 +1407,22 @@ def _launch(task, username, python, start_ts, lock_token):
         if track:
             if status == 'Success':
                 try:
-                    version_label = _archive_version(track, username)
-                    detail = f'archived as {version_label}'
-                except (OSError, sqlite3.Error) as exc:
-                    detail = f'trained OK but version archive failed: {exc}'
-                shutil.rmtree(os.path.join(VERSIONS_DIR, f'_rollback_{track}'),
-                              ignore_errors=True)
-            elif rollback_dir and os.path.isdir(rollback_dir):
-                _rollback(track, rollback_dir)
-                detail += ' — previous models restored'
+                    version_label = _register_candidate(
+                        track, cand_label, cand_dir, username, fingerprints)
+                    detail = (f'{version_label} is ready for review. The '
+                              f'deployed model is unchanged until it is '
+                              f'approved.')
+                except (OSError, ValueError, sqlite3.Error) as exc:
+                    # The package is on disk but unrecorded, so nothing can find
+                    # it and nothing can approve it. Discard it rather than leave
+                    # an orphan directory that looks like a real version.
+                    status = 'Failed'
+                    detail = f'trained OK but the candidate could not be recorded: {exc}'
+                    _discard_candidate(cand_dir)
+            else:
+                # Nothing deployed was touched, so there is nothing to restore;
+                # the half-written package is simply thrown away.
+                _discard_candidate(cand_dir)
         elif status != 'Success' and pre_backup_dir:
             if _restore_outputs(pre_backup_dir):
                 detail += ' — previous outputs restored from backup'

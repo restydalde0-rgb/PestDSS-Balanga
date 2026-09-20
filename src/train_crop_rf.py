@@ -31,15 +31,16 @@ Per-crop independence
   artifacts. run(None) trains both and additionally writes the legacy shared
   artifacts, which is what run_rf_pipeline.py still expects.
 
-Artifacts written, per crop
-  models/<crop>_pest_rf.pkl, models/<crop>_severity_rf.pkl
-  models/<crop>_pest_categories.pkl
-  models/<crop>_feature_cols.pkl     — own copy of the feature-order contract
-  models/<crop>_model_report.json    — own metrics report
+Artifacts written, per crop, into paths.models_out() -- models/ for a CLI run,
+the candidate's own directory for a staged in-app training run
+  <crop>_pest_rf.pkl, <crop>_severity_rf.pkl
+  <crop>_pest_categories.pkl
+  <crop>_feature_cols.pkl     — own copy of the feature-order contract
+  <crop>_model_report.json    — own metrics report
 
 Legacy shared artifacts, written only by a combined run(None)
-  models/crop_feature_cols.pkl
-  models/crop_models_report.json
+  crop_feature_cols.pkl
+  crop_models_report.json
   Neither is split retroactively: the combined report is a historical evaluation
   record belonging to the legacy 'crops' track, and rewriting its bytes to look
   per-crop would falsify it.
@@ -88,7 +89,6 @@ def _multiclass_brier(y_true, proba, classes) -> float:
     return float(np.mean(np.sum((proba - Y) ** 2, axis=1)))
 
 _SRC_DIR      = os.path.dirname(__file__)
-MODELS_DIR    = os.path.join(_SRC_DIR, '..', 'models')
 PROCESSED_DIR = os.path.join(_SRC_DIR, '..', 'data', 'processed')
 
 CROP_FEATURE_COLS = ['Month', 'temp', 'tempmax', 'tempmin', 'humidity', 'rainfall',
@@ -188,6 +188,17 @@ LEGACY_FEATURE_COLS_FILE = _paths.LEGACY_CROP_FEATURE_COLS_FILE
 LEGACY_REPORT_FILE = _paths.LEGACY_CROP_REPORT_FILE
 CROPS = _paths.RF_CROPS
 
+
+def _models_out():
+    """Where this run writes its artifacts.
+
+    models/ from the command line. A training run staged as a CANDIDATE
+    redirects it to that candidate's own directory (src/paths.models_out), so
+    the deployed Mango or Eggplant forests are untouched until an administrator
+    approves the candidate. Resolved at every use site, never captured.
+    """
+    return _paths.models_out()
+
 REPORT_NOTE = ('Mango/Eggplant Random Forests bootstrap the validated expert rules '
                'over REAL NASA POWER weather (2014-2024), anchored by real outbreak '
                'records. class_weight=balanced preserves natural imbalance. Accuracy '
@@ -214,7 +225,7 @@ def _write_report(crop, section):
     """
     payload = {'note': REPORT_NOTE, 'feature_cols': CROP_FEATURE_COLS,
                crop: section}
-    out = os.path.join(MODELS_DIR, REPORT_FILE[crop])
+    out = os.path.join(_models_out(), REPORT_FILE[crop])
     with open(out, 'w') as f:
         json.dump(payload, f, indent=2)
     return out
@@ -231,12 +242,12 @@ def _train_mango(mango) -> dict:
     pest_map = {p: i for i, p in enumerate(pest_cats)}
     mango = mango.copy()
     mango['pest_label'] = mango['Pest'].map(pest_map)
-    joblib.dump(pest_cats, os.path.join(MODELS_DIR, 'mango_pest_categories.pkl'))
+    joblib.dump(pest_cats, os.path.join(_models_out(), 'mango_pest_categories.pkl'))
 
     m_pest_model, m_pest_rep = _train_target(mango, 'pest_label', 'Mango pest')
     m_sev_model, m_sev_rep = _train_target(mango, 'severity', 'Mango severity')
-    joblib.dump(m_pest_model, os.path.join(MODELS_DIR, 'mango_pest_rf.pkl'))
-    joblib.dump(m_sev_model, os.path.join(MODELS_DIR, 'mango_severity_rf.pkl'))
+    joblib.dump(m_pest_model, os.path.join(_models_out(), 'mango_pest_rf.pkl'))
+    joblib.dump(m_sev_model, os.path.join(_models_out(), 'mango_severity_rf.pkl'))
     return {
         'n_rows': len(mango), 'n_real_anchors': int(mango['is_real'].sum()),
         'pest_classes': pest_cats,
@@ -264,11 +275,11 @@ def _train_eggplant(egg) -> dict:
         egg = egg.copy()
         egg['pest_label'] = egg['Pest'].map(egg_pest_map)
         joblib.dump(egg_cats,
-                    os.path.join(MODELS_DIR, 'eggplant_pest_categories.pkl'))
+                    os.path.join(_models_out(), 'eggplant_pest_categories.pkl'))
         e_pest_model, e_pest_rep = _train_target(egg, 'pest_label', 'Eggplant pest')
-        joblib.dump(e_pest_model, os.path.join(MODELS_DIR, 'eggplant_pest_rf.pkl'))
+        joblib.dump(e_pest_model, os.path.join(_models_out(), 'eggplant_pest_rf.pkl'))
         e_sev_model, e_sev_rep = _train_target(egg, 'severity', 'Eggplant severity')
-        joblib.dump(e_sev_model, os.path.join(MODELS_DIR, 'eggplant_severity_rf.pkl'))
+        joblib.dump(e_sev_model, os.path.join(_models_out(), 'eggplant_severity_rf.pkl'))
         return {
             'n_rows': len(egg), 'n_real_anchors': int(egg['is_real'].sum()),
             'pest_classes': egg_cats,
@@ -279,7 +290,7 @@ def _train_eggplant(egg) -> dict:
 
     print("\n[Eggplant] single pest class detected — training severity RF only")
     e_sev_model, e_sev_rep = _train_target(egg, 'severity', 'Eggplant severity')
-    joblib.dump(e_sev_model, os.path.join(MODELS_DIR, 'eggplant_severity_rf.pkl'))
+    joblib.dump(e_sev_model, os.path.join(_models_out(), 'eggplant_severity_rf.pkl'))
     return {
         'n_rows': len(egg), 'n_real_anchors': int(egg['is_real'].sum()),
         'pest': f'{egg_cats[0]} (single-class; no pest classifier built)',
@@ -310,22 +321,22 @@ def run(crop=None) -> dict:
     crops = CROPS if crop is None else (crop,)
 
     tables = {c: _load_table(c) for c in crops}
-    os.makedirs(MODELS_DIR, exist_ok=True)
+    os.makedirs(_models_out(), exist_ok=True)
 
     report = {'note': REPORT_NOTE, 'feature_cols': CROP_FEATURE_COLS}
     for c in crops:
         # Each crop owns a copy of the feature-order contract, so its archive
         # restores without depending on the other crop's training run.
         joblib.dump(CROP_FEATURE_COLS,
-                    os.path.join(MODELS_DIR, FEATURE_COLS_FILE[c]))
+                    os.path.join(_models_out(), FEATURE_COLS_FILE[c]))
         report[c] = _TRAINER[c](tables[c])
         written = _write_report(c, report[c])
         print("[CropRF] Saved models + %s" % os.path.basename(written))
 
     if crop is None:
         joblib.dump(CROP_FEATURE_COLS,
-                    os.path.join(MODELS_DIR, LEGACY_FEATURE_COLS_FILE))
-        out = os.path.join(MODELS_DIR, LEGACY_REPORT_FILE)
+                    os.path.join(_models_out(), LEGACY_FEATURE_COLS_FILE))
+        out = os.path.join(_models_out(), LEGACY_REPORT_FILE)
         with open(out, 'w') as f:
             json.dump(report, f, indent=2)
         print("\n[CropRF] Saved models + %s" % os.path.basename(out))

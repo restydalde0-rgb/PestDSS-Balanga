@@ -3,20 +3,26 @@ from inside the application.
 
 WHY THIS MODULE EXISTS
 ----------------------
-A successful training run already archives its artifacts into
-``models/versions/<track>_v<stamp>/`` and flips ``model_versions.active``
-(``mlops._archive_version``). Automatic rollback existed only for the FAILURE
-path (``mlops._snapshot_for_rollback`` / ``_rollback``).
+A training run records its artifacts as a version under
+``models/versions/<track>_v<stamp>/`` (``mlops._register_candidate``). It used
+to deploy them at the same time; it no longer deploys anything at all, so this
+module is now the ONLY way a classifier reaches production — whether an
+administrator is rolling back to an older version or approving a new candidate.
 
-So when training SUCCEEDED but the administrator then judged an older model
-preferable, the only recovery was to open a terminal and hand-copy .pkl files
-out of ``models/versions/`` — a developer operation that has no place in the
-PestDSS administrator workflow, and one that leaves ``model_versions.active``
-pointing at a version that is no longer the deployed one.
+Before it existed, the only recovery from an unwanted deployment was to open a
+terminal and hand-copy .pkl files out of ``models/versions/`` — a developer
+operation that has no place in the PestDSS administrator workflow, and one that
+leaves ``model_versions.active`` pointing at a version that is no longer the
+deployed one.
 
 This module removes that manual step. It deliberately mirrors the three-phase
 shape of ``app.forecast_ops.activate`` (pre-flight → one transaction → cosmetic
 post-commit), which is the proven activation pattern in this codebase.
+
+``app.model_review`` sits on top: approve, reject and delete. Approval is not a
+second activation path — it calls ``restore`` with a ``review`` payload, so a
+candidate goes live through exactly the verification an administrator would get
+restoring any other version.
 
 SAFETY MODEL
 ------------
@@ -87,6 +93,18 @@ DATASET_STATE_LABELS = {
     'current': 'Current Dataset',
     'changed': 'Dataset Changed — Retraining Recommended',
     'unverified': 'Dataset Match Unverified',
+}
+
+#: Review-state disclosure for a version row. None is NOT an error: every row
+#: written before Stage 2 has a NULL status because it was deployed by the
+#: training run that produced it, with no review step in existence at the time.
+#: Saying so is more honest than back-filling those rows with 'approved', which
+#: would claim a human decision that never happened.
+STATUS_LABELS = {
+    'candidate': 'Awaiting Approval',
+    'approved': 'Approved',
+    'rejected': 'Rejected',
+    None: 'Pre-Review',
 }
 
 
@@ -310,16 +328,37 @@ def version_dataset_state(version):
 
 
 def annotate_versions(rows):
-    """Add the restore/fingerprint display fields to model_versions rows.
+    """Add the restore/review/fingerprint display fields to model_versions rows.
 
     Applied inside ``mlops.list_versions()`` so the Jinja table and the JSON the
     ML console re-renders from stay in lockstep by construction. Purely additive
     keys — existing consumers of list_versions() are unaffected.
+
+    THE RESTORE BUTTON AND THE APPROVE BUTTON ARE NOT THE SAME ACTION.
+    Restore means "put this previously-deployed version back". Approve means
+    "deploy this proposal for the first time". They end in the same place, and
+    approval literally runs the restore path to get there, but offering Restore
+    on an unreviewed candidate would let an administrator deploy it without the
+    review ever being recorded -- the decision would happen and leave no trace
+    of who made it. So a candidate is NOT restorable; it is approvable. A
+    rejected version is not restorable either: somebody looked at it and said
+    no, and the way back from that is to approve it deliberately, not to find
+    it in a history list.
     """
     for row in rows or []:
         state = version_dataset_state(row)
+        status = row.get('status')
         row['dataset_state'] = state
         row['dataset_state_label'] = DATASET_STATE_LABELS[state]
+        row['review_status'] = status
+        row['review_status_label'] = STATUS_LABELS.get(
+            status, str(status).title())
+        row['is_candidate'] = status == 'candidate'
+        # Deletable: anything not currently deployed. A non-active version is
+        # not serving predictions, so removing it costs nothing that is in use
+        # -- and the active one is excluded because deleting the deployed
+        # package's archive would leave the model on disk with no way back.
+        row['deletable'] = not row.get('active')
         row['status_label'] = (('Active / ' + DATASET_STATE_LABELS[state])
                                if row.get('active')
                                else DATASET_STATE_LABELS[state])
@@ -333,10 +372,114 @@ def annotate_versions(rows):
             row['restore_blocked_reason'] = (
                 'Archive is incomplete — cannot be restored (missing or empty: '
                 + ', '.join(missing) + ').')
+        elif status == 'candidate':
+            row['restorable'] = False
+            row['restore_blocked_reason'] = (
+                'This version is awaiting approval. Use Approve & Activate to '
+                'deploy it, so the decision is recorded against your name.')
+        elif status == 'rejected':
+            row['restorable'] = False
+            row['restore_blocked_reason'] = (
+                'This version was rejected. Approve it first if it should be '
+                'deployed after all.')
         else:
             row['restorable'] = True
             row['restore_blocked_reason'] = None
     return rows
+
+
+# ── Training envelope (out-of-distribution ranges) ────────────────────────────
+
+def _merge_training_ranges(vdir, track):
+    """Merge a candidate's one-crop OOD envelope into the deployed document.
+
+    Returns a warning string, or None when there is nothing to say.
+
+    WHY A MERGE AND NOT A COPY
+    models/training_ranges.json is ONE document covering Rice, Mango and
+    Eggplant, because src/ood_check.py opens one file whatever crop is being
+    predicted. A candidate stages only its own crop's block, deliberately (see
+    src/build_training_ranges): restating the other two would have submitted
+    their envelopes for approval alongside this one. So activation has to write
+    that single block into the deployed document and leave the rest alone.
+
+    WHY IT IS A POST-COMMIT STEP
+    The envelope attaches a reliability WARNING to a prediction. It never
+    changes a predicted pest, severity or confidence (ood_check's own contract),
+    and it degrades to "not flagged" when unreadable. A failure here therefore
+    must not roll back an otherwise good activation and leave the model the
+    administrator chose undeployed -- it is reported as a warning instead, and
+    the envelope can be rebuilt by retraining.
+
+    AN ARCHIVE WITH NO ENVELOPE is not an error and gets no warning. Every
+    version archived before Stage 2 is in that state, and restoring one has
+    always left the deployed envelope as it was; adding a notice to each of
+    those restores would be new noise about unchanged behaviour.
+    """
+    src = os.path.join(vdir, mlops.RANGES_FILE)
+    if not os.path.isfile(src):
+        return None
+    crop = mlops.RANGES_CROP_NAME.get(track)
+    if not crop:
+        return None                      # legacy 'crops' track: no single block
+    try:
+        with open(src, 'r', encoding='utf-8') as f:
+            staged = json.load(f)
+    except (OSError, ValueError) as exc:
+        return ('The training envelope stored with this version could not be '
+                f'read ({exc}), so the out-of-distribution ranges still '
+                'describe the previously deployed model.')
+
+    # Refuse a block that names a different crop. The file is written by this
+    # system, so a mismatch means something is wrong upstream -- and writing it
+    # anyway would overwrite the WRONG crop's envelope.
+    named = staged.get(mlops.RANGES_PARTIAL_KEY)
+    if named not in (None, crop):
+        return (f'The training envelope stored with this version is marked for '
+                f'{named}, not {crop}, so it was not applied. The '
+                f'out-of-distribution ranges still describe the previously '
+                f'deployed model.')
+    block = (staged.get('ranges') or {}).get(crop)
+    if not block:
+        return None
+
+    live_path = os.path.join(_models_dir(), mlops.RANGES_FILE)
+    try:
+        live = {}
+        if os.path.isfile(live_path):
+            with open(live_path, 'r', encoding='utf-8') as f:
+                live = json.load(f)
+        if not isinstance(live, dict):
+            live = {}
+        # A whole document, never a partial one: only the one crop's block is
+        # taken from the candidate, and the partial marker must not survive
+        # into the deployed file.
+        live.pop(mlops.RANGES_PARTIAL_KEY, None)
+        live.setdefault('note', staged.get('note', ''))
+        live.setdefault('input_features', staged.get('input_features', []))
+        ranges = live.get('ranges')
+        if not isinstance(ranges, dict):
+            ranges = {}
+        ranges[crop] = block
+        live['ranges'] = ranges
+
+        # Written through a temporary file in the same directory and renamed, so
+        # a failure mid-write cannot leave a truncated document that would strip
+        # the reliability warning from every crop at once.
+        tmp = live_path + _TMP_SUFFIX
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(live, f, indent=2)
+        os.replace(tmp, live_path)
+    except (OSError, ValueError) as exc:
+        # _cleanup is rmtree, for directories. This leftover is a file.
+        try:
+            os.remove(live_path + _TMP_SUFFIX)
+        except OSError:
+            pass
+        return (f'The out-of-distribution training ranges could not be updated '
+                f'({exc}), so they still describe the previously deployed '
+                f'model. Retraining {crop} will rebuild them.')
+    return None
 
 
 # ── Deployed-artifact snapshot / rollback ─────────────────────────────────────
@@ -503,14 +646,24 @@ def _settle_rice_label_map(archived_map):
 
 # ── Restore ───────────────────────────────────────────────────────────────────
 
-def _restore_unlocked(version_id, username):
+def _restore_unlocked(version_id, username, review=None):
     """Restore an archived classifier version into production. (ok, message).
 
     Phase A  read-only pre-flight — a refusal writes nothing.
     Phase B  snapshot, copy, verify — any failure rolls the files back.
     Phase C  one BEGIN IMMEDIATE transaction that also verifies the resulting
              active pointer; a failure rolls the files back too.
-    Phase D  caches, disclosure, audit — cosmetic, never fails the restore.
+    Phase D  caches, envelope merge, disclosure, audit — never fails the restore.
+
+    `review`, when given, is {'status': 'approved', 'note': str} and makes this
+    an APPROVE & ACTIVATE rather than a plain restore. It is written in Phase
+    C's transaction, beside the active pointer it justifies, on purpose: two
+    separate writes could leave a version deployed with no record of who
+    approved it, or approved but not deployed, and an administrator reading the
+    page afterwards would have no way to tell which half had failed.
+
+    Callers go through app.model_review.approve rather than passing `review`
+    here directly.
     """
     version = get_version(version_id)
     if not version:
@@ -545,6 +698,27 @@ def _restore_unlocked(version_id, username):
         return _fail('version is already active',
                      'This version is already active — it is the deployed '
                      'classifier.')
+
+    # A candidate or a rejected version may be deployed only through the review
+    # path, so the decision is recorded with the deployment. See
+    # annotate_versions for why these are two different actions.
+    status = version.get('status')
+    if review is None and status in ('candidate', 'rejected'):
+        return _fail(
+            f'{status} version refused on the plain restore path',
+            'This version has not been approved. Use Approve & Activate on the '
+            'Awaiting Approval panel, so the decision is recorded against your '
+            'name. Nothing was changed.')
+    if review is not None:
+        if review.get('status') != 'approved':
+            return _fail(
+                'invalid review status %r' % (review.get('status'),),
+                'Internal error: an activation was attempted with an invalid '
+                'review decision. Nothing was changed.')
+        if not mlops.valid_status(review.get('status')):
+            return _fail('review status rejected by mlops.valid_status',
+                         'Internal error: invalid review decision. Nothing was '
+                         'changed.')
     job = mlops.get_status()
     if job.get('running'):
         return _fail('a training job is running',
@@ -667,13 +841,21 @@ def _restore_unlocked(version_id, username):
                      (track,))
         conn.execute("UPDATE model_versions SET active = 1 WHERE id = ?",
                      (int(version_id),))
+        if review is not None:
+            # Same transaction as the activation above. The approval and the
+            # deployment it authorises commit together or not at all.
+            conn.execute(
+                "UPDATE model_versions SET status = ?, reviewed_by = ?, "
+                "reviewed_at = CURRENT_TIMESTAMP, review_note = ? WHERE id = ?",
+                (review['status'], username, (review.get('note') or '')[:500],
+                 int(version_id)))
         n = conn.execute("SELECT COUNT(*) FROM model_versions "
                          "WHERE track = ? AND active = 1", (track,)).fetchone()[0]
         if n != 1:
             raise sqlite3.IntegrityError(
                 f'{n} active versions for track {track} after the update — '
                 f'exactly one is required')
-        # Same rule training follows (mlops._archive_version): restoring a
+        # Same rule training follows (mlops._register_candidate): restoring a
         # per-crop version can be the moment every crop the legacy shared row
         # covered has its own, and that row must stop claiming to be deployed
         # in the same transaction, never a moment later.
@@ -722,6 +904,13 @@ def _restore_unlocked(version_id, username):
         warnings.append(map_notice)
     if split_notice:
         warnings.append(split_notice)
+    # The out-of-distribution envelope this version was trained against. A
+    # post-commit step: it changes no prediction, only the reliability warning
+    # attached to one, so a failure here is reported and never undoes the
+    # activation the administrator asked for.
+    ranges_notice = _merge_training_ranges(vdir, track)
+    if ranges_notice:
+        warnings.append(ranges_notice)
     state = version_dataset_state(version)
     if state == 'changed':
         warnings.append('This version was trained on an earlier version of the '
@@ -754,7 +943,7 @@ def _restore_unlocked(version_id, username):
 # write there: it can never land in the middle of a training run, an import, or
 # another restore. The body above is unchanged.
 
-def restore(version_id, username):
+def restore(version_id, username, review=None):
     """Restore an archived classifier version -- see _restore_unlocked.
     Returns (ok, message)."""
     from app import pipeline_lock
@@ -762,7 +951,7 @@ def restore(version_id, username):
     try:
         with pipeline_lock.held('model_restore', crop=version.get('track'),
                                 owner=username):
-            return _restore_unlocked(version_id, username)
+            return _restore_unlocked(version_id, username, review=review)
     except pipeline_lock.PipelineBusy as exc:
         log_action(ACTION_FAILED,
                    target=version.get('version_label') or str(version_id),

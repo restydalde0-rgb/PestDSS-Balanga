@@ -254,6 +254,19 @@
         <i class="bi bi-trash3 me-1"></i>{{ remove_label }}
       </button>
       {% endif %}
+      {# A candidate for THIS track. Stated on the tile as well as in the panel
+         above because the tile is where somebody looks after pressing Train,
+         and "Last trained" above it deliberately still shows the DEPLOYED
+         model's date -- without this line that reads as a run that did
+         nothing. #}
+      {% if rd.pending_candidate %}
+      <div class="alert alert-info py-2 px-3 small mb-0 mt-2" data-pending-candidate>
+        <i class="bi bi-hourglass-split me-1"></i>Candidate awaiting approval:
+        <code>{{ rd.pending_candidate }}</code>.
+        The deployed model is unchanged until it is approved.
+        <a href="#pendingCard" class="d-block mt-1 fw-semibold">Review it &rarr;</a>
+      </div>
+      {% endif %}
       {% if rd.legacy_version %}
       <div class="alert alert-info py-2 px-3 small mb-0 mt-2" data-legacy-version>
         <i class="bi bi-diagram-2 me-1"></i>Currently served by the shared Mango &amp;
@@ -266,6 +279,148 @@
   </div>
   {% endmacro %}
 
+  {# ══════════════ Awaiting approval ══════════════
+     Placed ABOVE the training tiles deliberately. A candidate is a decision
+     somebody has to make before anything else on this page means what it says:
+     the metrics table, the tiles and "Last trained" all describe the DEPLOYED
+     model, which a finished training run no longer changes. Putting the queue
+     below them would let an administrator read the old numbers, conclude the
+     retrain did nothing, and run it again. Rendered only when something is
+     actually waiting -- an always-present empty panel would train people to
+     scroll past it. #}
+  {% if pending %}
+  <div class="card border-0 shadow-sm mb-4 fade-rise-1 border-start border-info border-4"
+       id="pendingCard">
+    <div class="card-header bg-white py-3 d-flex flex-wrap align-items-center gap-2">
+      <h5 class="mb-0 fw-bold">
+        <i class="bi bi-hourglass-split text-info me-2"></i>
+        <span data-i18n="ml-pending-title">Awaiting Approval</span>
+      </h5>
+      <span class="badge bg-info-subtle text-info border border-info">{{ pending | length }}</span>
+    </div>
+    <div class="card-body p-4 pt-3">
+      <p class="text-muted small mb-3" data-i18n="ml-pending-sub">
+        These models have been trained and verified but are <strong>not deployed</strong>.
+        Predictions still use the currently active version. Review the comparison below,
+        then approve to deploy or reject to set it aside.
+      </p>
+
+      {% for c in pending %}
+      <div class="border rounded p-3 {% if not loop.last %}mb-3{% endif %}"
+           data-pending-version="{{ c.id }}">
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+          <code class="small">{{ c.version_label }}</code>
+          <span class="badge {{ status_badge.get(c.review_status) }}">{{ c.review_status_label }}</span>
+          <span class="badge {{ ds_badge[c.dataset_state] }} fw-normal">{{ c.dataset_state_label }}</span>
+          <span class="text-muted small ms-auto">
+            <i class="bi bi-person-fill me-1"></i>{{ c.trained_by or '—' }}
+            <i class="bi bi-clock-history ms-2 me-1"></i>{{ c.created_at }}
+          </span>
+        </div>
+
+        {% if c.missing %}
+        {# Verified at training time, so this should be unreachable. If the files
+           went missing afterwards, say so rather than offer an Approve button
+           that can only fail in the middle of a deployment. #}
+        <div class="alert alert-danger py-2 px-3 small mb-2">
+          <i class="bi bi-exclamation-triangle-fill me-1"></i>
+          This candidate's files are incomplete and it cannot be approved
+          (missing or empty: <code>{{ c.missing | join('</code>, <code>') | safe }}</code>).
+        </div>
+        {% endif %}
+
+        {% set cmp = c.comparison %}
+        {% if cmp.rows %}
+        <div class="table-responsive">
+          <table class="table table-sm align-middle mb-2 small">
+            <thead class="table-light">
+              <tr>
+                <th data-i18n="ml-cmp-model">Model</th>
+                <th data-i18n="ml-cmp-metric">Metric</th>
+                <th class="text-end" data-i18n="ml-cmp-candidate">Candidate</th>
+                <th class="text-end">
+                  <span data-i18n="ml-cmp-deployed">Deployed</span>
+                  {% if cmp.baseline_label %}
+                  <code class="small fw-normal d-block">{{ cmp.baseline_label }}</code>
+                  {% endif %}
+                </th>
+                <th class="text-end" data-i18n="ml-cmp-change">Change</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for r in cmp.rows %}
+              <tr>
+                <td>{{ r.name }}</td>
+                <td class="text-muted">{{ r.metric }}</td>
+                <td class="text-end fw-semibold">
+                  {{ '%.4f'|format(r.candidate) if r.candidate is not none else '—' }}
+                </td>
+                <td class="text-end text-muted">
+                  {{ '%.4f'|format(r.baseline) if r.baseline is not none else '—' }}
+                </td>
+                <td class="text-end">
+                  {% if r.direction == 'up' %}
+                  <span class="text-success"><i class="bi bi-arrow-up-short"></i>{{ '%+.4f'|format(r.delta) }}</span>
+                  {% elif r.direction == 'down' %}
+                  <span class="text-danger"><i class="bi bi-arrow-down-short"></i>{{ '%+.4f'|format(r.delta) }}</span>
+                  {% elif r.direction == 'flat' %}
+                  <span class="text-muted" data-i18n="ml-cmp-flat">no change</span>
+                  {% else %}
+                  <span class="text-muted" data-i18n="ml-cmp-nobaseline">no baseline</span>
+                  {% endif %}
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% if cmp.baseline_is_legacy %}
+        <p class="small text-muted mb-2">
+          <i class="bi bi-diagram-2 me-1"></i>Compared against the shared
+          pre-split Mango &amp; Eggplant version, which is what currently serves
+          this crop.
+        </p>
+        {% endif %}
+        {% else %}
+        <p class="small text-muted mb-2">
+          <i class="bi bi-info-circle me-1"></i>
+          {% if cmp.baseline_label %}
+          No comparable metrics were recorded for the deployed version, so this
+          candidate's figures stand on their own.
+          {% else %}
+          There is no deployed version of this model to compare against — this
+          would be the first.
+          {% endif %}
+        </p>
+        {% endif %}
+
+        <p class="small text-muted mb-2">
+          <i class="bi bi-shield-check me-1"></i>
+          <span data-i18n="ml-pending-note">Approving deploys these artifacts and records
+          the decision against your name. The version being replaced stays archived.</span>
+        </p>
+
+        <div class="d-flex flex-wrap gap-2">
+          <button type="button"
+                  class="btn btn-success btn-sm fw-semibold ml-approve-btn"
+                  data-vid="{{ c.id }}" data-label="{{ c.version_label }}"
+                  data-dataset-state="{{ c.dataset_state }}"
+                  {% if job.running or c.missing %}disabled{% endif %}>
+            <i class="bi bi-check2-circle me-1"></i><span data-i18n="ml-approve-btn">Approve &amp; Activate</span>
+          </button>
+          <button type="button"
+                  class="btn btn-outline-danger btn-sm fw-semibold ml-reject-btn"
+                  data-vid="{{ c.id }}" data-label="{{ c.version_label }}"
+                  {% if job.running %}disabled{% endif %}>
+            <i class="bi bi-x-circle me-1"></i><span data-i18n="ml-reject-btn">Reject</span>
+          </button>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+
   <div class="card border-0 shadow-sm mb-4 fade-rise-2" id="readinessCard">
     <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
       <h5 class="mb-0 fw-bold"><i class="bi bi-cpu text-success me-2"></i><span data-i18n="ml-workflow-title">Model Training</span></h5>
@@ -277,14 +432,16 @@
       <p class="text-muted small mb-3" data-i18n="ml-workflow-sub">
         Datasets are validated, cleaned and prepared automatically when they are imported in
         Dataset Management. Once a dataset is marked <strong>Ready to Retrain</strong>, one
-        button here trains every model that dataset feeds, evaluates them, and archives a new
-        version. There is no second step.
+        button here trains every model that dataset feeds, evaluates them, and stages the
+        result as a <strong>candidate</strong>. Training never changes what the system
+        predicts with: the candidate appears under <em>Awaiting Approval</em> above, and the
+        deployed model is replaced only when you approve it.
       </p>
       <div class="row g-3" id="readinessGrid" data-readiness-grid>
 
         {% call train_tile('rice', 'Rice Prediction Models', 'train_rice',
                            'Train Rice Prediction Models', 'Retrain Rice Prediction Models',
-                           'Trains both models, re-evaluates them, and archives a new version — in one step.',
+                           'Trains both models, re-evaluates them, and stages a candidate for your approval.',
                            'Remove Rice model',
                            removal_files['rice']) %}
           <li>
@@ -303,7 +460,7 @@
            track has no tile -- it survives only in version history. #}
         {% call train_tile('mango', 'Mango Prediction Models', 'train_mango',
                            'Train Mango Prediction Models', 'Retrain Mango Prediction Models',
-                           'Trains both models, re-evaluates them, and archives a new version — in one step.',
+                           'Trains both models, re-evaluates them, and stages a candidate for your approval.',
                            'Remove Mango model',
                            removal_files['mango']) %}
           <li>
@@ -318,7 +475,7 @@
 
         {% call train_tile('eggplant', 'Eggplant Prediction Models', 'train_eggplant',
                            'Train Eggplant Prediction Models', 'Retrain Eggplant Prediction Models',
-                           'Trains both models, re-evaluates them, and archives a new version — in one step.',
+                           'Trains both models, re-evaluates them, and stages a candidate for your approval.',
                            'Remove Eggplant model',
                            removal_files['eggplant']) %}
           <li>
@@ -442,6 +599,7 @@
                 {% else %}
                 <span class="badge bg-secondary-subtle text-secondary border border-secondary" data-i18n="ml-archived">Archived</span>
                 {% endif %}
+                <span class="badge {{ status_badge.get(v.review_status) }} d-block mt-1 fw-normal">{{ v.review_status_label }}</span>
                 <span class="badge {{ ds_badge[v.dataset_state] }} d-block mt-1 fw-normal">{{ v.dataset_state_label }}</span>
               </td>
               <td class="pe-3 text-end">
@@ -455,10 +613,31 @@
                         {% if job.running %}disabled{% endif %}>
                   <i class="bi bi-arrow-counterclockwise me-1"></i><span data-i18n="ml-restore-btn">Restore Version</span>
                 </button>
+                {% elif v.is_candidate %}
+                {# Approval lives in the panel at the top of the page, where the
+                   metrics comparison is. A second Approve button here, without
+                   that context, would be one click on a number nobody read. #}
+                <a href="#pendingCard" class="btn btn-outline-info btn-sm fw-semibold">
+                  <i class="bi bi-hourglass-split me-1"></i><span data-i18n="ml-review-btn">Review</span>
+                </a>
                 {% else %}
                 <button type="button" class="btn btn-outline-secondary btn-sm" disabled
                         data-bs-toggle="tooltip" title="{{ v.restore_blocked_reason }}">
                   <i class="bi bi-slash-circle me-1"></i><span data-i18n="ml-restore-unavailable">Unavailable</span>
+                </button>
+                {% endif %}
+                {# Delete is offered for anything not deployed. Visually
+                   subordinate (icon-only, outline) to the action beside it:
+                   restoring or approving is what an administrator comes to this
+                   table to do, and deleting is irreversible. #}
+                {% if v.deletable %}
+                <button type="button"
+                        class="btn btn-outline-danger btn-sm ml-delete-btn ms-1"
+                        data-vid="{{ v.id }}" data-label="{{ v.version_label }}"
+                        data-status="{{ v.review_status_label }}"
+                        data-bs-toggle="tooltip" title="Delete this version permanently"
+                        {% if job.running %}disabled{% endif %}>
+                  <i class="bi bi-trash3"></i><span class="visually-hidden">Delete version</span>
                 </button>
                 {% endif %}
               </td>
@@ -475,15 +654,18 @@
       {% endif %}
       <div class="text-center text-muted py-5 {% if versions %}d-none{% endif %}" id="versionsEmpty">
         <i class="bi bi-layers display-4 opacity-25 d-block mb-2"></i>
-        <span data-i18n="ml-versions-empty">No archived versions yet. Versions are recorded automatically after each successful training run.
-        A removal also archives one, so a removed model always has something to restore.</span>
+        <span data-i18n="ml-versions-empty">No versions yet. One is recorded after each successful training run — as a
+        candidate awaiting your approval, not as a deployed model. A removal also archives one, so a removed model
+        always has something to restore.</span>
       </div>
     </div>
     <div class="card-footer bg-white small text-muted py-3">
       <i class="bi bi-info-circle me-1"></i>
       <span data-i18n="ml-versions-help">Restoring an archived version replaces the deployed classifier with that
       version's stored artifacts. Nothing is retrained, and the version being replaced stays archived. The dataset
-      badge states whether a version was trained on the managed dataset as it stands today.</span>
+      badge states whether a version was trained on the managed dataset as it stands today. A version still
+      <em>Awaiting Approval</em> is reviewed at the top of this page rather than restored here, so the decision is
+      recorded with the deployment. Deleting a version removes its files permanently and cannot be undone.</span>
     </div>
   </div>
 
@@ -534,6 +716,144 @@
             <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
             <button type="submit" class="btn btn-danger btn-sm fw-semibold" id="removeModelSubmit" disabled>
               <i class="bi bi-trash3 me-1"></i>Remove models
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Approve & Activate. One shared modal, filled in from the clicked
+       button's data-* attributes, like every other modal on this page. The
+       note is optional and free text: it is the reviewer's reason, stored on
+       the version row so the decision can be read back months later. -->
+  <div class="modal fade" id="approveVersionModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+      <div class="modal-content">
+        <form method="POST" action="" id="approveVersionForm">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+          <div class="modal-header">
+            <h5 class="modal-title fw-bold">
+              <i class="bi bi-check2-circle text-success me-2"></i>
+              <span data-i18n="ml-approve-title">Approve and deploy this model?</span>
+            </h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+          </div>
+          <div class="modal-body">
+            <p data-i18n="ml-approve-body">This candidate will replace the currently deployed
+              classifier and start serving predictions immediately. The version it replaces stays
+              archived and can be restored later.</p>
+            <p class="mb-2"><span class="text-muted small" data-i18n="ml-approve-target">Version to deploy:</span>
+              <code id="approveVersionLabel" class="ms-1"></code></p>
+            <div class="alert alert-warning py-2 px-3 small mb-3 d-none" id="approveVersionWarn">
+              <i class="bi bi-exclamation-triangle me-1"></i>
+              <span data-i18n="ml-approve-warn-changed">The managed dataset has changed since this
+                candidate was trained. It can still be deployed, but retraining is recommended.</span>
+            </div>
+            <label class="form-label small fw-semibold mb-1" for="approveVersionNote"
+                   data-i18n="ml-approve-note-label">Note (optional)</label>
+            <textarea class="form-control form-control-sm" id="approveVersionNote"
+                      name="note" rows="2" maxlength="500"
+                      placeholder="Why this model was approved"></textarea>
+            <div class="form-text" data-i18n="ml-approve-note-help">
+              Stored with the version, alongside your name and the time.
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal"
+                    data-i18n="ml-approve-cancel">Cancel</button>
+            <button type="submit" class="btn btn-success btn-sm fw-semibold">
+              <i class="bi bi-check2-circle me-1"></i>
+              <span data-i18n="ml-approve-confirm">Approve &amp; Activate</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Reject. Records the decision and keeps the files: rejecting is a
+       judgement about a model, and the artifacts are the evidence for it.
+       Deleting is a separate, explicit action. -->
+  <div class="modal fade" id="rejectVersionModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+      <div class="modal-content">
+        <form method="POST" action="" id="rejectVersionForm">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+          <div class="modal-header">
+            <h5 class="modal-title fw-bold">
+              <i class="bi bi-x-circle text-danger me-2"></i>
+              <span data-i18n="ml-reject-title">Reject this candidate?</span>
+            </h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+          </div>
+          <div class="modal-body">
+            <p data-i18n="ml-reject-body">The candidate will be marked as rejected and will not be
+              deployed. <strong>Its files are kept</strong>, so it can still be inspected, and
+              approved later if you change your mind. The deployed classifier is unchanged.</p>
+            <p class="mb-2"><span class="text-muted small" data-i18n="ml-reject-target">Version to reject:</span>
+              <code id="rejectVersionLabel" class="ms-1"></code></p>
+            <label class="form-label small fw-semibold mb-1" for="rejectVersionNote"
+                   data-i18n="ml-reject-note-label">Reason (optional)</label>
+            <textarea class="form-control form-control-sm" id="rejectVersionNote"
+                      name="note" rows="2" maxlength="500"
+                      placeholder="Why this model was rejected"></textarea>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+            <button type="submit" class="btn btn-danger btn-sm fw-semibold">
+              <i class="bi bi-x-circle me-1"></i>
+              <span data-i18n="ml-reject-confirm">Reject Candidate</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Delete a version. Irreversible and therefore typed, exactly like the
+       model-removal modal above. The same check runs server-side in
+       admin.ml_delete_version, so a replayed POST is refused too. Unlike a
+       removal, this leaves nothing to restore from. -->
+  <div class="modal fade" id="deleteVersionModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+      <div class="modal-content border-0 shadow">
+        <form method="POST" action="" id="deleteVersionForm">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+          <div class="modal-header">
+            <h5 class="modal-title fw-bold">
+              <i class="bi bi-trash3 text-danger me-2"></i>
+              <span data-i18n="ml-delete-title">Permanently delete this version?</span>
+            </h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+          </div>
+          <div class="modal-body">
+            <div class="alert alert-danger py-2 px-3 small">
+              <i class="bi bi-exclamation-triangle-fill me-1"></i>
+              <span data-i18n="ml-delete-warn">This cannot be undone. The version's stored model
+                files are deleted from disk and its entry is removed from the history. It will no
+                longer be available to restore.</span>
+            </div>
+            <p class="mb-2">
+              <span class="text-muted small" data-i18n="ml-delete-target">Version:</span>
+              <code id="deleteVersionLabel" class="ms-1"></code>
+              <span class="text-muted small ms-2" id="deleteVersionStatus"></span>
+            </p>
+            <p class="small text-muted" data-i18n="ml-delete-safe">The deployed classifier is not
+              affected — the active version cannot be deleted.</p>
+            <label class="form-label small fw-semibold mb-1" for="deleteVersionConfirm">
+              Type <code id="deleteVersionExpect"></code> to confirm
+            </label>
+            <input type="text" class="form-control form-control-sm" id="deleteVersionConfirm"
+                   name="confirm_name" autocomplete="off" spellcheck="false"
+                   placeholder="Version label">
+            <div class="form-text">The label must match exactly.</div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+            <button type="submit" class="btn btn-danger btn-sm fw-semibold" id="deleteVersionSubmit" disabled>
+              <i class="bi bi-trash3 me-1"></i>
+              <span data-i18n="ml-delete-confirm">Delete Version</span>
             </button>
           </div>
         </form>

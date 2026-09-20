@@ -12,11 +12,12 @@ models/model_comparison.json + RICE_RF_PROMOTION_REPORT.md):
 The Decision Tree trainer is retained for the pest model AND for future
 comparison — do not delete it.
 
-What is saved:
-  models/pest_model.pkl      — classifier: predicts pest type
-  models/severity_model.pkl  — classifier: predicts outbreak severity
-  models/feature_cols.pkl    — ordered list of input feature names
-  models/test_split.pkl      — held-out test rows for evaluate_model.py
+What is saved (into paths.models_out(), which is models/ unless the caller
+redirects it -- see the note on _models_out below):
+  pest_model.pkl      — classifier: predicts pest type
+  severity_model.pkl  — classifier: predicts outbreak severity
+  feature_cols.pkl    — ordered list of input feature names
+  test_split.pkl      — held-out test rows for evaluate_model.py
 
 This module has NO knowledge of preprocessing or feature engineering.
 It reads features.csv and nothing else.
@@ -32,7 +33,23 @@ from sklearn.model_selection import train_test_split
 
 _SRC_DIR      = os.path.dirname(__file__)
 PROCESSED_DIR = os.path.join(_SRC_DIR, '..', 'data', 'processed')
-MODELS_DIR    = os.path.join(_SRC_DIR, '..', 'models')
+
+# Runnable as a script from src/ and as an import from the repo root.
+try:
+    from src import paths as _paths
+except ImportError:                                  # run as a script from src/
+    import paths as _paths
+
+
+def _models_out():
+    """Where this run writes its artifacts.
+
+    Called at every use site rather than captured into a module constant: a
+    training run staged as a CANDIDATE writes into its own version directory
+    and must not touch the deployed models/ at all (src/paths.models_out).
+    Freezing the value here would make the redirect depend on import order.
+    """
+    return _paths.models_out()
 
 # Same self-locating import style as predict.py, so this module works whether it
 # is run as a script, imported by run_pipeline.py, or dispatched by
@@ -145,7 +162,7 @@ def train_pest_model(df: pd.DataFrame):
     )
 
     model = _fit_decision_tree(X_train, y_train, max_depth=6)
-    joblib.dump(model, os.path.join(MODELS_DIR, 'pest_model.pkl'))
+    joblib.dump(model, os.path.join(_models_out(), 'pest_model.pkl'))
     print(f"[Train] pest_model saved  "
           f"(train={len(X_train)}, test={len(X_test)})")
     return model, X_test, y_test
@@ -167,7 +184,7 @@ def train_severity_model(df: pd.DataFrame):
     )
 
     model = _fit_random_forest(X_train, y_train)
-    joblib.dump(model, os.path.join(MODELS_DIR, 'severity_model.pkl'))
+    joblib.dump(model, os.path.join(_models_out(), 'severity_model.pkl'))
     print(f"[Train] severity_model saved  (Random Forest; "
           f"train={len(X_train)}, test={len(X_test)})")
     return model, X_test, y_test
@@ -177,10 +194,10 @@ def train_severity_model(df: pd.DataFrame):
 
 def run_training() -> None:
     """
-    Train both models and write all artifacts to models/.
+    Train both models and write all artifacts to paths.models_out().
     Returns nothing — downstream steps (evaluate_model.py) load from disk.
     """
-    os.makedirs(MODELS_DIR, exist_ok=True)
+    os.makedirs(_models_out(), exist_ok=True)
 
     df = load_features()
     print(f"\n[Train] Dataset: {len(df)} records  |  Features: {FEATURE_COLS}")
@@ -201,7 +218,7 @@ def run_training() -> None:
     fe.save_severity_audit(severity_audit)
 
     # Persist the feature column order so predict.py always uses the same order
-    joblib.dump(FEATURE_COLS, os.path.join(MODELS_DIR, 'feature_cols.pkl'))
+    joblib.dump(FEATURE_COLS, os.path.join(_models_out(), 'feature_cols.pkl'))
 
     pest_model,  X_pest_test,  y_pest_test  = train_pest_model(df)
     sev_model,   X_sev_test,   y_sev_test   = train_severity_model(df)
@@ -212,7 +229,7 @@ def run_training() -> None:
             'X_pest': X_pest_test, 'y_pest': y_pest_test,
             'X_sev':  X_sev_test,  'y_sev':  y_sev_test,
         },
-        os.path.join(MODELS_DIR, 'test_split.pkl')
+        os.path.join(_models_out(), 'test_split.pkl')
     )
     print("[Train] test_split.pkl saved for evaluate_model.py")
 

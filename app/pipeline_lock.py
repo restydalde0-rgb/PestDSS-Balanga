@@ -17,9 +17,11 @@ import, record-level edits, dataset restore/remove, training, evaluation, model
 restore, model removal. The weather dataset feeds no model and is exempt.
 
 It closes two concrete holes that existed before it:
-  * mlops._archive_version records the dataset fingerprint when training
-    FINISHES; an import landing mid-run was stored against a model trained on
-    the previous file, so the model read "Current" while it was stale.
+  * the dataset fingerprint recorded for a training run used to be taken when
+    the run FINISHED; an import landing mid-run was stored against a model
+    trained on the previous file, so the model read "Current" while it was
+    stale. (Stage 2 additionally moved the capture to the START of the run --
+    mlops._launch -- so the two no longer depend on the lock alone.)
   * forecast_ops._ml_busy_conflict keyed on a task attribute no task has set
     since the Feature Engineering task was removed, so it could never fire.
 

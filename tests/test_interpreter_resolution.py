@@ -328,7 +328,11 @@ def test_forecast_launches_the_resolved_interpreter_with_u(app, monkeypatch):
 def test_mlops_refuses_before_claiming_the_job_or_snapshotting(mlops_isolated, monkeypatch):
     mlops = mlops_isolated
     monkeypatch.setattr(I, 'resolve', lambda: I.Resolution(None, I.SOURCE_UNRESOLVED))
-    monkeypatch.setattr(mlops, '_snapshot_for_rollback', _boom)
+    # _snapshot_for_rollback is gone -- a training run no longer writes models/,
+    # so there is nothing to snapshot. The equivalent "nothing happened before
+    # the interpreter check" guard is now the candidate directory: an
+    # unresolvable interpreter must not leave one behind.
+    monkeypatch.setattr(mlops, 'new_candidate_label', _boom)
     monkeypatch.setattr(mlops, '_backup_outputs', _boom)
     monkeypatch.setattr(mlops, 'log_action', _boom)
     monkeypatch.setattr(mlops, 'subprocess', types.SimpleNamespace(Popen=_boom))
@@ -338,6 +342,9 @@ def test_mlops_refuses_before_claiming_the_job_or_snapshotting(mlops_isolated, m
     assert 'PESTDSS_PYTHON' in msg
     assert mlops._job == before
     assert not os.path.exists(mlops.ML_LOG_DIR)
+    # No assertion on VERSIONS_DIR here: this fixture does not sandbox it, so
+    # the only honest check is that the candidate machinery was never reached --
+    # which the _boom patch on new_candidate_label above already makes fatal.
 
 
 def test_forecast_refuses_before_claiming_the_job_or_creating_dirs(app, monkeypatch):

@@ -621,11 +621,36 @@ def test_the_split_is_a_rice_companion():
         'required would make every existing Rice archive unrestorable'
 
 
-def test_the_rollback_snapshot_covers_companions(rice_box):
+def test_a_failed_training_run_leaves_the_deployed_package_alone(rice_box):
+    """What the rollback snapshot used to guarantee, now guaranteed structurally.
+
+    _snapshot_for_rollback copied the deployed artifacts (companions included)
+    aside before every run so a failure could put them back. A training run
+    writes only into its candidate directory, so there is nothing to put back --
+    the deployed package is never opened for writing at all. The property is the
+    same; the mechanism is that the write cannot happen, which is why the
+    snapshot is gone rather than merely unused.
+    """
+    assert not hasattr(mlops, '_snapshot_for_rollback')
+    assert not hasattr(mlops, '_rollback')
     for n in mlops.TRACK_FILES['rice'] + mlops.COMPANION_FILES['rice']:
         _rice_artifact(os.path.join(rice_box.models, n), n, 'live')
-    snap = mlops._snapshot_for_rollback('rice')
-    assert set(mlops.COMPANION_FILES['rice']) <= set(os.listdir(snap))
+    before = {n: open(os.path.join(rice_box.models, n), 'rb').read()
+              for n in os.listdir(rice_box.models)
+              if os.path.isfile(os.path.join(rice_box.models, n))}
+
+    # A candidate directory is created and then discarded, as a failed run does.
+    label = mlops.new_candidate_label('rice')
+    cand = mlops.candidate_dir(label)
+    os.makedirs(cand, exist_ok=True)
+    open(os.path.join(cand, 'pest_model.pkl'), 'wb').close()
+    mlops._discard_candidate(cand)
+
+    assert not os.path.exists(cand)
+    after = {n: open(os.path.join(rice_box.models, n), 'rb').read()
+             for n in os.listdir(rice_box.models)
+             if os.path.isfile(os.path.join(rice_box.models, n))}
+    assert after == before
 
 
 def test_restoring_an_archive_with_a_split_restores_that_split(rice_box):

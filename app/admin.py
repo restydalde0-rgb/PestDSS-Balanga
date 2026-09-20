@@ -1128,10 +1128,21 @@ _DS_BADGE = {
     'unverified': 'bg-secondary-subtle text-secondary border border-secondary',
 }
 
+# Badge styling for model_restore's review states, same split of
+# responsibilities as _DS_BADGE: the engine decides the state, the page decides
+# how it looks. A candidate is INFO, not success -- nothing has been decided
+# about it yet, and a green badge on an unreviewed model would say otherwise.
+_STATUS_BADGE = {
+    'candidate': 'bg-info-subtle text-info border border-info',
+    'approved': 'bg-success-subtle text-success border border-success',
+    'rejected': 'bg-danger-subtle text-danger border border-danger',
+    None: 'bg-secondary-subtle text-secondary border border-secondary',
+}
+
 
 @admin.route('/ml')
 def ml_page():
-    from app import mlops, model_metadata
+    from app import mlops, model_metadata, model_restore
     # Live algorithm names straight from the deployed estimators — the same
     # resolver every other metadata display uses, so a retrain that swaps an
     # algorithm relabels this page with no code change.
@@ -1146,6 +1157,20 @@ def ml_page():
     # this page cannot disagree about what is on disk.
     removal = model_removal.all_states()
     versions = mlops.list_versions()
+    # The review queue. Each candidate carries the comparison against the model
+    # it would replace, built here rather than in the template so the page
+    # cannot accidentally recompute it per row.
+    #
+    # Run through the SAME annotator the version table uses, rather than
+    # assembling the display fields here: the panel needs the dataset-fingerprint
+    # state (the approve dialog warns when the data has moved on since the
+    # candidate was trained) and the review labels, and a second hand-rolled copy
+    # of that logic is how the two surfaces start disagreeing about the same row.
+    pending = model_restore.annotate_versions(
+        [dict(c) for c in mlops.pending_candidates()])
+    for cand in pending:
+        cand['comparison'] = mlops.candidate_comparison(cand)
+        cand['missing'] = model_restore.missing_artifacts(cand)
     return render_template(
         'admin_ml.html',
         tasks=mlops.TASKS,
@@ -1171,6 +1196,8 @@ def ml_page():
         # undo without hunting through the version table.
         just_removed=request.args.get('removed'),
         just_snapshot=request.args.get('snapshot'),
+        pending=pending,
+        status_badge=_STATUS_BADGE,
     )
 
 
@@ -1193,6 +1220,59 @@ def ml_restore_version(vid):
     from app import model_restore
     ok, msg = model_restore.restore(vid, g.user['username'])
     flash(msg, 'success' if ok else 'danger')
+    return redirect(url_for('admin.ml_page'))
+
+
+@admin.route('/ml/version/<int:vid>/approve', methods=['POST'])
+def ml_approve_version(vid):
+    """Approve a candidate and deploy it, in one reviewed action.
+
+    A plain POST/redirect/GET page action like the restore beside it, for the
+    same reason: the outcome is a sentence an administrator has to read, not a
+    status code a poller swallows.
+    """
+    from app import model_review
+    ok, msg = model_review.approve(vid, g.user['username'],
+                                   note=request.form.get('note', ''))
+    flash(msg, 'success' if ok else 'danger')
+    return redirect(url_for('admin.ml_page'))
+
+
+@admin.route('/ml/version/<int:vid>/reject', methods=['POST'])
+def ml_reject_version(vid):
+    from app import model_review
+    ok, msg = model_review.reject(vid, g.user['username'],
+                                  note=request.form.get('note', ''))
+    flash(msg, 'success' if ok else 'warning')
+    return redirect(url_for('admin.ml_page'))
+
+
+@admin.route('/ml/version/<int:vid>/delete', methods=['POST'])
+def ml_delete_version(vid):
+    """Permanently delete one non-active model version.
+
+    The typed confirmation is enforced SERVER-SIDE as well as in the browser,
+    exactly as dataset_remove and ml_remove_models do. Three destructive actions
+    that behaved differently under a replayed POST would be a trap, and this is
+    the only one of them that is irreversible -- a removed model can be restored
+    from its snapshot; a deleted version has nothing left to restore from.
+    """
+    from app import model_review
+    version = model_review.get_version(vid)
+    if not version:
+        abort(404)
+    label = version.get('version_label') or str(vid)
+
+    typed = (request.form.get('confirm_name') or '').strip()
+    if typed.casefold() != label.casefold():
+        log_action(model_review.ACTION_DELETED, target=label, status='Failed',
+                   details=f'confirmation mismatch: {typed!r}')
+        flash(f'Type the version label exactly ("{label}") to confirm '
+              f'deletion. Nothing was changed.', 'danger')
+        return redirect(url_for('admin.ml_page'))
+
+    ok, msg = model_review.delete(vid, g.user['username'])
+    flash(msg, 'warning' if ok else 'danger')
     return redirect(url_for('admin.ml_page'))
 
 

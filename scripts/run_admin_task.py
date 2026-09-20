@@ -27,8 +27,8 @@ sys.path.insert(0, os.path.join(ROOT, 'src'))
 TASKS = ('eda', 'train_rice', 'train_mango', 'train_eggplant', 'evaluate')
 
 
-def _refresh_training_ranges():
-    """Rewrite models/training_ranges.json after a successful training run.
+def _refresh_training_ranges(crop):
+    """Rewrite the OOD training-envelope document after a successful run.
 
     src/ood_check.py reads this file to decide whether a submitted condition
     lies outside what the DEPLOYED model was trained on. Nothing regenerated it:
@@ -44,16 +44,30 @@ def _refresh_training_ranges():
     is still deployed. A failure after this point is covered by the pre-run
     backup, which now lists this file for both tracks (mlops.TASK_OUTPUTS).
 
-    The file covers all three crops in one document and run() rewrites it whole,
-    reading each crop table from disk. A Rice-only retrain therefore recomputes
-    the Mango and Eggplant blocks from their UNCHANGED CSVs, which is a no-op for
-    those blocks — it is not a track-scoped artifact and must not be treated as
-    one (see app/model_removal.py on why it is excluded from removal).
+    The file covers all three crops in one document — it is not a track-scoped
+    artifact and must not be treated as one (see app/model_removal.py on why it
+    is excluded from removal). What varies is WHERE this run may write it:
+
+      * A CANDIDATE run has PESTDSS_MODELS_OUT pointing at its own version
+        directory. It writes a PARTIAL document holding only the crop it just
+        trained, which approval later merges into the deployed file. Restating
+        the other two crops here would stage their envelopes for approval as
+        well, and nobody reviewed those.
+
+      * A hand-run from the command line has no redirect and writes models/
+        directly. There it must rebuild the WHOLE document, exactly as before,
+        because a partial one would erase the other crops. build_training_ranges
+        .run() refuses that combination outright, so this choice is a
+        convenience, not the safeguard.
     """
     import build_training_ranges
-    print('[AdminTask] Refreshing OOD training ranges '
-          '(models/training_ranges.json)')
-    build_training_ranges.run()
+    from src import paths as _paths
+    staged = os.path.abspath(_paths.models_out()) != os.path.abspath(
+        _paths.MODELS_DIR)
+    out = os.path.join(_paths.models_out(), 'training_ranges.json')
+    print('[AdminTask] Refreshing OOD training ranges (%s%s)'
+          % (out, ', %s only' % crop if staged else ''))
+    build_training_ranges.run(crop if staged else None)
 
 
 def main():
@@ -71,14 +85,15 @@ def main():
         from evaluate_model import run_evaluation
         run_training()
         run_evaluation()
-        _refresh_training_ranges()
+        _refresh_training_ranges('rice')
     elif task in ('train_mango', 'train_eggplant'):
         # One crop per run. Mango and Eggplant are independent tracks; run()
         # still accepts None (train both) for run_rf_pipeline.py's sake, but no
         # in-app path uses it.
         from train_crop_rf import run
-        run(task.split('_', 1)[1])
-        _refresh_training_ranges()
+        crop = task.split('_', 1)[1]
+        run(crop)
+        _refresh_training_ranges(crop)
     elif task == 'evaluate':
         from evaluate_model import run_evaluation
         run_evaluation()

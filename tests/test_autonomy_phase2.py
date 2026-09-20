@@ -581,20 +581,33 @@ def test_reconstruct_label_map_follows_the_pipeline_contract():
 
 def test_new_rice_archives_include_the_label_map(sandbox, stable_fingerprint):
     """Archiving side of the compatibility rule: pest_categories.pkl and
-    pest_label_map.pkl are archived together from now on."""
+    pest_label_map.pkl end up in the same package.
+
+    Nothing is COPIED into an archive any more -- a training run writes straight
+    into the version directory, and the label map lands there because
+    feature_engineering resolves its output through the same redirect
+    (src/paths.models_out). So the property this test has always guarded is now
+    a property of the redirect, and that is what it checks.
+    """
+    label = mlops.new_candidate_label('rice')
+    cand = mlops.candidate_dir(label)
+    os.makedirs(cand, exist_ok=True)
     for name in mlops.TRACK_FILES['rice']:
-        _write_artifact(os.path.join(sandbox.models, name), name, 'live', CATS)
+        _write_artifact(os.path.join(cand, name), name, 'live', CATS)
     joblib.dump({c: i for i, c in enumerate(CATS)},
-                os.path.join(sandbox.models, 'pest_label_map.pkl'))
-    joblib.dump({'t': 1}, os.path.join(sandbox.models,
-                                       'severity_thresholds.pkl'))
+                os.path.join(cand, 'pest_label_map.pkl'))
+    joblib.dump({'t': 1}, os.path.join(cand, 'severity_thresholds.pkl'))
 
-    label = mlops._archive_version('rice', 'pytest')
+    mlops._register_candidate('rice', label, cand, 'pytest', {'rice': 'FP'})
 
-    archived = os.listdir(os.path.join(sandbox.versions, label))
+    archived = os.listdir(cand)
     assert 'pest_label_map.pkl' in archived
     assert 'pest_categories.pkl' in archived
     assert 'pest_label_map.pkl' in mlops.COMPANION_FILES['rice']
+    # And the row it wrote is a proposal, not a deployment.
+    row = [v for v in mlops.list_versions() if v['version_label'] == label][0]
+    assert row['status'] == 'candidate'
+    assert not row['active']
 
 
 def test_restored_new_rice_map_and_categories_agree(sandbox, stable_fingerprint):
@@ -842,4 +855,4 @@ def test_ml_page_renders_the_restore_column(admin_client):
     html = admin_client.get('/admin/ml').get_data(as_text=True)
 
     assert html.count('restoreVersionModal') >= 1
-    assert 'ml-restore-btn' in html or 'No archived versions yet' in html
+    assert 'ml-restore-btn' in html or 'No versions yet' in html

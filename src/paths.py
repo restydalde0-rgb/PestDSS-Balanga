@@ -110,6 +110,47 @@ LEGACY_ARTIFACT_OF = {
     CROP_REPORT_FILE['eggplant']:       LEGACY_CROP_REPORT_FILE,
 }
 
+# -- Where a training run WRITES its artifacts -----------------------------------
+#
+# MODELS_DIR is where the DEPLOYED artifacts live: what src/predict.py and
+# src/predict_crops.py load, and what the Flask app reads for "is this model
+# deployed?". Nothing may overwrite it except a human-approved activation.
+#
+# A training run therefore must not write there at all. It writes into a
+# candidate directory instead, and an administrator decides whether that
+# candidate becomes the deployed model. The directory is passed to the training
+# SUBPROCESS through this environment variable, because the five scripts that
+# produce artifacts (train_model, evaluate_model, train_crop_rf,
+# feature_engineering, build_training_ranges) run in their own interpreter --
+# there is no function call to thread a parameter through, and giving each of
+# them a new CLI argument would change five public entry points that
+# run_pipeline.py and the standalone CLI also call.
+#
+# READ AT CALL TIME, never captured into a module global. A module-level
+# `MODELS_DIR = models_out()` would freeze whatever the environment held at
+# import, which is wrong in both directions: the Flask process (where the
+# variable is never set) would be correct only by accident, and a test that sets
+# it would find the value already baked in.
+MODELS_OUT_ENV = 'PESTDSS_MODELS_OUT'
+
+
+def models_out():
+    """Directory a training run writes its model artifacts to.
+
+    The deployed models/ directory unless PESTDSS_MODELS_OUT names somewhere
+    else -- which only the ML Management training subprocess ever does, so
+    every other caller (the web app, the CLI pipelines, inference) gets
+    MODELS_DIR exactly as before.
+
+    A blank or whitespace value is treated as unset rather than as "write to
+    the current directory": an environment variable that got emptied somewhere
+    in a shell wrapper must not silently scatter .pkl files into the process's
+    working directory.
+    """
+    override = (os.environ.get(MODELS_OUT_ENV) or '').strip()
+    return override or MODELS_DIR
+
+
 #: Preprocessing output that feature engineering consumes.
 MERGED_CSV = os.path.join(PROCESSED_DIR, 'merged_data.csv')
 

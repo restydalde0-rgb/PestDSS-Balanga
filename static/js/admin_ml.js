@@ -64,6 +64,16 @@ document.addEventListener('DOMContentLoaded', () => {
     unverified: 'bg-secondary-subtle text-secondary border border-secondary',
   };
 
+  // Badge styling for the review states. Must match _STATUS_BADGE in
+  // app/admin.py, same reason as DS_BADGE above. The 'null' key is the
+  // pre-review rows, whose status really is NULL -- not a missing value.
+  const STATUS_BADGE = {
+    candidate: 'bg-info-subtle text-info border border-info',
+    approved: 'bg-success-subtle text-success border border-success',
+    rejected: 'bg-danger-subtle text-danger border border-danger',
+    null: 'bg-secondary-subtle text-secondary border border-secondary',
+  };
+
   function algo(track, kind, fallback) {
     const a = ALGOS[track];
     return (a && a[kind]) || fallback;
@@ -89,6 +99,11 @@ document.addEventListener('DOMContentLoaded', () => {
   // appears in the streamed log — never on a timer.
 
   const FINISH_RE = /\[AdminTask\] Task ".*" completed successfully/;
+
+  // Tasks that stage a candidate instead of deploying. Mirrors
+  // mlops.STAGED_TASKS; kept as a literal because this file has no other
+  // server-state dependency and one poll payload is not worth adding one.
+  const STAGED_TASKS = new Set(['train_rice', 'train_mango', 'train_eggplant']);
 
   const TASK_STEPS = {
     eda: {
@@ -179,6 +194,13 @@ document.addEventListener('DOMContentLoaded', () => {
     state.dynamicSeen = 0;
     def.post.forEach((s) => state.steps.push({ ...s, status: 'pending' }));
     state.steps.push({ label: 'Verifying generated outputs', status: 'pending', server: 'verify' });
+    // A training run ends in a candidate, not a deployment. The last step says
+    // so, because the console is the last thing an administrator watches and
+    // "Finished successfully" alone reads as "the new model is live".
+    if (STAGED_TASKS.has(task)) {
+      state.steps.push({ label: 'Candidate ready for review', status: 'pending',
+        server: 'candidate' });
+    }
     renderSteps();
   }
 
@@ -315,7 +337,9 @@ document.addEventListener('DOMContentLoaded', () => {
     // A restore rewrites models/ in place, exactly as the training scripts do —
     // it must not be offered while a run is in flight (the engine refuses it
     // anyway; this stops the administrator reaching a guaranteed refusal).
-    document.querySelectorAll('.ml-restore-btn').forEach((b) => {
+    document.querySelectorAll(
+      '.ml-restore-btn, .ml-approve-btn, .ml-reject-btn, .ml-delete-btn'
+    ).forEach((b) => {
       b.disabled = disabled;
     });
     document.querySelectorAll('.ml-run-btn').forEach((b) => {
@@ -463,8 +487,18 @@ document.addEventListener('DOMContentLoaded', () => {
       state.steps.forEach((s) => { s.status = 'done'; });
       renderSteps();
       bar.style.width = '100%';
-      $('rcStepLabel').textContent = 'Finished successfully.';
-      setBadge('Finished ✓', 'bg-success');
+      if (STAGED_TASKS.has(state.task)) {
+        // Deliberately NOT "Finished successfully". The run succeeded and
+        // changed nothing that serves predictions; saying only the former
+        // invites the reader to supply the latter.
+        $('rcStepLabel').textContent =
+          'Trained successfully. The candidate is awaiting your approval — the '
+          + 'deployed model is unchanged.';
+        setBadge('Awaiting approval', 'bg-info text-dark');
+      } else {
+        $('rcStepLabel').textContent = 'Finished successfully.';
+        setBadge('Finished ✓', 'bg-success');
+      }
       loadResults(state.task, lr);
     } else {
       const active = state.steps.find((s) => s.status === 'active' || s.status === 'pending');
@@ -839,6 +873,11 @@ document.addEventListener('DOMContentLoaded', () => {
       tdS.appendChild(v.active
         ? h('span', 'badge bg-success', 'Active')
         : h('span', 'badge bg-secondary-subtle text-secondary border border-secondary', 'Archived'));
+      if (v.review_status_label) {
+        tdS.appendChild(h('span',
+          `badge ${STATUS_BADGE[v.review_status] || STATUS_BADGE.null} d-block mt-1 fw-normal`,
+          v.review_status_label));
+      }
       if (v.dataset_state) {
         tdS.appendChild(h('span',
           `badge ${DS_BADGE[v.dataset_state] || DS_BADGE.unverified} d-block mt-1 fw-normal`,
@@ -849,6 +888,7 @@ document.addEventListener('DOMContentLoaded', () => {
       tbody.appendChild(tr);
     });
     bindRestoreButtons();
+    bindDeleteButtons();
   }
 
   // Mirrors the Action cell in templates/admin_ml.html. The two renderers must
@@ -868,16 +908,34 @@ document.addEventListener('DOMContentLoaded', () => {
       btn.append(h('i', 'bi bi-arrow-counterclockwise me-1'),
         document.createTextNode('Restore Version'));
       td.appendChild(btn);
-      return td;
+    } else if (v.is_candidate) {
+      // Approval happens in the panel at the top, where the comparison is.
+      const a = h('a', 'btn btn-outline-info btn-sm fw-semibold');
+      a.href = '#pendingCard';
+      a.append(h('i', 'bi bi-hourglass-split me-1'),
+        document.createTextNode('Review'));
+      td.appendChild(a);
+    } else {
+      const off = h('button', 'btn btn-outline-secondary btn-sm');
+      off.type = 'button';
+      off.disabled = true;
+      off.title = v.restore_blocked_reason || 'This version cannot be restored.';
+      off.setAttribute('data-bs-toggle', 'tooltip');
+      off.append(h('i', 'bi bi-slash-circle me-1'),
+        document.createTextNode('Unavailable'));
+      td.appendChild(off);
     }
-    const off = h('button', 'btn btn-outline-secondary btn-sm');
-    off.type = 'button';
-    off.disabled = true;
-    off.title = v.restore_blocked_reason || 'This version cannot be restored.';
-    off.setAttribute('data-bs-toggle', 'tooltip');
-    off.append(h('i', 'bi bi-slash-circle me-1'),
-      document.createTextNode('Unavailable'));
-    td.appendChild(off);
+    if (v.deletable) {
+      const del = h('button', 'btn btn-outline-danger btn-sm ml-delete-btn ms-1');
+      del.type = 'button';
+      del.dataset.vid = v.id;
+      del.dataset.label = v.version_label;
+      del.dataset.status = v.review_status_label || '';
+      del.title = 'Delete this version permanently';
+      del.append(h('i', 'bi bi-trash3'),
+        h('span', 'visually-hidden', 'Delete version'));
+      td.appendChild(del);
+    }
     return td;
   }
 
@@ -904,6 +962,80 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  // Approve, Reject and Delete are ordinary CSRF-bearing form POSTs, like the
+  // restore above and every other admin mutation: the outcome arrives as a
+  // flash message the administrator reads, not as a status code.
+  function bindReviewButtons() {
+    document.querySelectorAll('.ml-approve-btn').forEach((btn) => {
+      if (btn.dataset.bound === '1') return;
+      btn.dataset.bound = '1';
+      btn.addEventListener('click', () => {
+        const form = $('approveVersionForm');
+        if (!form) return;
+        form.action = `/admin/ml/version/${encodeURIComponent(btn.dataset.vid)}/approve`;
+        const label = $('approveVersionLabel');
+        if (label) label.textContent = btn.dataset.label || '';
+        const state = btn.dataset.datasetState;
+        const warn = $('approveVersionWarn');
+        if (warn) warn.classList.toggle('d-none', state !== 'changed');
+        const note = $('approveVersionNote');
+        if (note) note.value = '';
+        new bootstrap.Modal($('approveVersionModal')).show();
+      });
+    });
+    document.querySelectorAll('.ml-reject-btn').forEach((btn) => {
+      if (btn.dataset.bound === '1') return;
+      btn.dataset.bound = '1';
+      btn.addEventListener('click', () => {
+        const form = $('rejectVersionForm');
+        if (!form) return;
+        form.action = `/admin/ml/version/${encodeURIComponent(btn.dataset.vid)}/reject`;
+        const label = $('rejectVersionLabel');
+        if (label) label.textContent = btn.dataset.label || '';
+        const note = $('rejectVersionNote');
+        if (note) note.value = '';
+        new bootstrap.Modal($('rejectVersionModal')).show();
+      });
+    });
+  }
+
+  // Delete asks the administrator to TYPE the version label. The same check
+  // runs server-side in admin.ml_delete_version, so this is not merely a
+  // browser-side courtesy -- and unlike a model removal, a deleted version has
+  // nothing left to restore from.
+  function bindDeleteButtons() {
+    const modalEl = $('deleteVersionModal');
+    if (!modalEl) return;
+    const form = $('deleteVersionForm');
+    const input = $('deleteVersionConfirm');
+    const submit = $('deleteVersionSubmit');
+    if (input && input.dataset.bound !== '1') {
+      input.dataset.bound = '1';
+      const check = () => {
+        const want = ($('deleteVersionExpect').textContent || '').trim();
+        submit.disabled =
+          input.value.trim().toLowerCase() !== want.toLowerCase();
+      };
+      input.addEventListener('input', check);
+      modalEl.addEventListener('shown.bs.modal', () => { input.focus(); });
+    }
+    document.querySelectorAll('.ml-delete-btn').forEach((btn) => {
+      if (btn.dataset.bound === '1') return;
+      btn.dataset.bound = '1';
+      btn.addEventListener('click', () => {
+        if (!form) return;
+        const label = btn.dataset.label || '';
+        form.action = `/admin/ml/version/${encodeURIComponent(btn.dataset.vid)}/delete`;
+        $('deleteVersionLabel').textContent = label;
+        $('deleteVersionExpect').textContent = label;
+        $('deleteVersionStatus').textContent = btn.dataset.status || '';
+        if (input) input.value = '';
+        if (submit) submit.disabled = true;
+        new bootstrap.Modal(modalEl).show();
+      });
+    });
+  }
+
   function animateVersionUpdate(lr, res) {
     // Staged display of the archive steps that ALREADY happened server-side
     // (the version row and active flag are real; only the reveal is staged).
@@ -925,6 +1057,8 @@ document.addEventListener('DOMContentLoaded', () => {
   // ------------------------------------------------------------ wire-up
 
   bindRestoreButtons();   // server-rendered rows; renderVersions re-binds repaints
+  bindReviewButtons();    // Approve / Reject in the Awaiting Approval panel
+  bindDeleteButtons();
 
   document.querySelectorAll('.ml-run-form').forEach((form) => {
     form.addEventListener('submit', async (ev) => {

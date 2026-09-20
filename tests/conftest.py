@@ -13,6 +13,10 @@ SAFETY CONTRACT
    under models/versions/ (same drive — Windows os.path.relpath cannot span
    drives) and removed at session end.
 4. Nothing here trains, retrains or overwrites a pest/severity classifier.
+5. Every live dataset, dataset-state and model file is hashed before the first
+   test and after the last one. If ANY of them changed, the session fails.
+   See _live_files_untouched below for why that check is independent of the
+   application's own safeguards.
 """
 import os
 import pathlib
@@ -112,6 +116,82 @@ def _sandbox_pipeline_lock(monkeypatch):
     path.parent.mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(pipeline_lock, 'LOCK_PATH', str(path))
     yield
+
+
+# ── Live-file guard ───────────────────────────────────────────────────────────
+#
+# WHY THIS EXISTS, AND WHY IT IS SEPARATE FROM EVERYTHING ELSE
+#
+# Phase 3 Stage 1 shipped a cross-process lock that refuses overlapping writes
+# to a dataset or to models/. The tests for it called the real dataset
+# functions against the LIVE files and relied on that very lock to stop the
+# write. A mutation check then switched the lock off -- which is exactly what a
+# mutation check is for -- and ds.delete_row('rice', 0) deleted a row from the
+# live Rice dataset, while the four dataset state files were overwritten in the
+# same run. The data was recovered from the backup the application itself takes,
+# but the lesson is the point: A TEST MUST NEVER RELY ON THE FEATURE IT IS
+# TESTING TO PROTECT LIVE DATA.
+#
+# This guard is that independent check. It knows nothing about locks, sandboxes
+# or fixtures: it takes a SHA-256 of every live file before the first test and
+# again after the last, and fails the session if a single byte differs. It
+# would have caught the Stage 1 incident on the run that caused it, no matter
+# which safeguard was disabled.
+#
+# Scope: the three managed dataset locations (data/processed for the crop
+# tables and their state, data/raw for the weather table) and the whole of
+# models/, archives included. Directories the suite legitimately creates are
+# skipped by name prefix -- conftest's own forecast sandbox and the per-test
+# trees every module builds under models/versions/.
+#
+# Cost: about 1.7s per pass, 3.3s per session, for ~580MB.
+
+_LIVE_ROOTS = ('data/processed', 'data/raw', 'models')
+
+#: Directory-name prefixes the suite owns and may freely create and delete.
+_LIVE_SKIP_PREFIXES = ('_pytest_', '_sandbox_')
+
+
+def _hash_live_files():
+    """{path: sha256} for every live file, skipping test-owned directories."""
+    import hashlib
+    out = {}
+    for root in _LIVE_ROOTS:
+        base = REPO_ROOT / root
+        if not base.is_dir():
+            continue
+        for dirpath, dirnames, filenames in os.walk(base):
+            dirnames[:] = [d for d in dirnames
+                           if not d.startswith(_LIVE_SKIP_PREFIXES)]
+            for name in filenames:
+                path = os.path.join(dirpath, name)
+                digest = hashlib.sha256()
+                try:
+                    with open(path, 'rb') as f:
+                        for chunk in iter(lambda: f.read(1 << 20), b''):
+                            digest.update(chunk)
+                except OSError:
+                    continue            # vanished mid-walk: reported as removed
+                out[os.path.relpath(path, REPO_ROOT)] = digest.hexdigest()
+    return out
+
+
+@pytest.fixture(scope='session', autouse=True)
+def _live_files_untouched():
+    """Fail the session if any live dataset, state or model file changed."""
+    before = _hash_live_files()
+    yield
+    after = _hash_live_files()
+    changed = sorted(p for p in set(before) & set(after) if before[p] != after[p])
+    added = sorted(set(after) - set(before))
+    removed = sorted(set(before) - set(after))
+    if changed or added or removed:
+        raise AssertionError(
+            'THE TEST SUITE MODIFIED LIVE FILES. A test wrote outside its '
+            'sandbox.\n  modified: %s\n  created:  %s\n  deleted:  %s\n'
+            'Recover from backups/ (datasets keep timestamped snapshots) and '
+            'sandbox the test before running it again.'
+            % (changed or 'none', added or 'none', removed or 'none'))
 
 
 # ── HTTP clients ──────────────────────────────────────────────────────────────

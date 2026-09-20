@@ -48,7 +48,28 @@ WET_SEASON_END   = 11
 
 _SRC_DIR       = os.path.dirname(__file__)
 PROCESSED_DIR  = os.path.join(_SRC_DIR, '..', 'data', 'processed')
-MODELS_DIR     = os.path.join(_SRC_DIR, '..', 'models')
+
+# Runnable as a script from src/ and as an import from the repo root.
+try:
+    from src import paths as _paths
+except ImportError:                                  # run as a script from src/
+    import paths as _paths
+
+
+def _models_out():
+    """Where the label artifacts written below are saved.
+
+    models/ for every ordinary caller. A training run staged as a CANDIDATE
+    redirects it to that candidate's own directory (src/paths.models_out), so a
+    retrain cannot renumber the DEPLOYED classifier's classes before anybody has
+    approved it -- these artifacts and the model that was fitted against them
+    have to move together or predictions are silently mislabelled.
+
+    DATASET IMPORT also reaches save_label_artifacts, through
+    run_feature_engineering. That path runs inside the Flask process, which
+    never sets the variable, so it writes models/ exactly as before.
+    """
+    return _paths.models_out()
 
 
 # ── Atomic transform functions (shared by training AND inference) ──────────────
@@ -191,17 +212,19 @@ def save_label_artifacts(pest_map: dict, pest_categories) -> None:
     them out of step with the model in models/ silently mislabels predictions.
     Only the training pipeline calls this.
     """
-    os.makedirs(MODELS_DIR, exist_ok=True)
-    joblib.dump(pest_map,        os.path.join(MODELS_DIR, 'pest_label_map.pkl'))
+    out = _models_out()
+    os.makedirs(out, exist_ok=True)
+    joblib.dump(pest_map,        os.path.join(out, 'pest_label_map.pkl'))
     joblib.dump(list(pest_categories),
-                os.path.join(MODELS_DIR, 'pest_categories.pkl'))
+                os.path.join(out, 'pest_categories.pkl'))
 
 
 def save_severity_audit(audit: dict) -> None:
     """Persist the severity method/threshold audit record (display-only —
     read by the EDA and Data Preparation pages, never by inference)."""
-    os.makedirs(MODELS_DIR, exist_ok=True)
-    joblib.dump(audit, os.path.join(MODELS_DIR, 'severity_thresholds.pkl'))
+    out = _models_out()
+    os.makedirs(out, exist_ok=True)
+    joblib.dump(audit, os.path.join(out, 'severity_thresholds.pkl'))
 
 
 def encode_pest_label(df: pd.DataFrame) -> pd.DataFrame:
@@ -306,7 +329,7 @@ def run_feature_engineering(df: pd.DataFrame) -> pd.DataFrame:
 
     print(f"[Feature Engineering] Saved -> {output_path}  shape={df.shape}")
     print(f"[Feature Engineering] Pest labels: "
-          f"{joblib.load(os.path.join(MODELS_DIR, 'pest_label_map.pkl'))}")
+          f"{joblib.load(os.path.join(_models_out(), 'pest_label_map.pkl'))}")
     return df
 
 

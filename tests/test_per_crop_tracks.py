@@ -119,13 +119,17 @@ def test_there_is_no_combined_training_task_any_more():
 def test_each_crop_has_its_own_training_task(crop):
     task = 'train_%s' % crop
     assert mlops.TASKS[task]['train_track'] == crop
-    assert task in mlops.TASK_OUTPUTS
-    assert task in mlops.TASK_VERIFY
     assert task in _dispatcher().TASKS
-    # Only this crop's artifacts, plus the shared OOD envelope every training
-    # task rewrites (see the note on TASK_OUTPUTS).
+    # A training task writes only into its own candidate directory, so it has no
+    # entry in either manifest -- there is no deployed file for it to overwrite,
+    # back up or check the freshness of. Verification is _verify_candidate's job.
+    assert task in mlops.STAGED_TASKS
+    assert task not in mlops.TASK_OUTPUTS
+    assert task not in mlops.TASK_VERIFY
+    # Only this crop's artifacts are required of it. The shared OOD envelope is
+    # staged per crop now (a partial document), so it names no other crop either.
     other = 'eggplant' if crop == 'mango' else 'mango'
-    assert not [f for f in mlops.TASK_OUTPUTS[task] if other in f]
+    assert not [f for f in mlops.TRACK_FILES[crop] if other in f]
 
 
 def test_no_task_label_implies_the_crops_are_trained_together():
@@ -327,7 +331,12 @@ def fake_training(tmp_path, monkeypatch):
     from src import train_crop_rf as tcr
     models = tmp_path / 'models'
     models.mkdir()
-    monkeypatch.setattr(tcr, 'MODELS_DIR', str(models))
+    # Redirected through the real mechanism (src/paths.models_out) rather than
+    # by patching a module constant: the constant is gone, because a training
+    # run resolves its output directory per call so a candidate run can be sent
+    # somewhere other than models/. Setting the variable exercises the same path
+    # an actual candidate run takes.
+    monkeypatch.setenv('PESTDSS_MODELS_OUT', str(models))
     monkeypatch.setattr(tcr, '_load_table', lambda crop: {'crop': crop})
 
     def _stub(crop):

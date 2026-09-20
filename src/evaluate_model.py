@@ -6,17 +6,26 @@ Responsibility: Load saved models and the held-out test split, compute
 all metrics, and write evaluation_results.json for the Flask dashboard.
 
 This module does NOT retrain anything.
-It reads exclusively from the models/ directory.
 
-Artifacts consumed:
-  models/pest_model.pkl
-  models/severity_model.pkl
-  models/test_split.pkl      (written by train_model.py)
-  models/pest_categories.pkl (written by feature_engineering.py)
-  models/feature_cols.pkl    (written by train_model.py)
+It reads and writes ONE directory, paths.models_out() -- models/ for an
+ordinary evaluation of the deployed models, and the candidate's own directory
+when a staged training run evaluates what it just produced. Both sides move
+together deliberately: evaluating a candidate against the DEPLOYED test split,
+or writing a candidate's metrics over the deployed evaluation_results.json,
+would each report one model's numbers for another model.
 
-Artifact produced:
-  models/evaluation_results.json
+Artifacts consumed (from that directory):
+  pest_model.pkl
+  severity_model.pkl
+  test_split.pkl      (written by train_model.py)
+  pest_categories.pkl (written by feature_engineering.py)
+  feature_cols.pkl    (written by train_model.py)
+
+Artifact produced (in that directory):
+  evaluation_results.json
+
+data/processed/features.csv, read by the cross-validation below, is a DATASET
+and is never redirected -- there is one Rice table and every run reads it.
 """
 
 import os
@@ -32,8 +41,22 @@ from sklearn.model_selection import StratifiedKFold, cross_val_score
 from sklearn.base import clone
 
 _SRC_DIR      = os.path.dirname(__file__)
-MODELS_DIR    = os.path.join(_SRC_DIR, '..', 'models')
 PROCESSED_DIR = os.path.join(_SRC_DIR, '..', 'data', 'processed')
+
+# Runnable as a script from src/ and as an import from the repo root.
+try:
+    from src import paths as _paths
+except ImportError:                                  # run as a script from src/
+    import paths as _paths
+
+
+def _models_out():
+    """The model directory this evaluation reads from AND writes to.
+
+    Resolved at every use site, never captured, so a candidate run's redirect
+    cannot be defeated by import order (src/paths.models_out).
+    """
+    return _paths.models_out()
 
 
 # ── Loaders ───────────────────────────────────────────────────────────────────
@@ -44,22 +67,23 @@ def _load_artifacts():
         'pest_model.pkl', 'severity_model.pkl',
         'test_split.pkl', 'pest_categories.pkl', 'feature_cols.pkl',
     ]
+    models_dir = _models_out()
     for name in required:
-        path = os.path.join(MODELS_DIR, name)
+        path = os.path.join(models_dir, name)
         if not os.path.exists(path):
             # Surfaced in the ML Management console, so it names in-system actions.
             raise FileNotFoundError(
                 f"Rice model artifacts are unavailable ({name} is missing from "
-                f"{MODELS_DIR}). Go to Admin -> ML Management and train the "
+                f"{models_dir}). Go to Admin -> ML Management and train the "
                 "Rice model first."
             )
 
     return {
-        'pest_model':      joblib.load(os.path.join(MODELS_DIR, 'pest_model.pkl')),
-        'severity_model':  joblib.load(os.path.join(MODELS_DIR, 'severity_model.pkl')),
-        'test_split':      joblib.load(os.path.join(MODELS_DIR, 'test_split.pkl')),
-        'pest_categories': joblib.load(os.path.join(MODELS_DIR, 'pest_categories.pkl')),
-        'feature_cols':    joblib.load(os.path.join(MODELS_DIR, 'feature_cols.pkl')),
+        'pest_model':      joblib.load(os.path.join(models_dir, 'pest_model.pkl')),
+        'severity_model':  joblib.load(os.path.join(models_dir, 'severity_model.pkl')),
+        'test_split':      joblib.load(os.path.join(models_dir, 'test_split.pkl')),
+        'pest_categories': joblib.load(os.path.join(models_dir, 'pest_categories.pkl')),
+        'feature_cols':    joblib.load(os.path.join(models_dir, 'feature_cols.pkl')),
     }
 
 
@@ -217,7 +241,7 @@ def run_evaluation() -> dict:
         },
     }
 
-    out_path = os.path.join(MODELS_DIR, 'evaluation_results.json')
+    out_path = os.path.join(_models_out(), 'evaluation_results.json')
     with open(out_path, 'w') as f:
         json.dump(results, f, indent=2)
     print(f"\n[Evaluate] Results saved -> {out_path}")
