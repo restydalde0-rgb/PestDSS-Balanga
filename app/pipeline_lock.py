@@ -256,6 +256,38 @@ def release(token):
         return False
 
 
+def relabel(token, purpose, crop=None):
+    """Change what a held lock SAYS it is doing. Returns True if rewritten.
+
+    Token-checked and atomic, exactly like release() and heartbeat(): a caller
+    that no longer owns the lock cannot rewrite it.
+
+    WHY THIS EXISTS
+    A dataset import hands its lock straight to the training run it starts
+    (app/admin.dataset_import), so one lock covers both phases and no window
+    opens between them for another write to slip through. But `purpose` is what
+    describe() turns into the refusal message everyone else sees -- so without
+    this, anyone refused during the training phase would be told "Importing a
+    dataset is in progress", which stopped being true minutes ago and badly
+    understates how long they should expect to wait. The lock should say what is
+    happening now, not what started it.
+    """
+    if purpose not in PURPOSES:
+        raise ValueError('unknown lock purpose %r' % purpose)
+    holder = _read()
+    if not holder or holder.get('token') != token:
+        return False
+    holder['purpose'] = purpose
+    if crop is not None:
+        holder['crop'] = crop
+    holder['heartbeat_at'] = _now()
+    try:
+        _write_atomic(LOCK_PATH, holder)
+        return True
+    except OSError:
+        return False
+
+
 def heartbeat(token):
     """Refresh heartbeat_at if `token` still owns the lock."""
     holder = _read()

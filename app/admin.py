@@ -240,6 +240,16 @@ def datasets_page():
     # that cannot be read reports itself unavailable without affecting the
     # other cards -- the shape forecast_active.comparison_summary() uses.
     snaps = dr.all_snapshots()
+    # Is a pipeline holding the cross-process lock right now? Read from the
+    # LOCK rather than from mlops._job on purpose: the lock is what actually
+    # refuses an upload (dataset_import), and under uWSGI the job slot is
+    # per-worker-process while the lock is not. Keying the button off anything
+    # else would let it stay enabled for a run another worker started.
+    #
+    # The disabled button is a CONVENIENCE. The server-side refusal is the
+    # guard, and it is tested as such.
+    from app import pipeline_lock
+    lock_holder = pipeline_lock.status()
     # One-click-undo banner after a removal. Both values are validated before
     # they reach the template: an unknown key or a snapshot that is not a real
     # snapshot for that dataset renders no banner at all.
@@ -263,7 +273,10 @@ def datasets_page():
                        # file in use is fine).
                        training_blocked=ds.training_block_notice(m['key']),
                        snapshots=snaps.get(m['key']))
-                  for m in ds.all_meta()])
+                  for m in ds.all_meta()],
+        pipeline_busy=lock_holder,
+        pipeline_busy_note=(pipeline_lock.describe(lock_holder)
+                            if lock_holder else None))
 
 
 @admin.route('/dataset-intelligence')
@@ -435,53 +448,119 @@ def dataset_remove(key):
 
 @admin.route('/datasets/<key>/import', methods=['POST'])
 def dataset_import(key):
+    """Import a CSV and, for a crop dataset, start its training pipeline.
+
+    THE WHOLE IMPORT RUNS INSIDE ONE PIPELINE LOCK, taken before a single byte
+    is parsed and handed to the training run at the end. One lock across both
+    phases, not two: releasing after the import and re-acquiring for training
+    would open a window in which another import, a record edit or a manual
+    Train could land between them — and the model would then be trained on a
+    file nobody had reviewed.
+
+    Taken for CROP datasets only. Weather is exempt from the lock by design
+    (pipeline_lock.LOCKED_DATASETS) because it feeds no model, and it starts no
+    training either, so locking it would only serialise it against runs it
+    cannot affect.
+
+    A failure to START TRAINING never undoes the import. The rows are committed,
+    verified and backed up by then; throwing them away because an interpreter
+    could not be resolved would destroy good work to tidy up after a separate
+    problem. The flash says both halves plainly instead.
+    """
     _dataset_or_404(key)
     file = request.files.get('file')
     if file is None or file.filename == '':
         flash('Please choose a CSV file to import.', 'warning')
         return redirect(url_for('admin.datasets_page'))
+
+    from app import mlops, pipeline_lock
+    token = None
+    if key in pipeline_lock.LOCKED_DATASETS:
+        try:
+            token = pipeline_lock.acquire('import', crop=key,
+                                          owner=g.user['username'])
+        except pipeline_lock.PipelineBusy as exc:
+            # Refused BEFORE the upload is read, so nothing was written and
+            # there is nothing to undo.
+            log_action('CSV Import', target=key, status='Failed',
+                       details=('refused: %s' % exc)[:900])
+            flash(str(exc), 'warning')
+            return redirect(url_for('admin.datasets_page'))
+
+    # `handed_over` tracks OWNERSHIP of that lock. Once start_task accepts it,
+    # the training worker releases it when the run ends; until then it is ours,
+    # and the finally below must give it back on every path out of here --
+    # including an exception, which would otherwise leave the lock held for the
+    # full staleness window and refuse every write in the app meanwhile.
+    handed_over = False
     try:
-        summary = ds.prepare_import(key, file)
-    except ds.DatasetError as exc:
-        log_action('CSV Import', target=key, status='Failed', details=str(exc))
-        flash(str(exc), 'danger')
-        return redirect(url_for('admin.datasets_page'))
+        try:
+            summary = ds.prepare_import(key, file, lock_token=token)
+        except ds.DatasetError as exc:
+            log_action('CSV Import', target=key, status='Failed',
+                       details=str(exc))
+            flash(str(exc), 'danger')
+            return redirect(url_for('admin.datasets_page'))
 
-    if not summary.get('committed'):
-        log_action('CSV Import', target=key, status='Failed',
-                   details=(f"{summary['uploaded_rows']} uploaded, 0 valid, "
-                            f"{summary['rows_rejected']} rejected"))
-        flash(f"Import rejected — no valid rows survived validation. "
-              f"{summary['uploaded_rows']} uploaded, {summary['rows_rejected']} "
-              f"rejected. Open the dataset to download the rejected-rows report.",
-              'danger')
-        return redirect(url_for('admin.datasets_page'))
+        if not summary.get('committed'):
+            log_action('CSV Import', target=key, status='Failed',
+                       details=(f"{summary['uploaded_rows']} uploaded, 0 valid, "
+                                f"{summary['rows_rejected']} rejected"))
+            flash(f"Import rejected — no valid rows survived validation. "
+                  f"{summary['uploaded_rows']} uploaded, {summary['rows_rejected']} "
+                  f"rejected. Open the dataset to download the rejected-rows report.",
+                  'danger')
+            return redirect(url_for('admin.datasets_page'))
 
-    # An import into a REMOVED dataset has no previous version to snapshot, so
-    # datasets.backup() returns None (see its docstring). Both the audit line and
-    # the flash must say that plainly instead of naming a file that was never
-    # written — a "backed up as None" would send an administrator hunting for a
-    # snapshot that does not exist at exactly the moment they need one.
-    backed_up = summary.get('backup')
-    log_action('CSV Import', target=key,
-               details=(f"{summary['final_row_count']} imported, "
-                        f"{summary['rows_corrected']} cleaned, "
-                        f"{summary['duplicates_removed']} duplicates removed, "
-                        f"{summary['rows_rejected']} rejected, "
-                        f"backup={backed_up or '(none — dataset was absent)'}, "
-                        f"status={summary['status']}"))
-    note = ('' if key == 'weather' else
-            ' The affected model is now marked "Needs Retraining" — retrain it '
-            'from ML Management.')
-    backup_note = (f' Previous version backed up as {backed_up}.' if backed_up
-                   else ' There was no previous version to back up — the '
-                        'dataset file was absent, and this import puts the '
-                        'dataset back in use.')
-    flash(f"Dataset prepared: {summary['final_row_count']} valid records saved "
-          f"({summary['rows_rejected']} rejected, "
-          f"{summary['duplicates_removed']} duplicates removed)."
-          f"{backup_note}{note}", 'success')
-    return redirect(url_for('admin.datasets_page'))
+        # An import into a REMOVED dataset has no previous version to snapshot, so
+        # datasets.backup() returns None (see its docstring). Both the audit line and
+        # the flash must say that plainly instead of naming a file that was never
+        # written — a "backed up as None" would send an administrator hunting for a
+        # snapshot that does not exist at exactly the moment they need one.
+        backed_up = summary.get('backup')
+        log_action('CSV Import', target=key,
+                   details=(f"{summary['final_row_count']} imported, "
+                            f"{summary['rows_corrected']} cleaned, "
+                            f"{summary['duplicates_removed']} duplicates removed, "
+                            f"{summary['rows_rejected']} rejected, "
+                            f"backup={backed_up or '(none — dataset was absent)'}, "
+                            f"status={summary['status']}"))
+        backup_note = (f' Previous version backed up as {backed_up}.' if backed_up
+                       else ' There was no previous version to back up — the '
+                            'dataset file was absent, and this import puts the '
+                            'dataset back in use.')
+        base = (f"Dataset prepared: {summary['final_row_count']} valid records "
+                f"saved ({summary['rows_rejected']} rejected, "
+                f"{summary['duplicates_removed']} duplicates removed)."
+                f"{backup_note}")
+
+        track = ds.TRACK_OF.get(key)
+        if not track:
+            # Weather: feeds no model, so there is nothing to train.
+            flash(base, 'success')
+            return redirect(url_for('admin.datasets_page'))
+
+        task = 'train_%s' % track
+        ok, msg = mlops.start_task(task, g.user['username'], candidate=True,
+                                   lock_token=token)
+        if ok:
+            handed_over = True
+            log_action('Pipeline Auto-Start', target=task,
+                       details=('triggered by a %s import of %d rows'
+                                % (key, summary['final_row_count']))[:900])
+            flash(base + ' Candidate training started — follow it in ML '
+                         'Management. The deployed model is unchanged until '
+                         'you approve the result.', 'success')
+        else:
+            log_action('Pipeline Auto-Start', target=task, status='Failed',
+                       details=msg[:900])
+            flash(base + f' Training could not start: {msg} The import itself '
+                         f'is complete — start training from ML Management '
+                         f'when the problem is resolved.', 'warning')
+        return redirect(url_for('admin.datasets_page'))
+    finally:
+        if token and not handed_over:
+            pipeline_lock.release(token)
 
 
 @admin.route('/datasets/<key>/rejected/<filename>')

@@ -1257,8 +1257,24 @@ def get_status():
     return status
 
 
-def start_task(task, username, candidate=True):
+def start_task(task, username, candidate=True, lock_token=None):
     """Launch a task in a background subprocess. Returns (ok, message).
+
+    `lock_token` runs this task inside a pipeline lock the CALLER already
+    holds, instead of acquiring one. A dataset import hands its own lock
+    straight to the training it triggers (app/admin.dataset_import), so no
+    window opens between the import finishing and the training starting in
+    which another write could slip through.
+
+    OWNERSHIP, which is the part worth being precise about:
+      * On success the worker thread takes over and releases the lock when the
+        run ends, borrowed or not. That IS the handover.
+      * On any refusal here, a BORROWED lock is left alone -- the caller still
+        owns it and releases it itself. Releasing a caller's lock on a path
+        that changed nothing would free it while the caller still believed it
+        held it.
+      * A lock this function acquired itself is released on every refusal, as
+        before.
 
     `candidate` states, at the call site, that a training run produces a
     proposal rather than a deployment. It is not a choice: passing False for a
@@ -1302,19 +1318,31 @@ def start_task(task, username, candidate=True):
     # Cross-process lock, for every task that writes models/. Taken AFTER the
     # checks above (a refusal must change nothing) and released by the worker
     # thread when the run ends -- see _run's finally.
-    lock_token = None
-    if task in LOCKING_TASKS:
+    borrowed = lock_token is not None
+    purpose = 'evaluate' if task == 'evaluate' else 'train'
+    crop = TASKS[task]['train_track'] or 'rice'
+    if task in LOCKING_TASKS and not borrowed:
         try:
-            lock_token = pipeline_lock.acquire(
-                'evaluate' if task == 'evaluate' else 'train',
-                crop=TASKS[task]['train_track'] or 'rice', owner=username)
+            lock_token = pipeline_lock.acquire(purpose, crop=crop,
+                                               owner=username)
         except pipeline_lock.PipelineBusy as exc:
             return False, str(exc)
+    elif borrowed and task in LOCKING_TASKS:
+        # The lock still says what the CALLER was doing when it took it (an
+        # import). Anyone refused from here on is waiting on training, and the
+        # refusal message is built from this field -- so it has to say so.
+        #
+        # Restricted to LOCKING_TASKS rather than every borrowed call: `purpose`
+        # and `crop` above are derived for a task that writes models/, and
+        # stamping them onto a lock borrowed for something else (eda holds no
+        # lock and has no track) would relabel it into a lie. No caller does
+        # that today; the condition is what keeps it that way.
+        pipeline_lock.relabel(lock_token, purpose, crop=crop)
 
     start_ts = time.time()
     with _lock:
         if _job['running']:
-            if lock_token:
+            if lock_token and not borrowed:
                 pipeline_lock.release(lock_token)
             return False, (f"Another operation ({_job['label']}) is still "
                            "running. Please wait for it to finish.")
@@ -1326,8 +1354,9 @@ def start_task(task, username, candidate=True):
         return _launch(task, username, python, start_ts, lock_token)
     except BaseException:
         # Anything that fails before the worker thread owns the lock must give
-        # it back, or every write in the app is refused until it goes stale.
-        if lock_token:
+        # it back, or every write in the app is refused until it goes stale. A
+        # BORROWED lock is the caller's to give back, not ours.
+        if lock_token and not borrowed:
             pipeline_lock.release(lock_token)
         with _lock:
             _job.update(running=False, task=None, label=None, started_at=None,

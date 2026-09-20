@@ -64,6 +64,19 @@
        'pending': ('secondary', 'bi-circle')
      } %}
 
+  {# One statement of why every Import button is disabled, so the reason is
+     readable rather than hidden in a tooltip. #}
+  {% if pipeline_busy %}
+  <div class="alert alert-info py-2 px-3 small d-flex gap-2 mb-3" id="pipelineBusyBanner">
+    <i class="bi bi-hourglass-split flex-shrink-0 mt-1"></i>
+    <div>
+      <strong data-i18n="ds-pipeline-running">A pipeline is running.</strong>
+      {{ pipeline_busy_note }}
+      <a href="{{ url_for('admin.ml_page') }}" class="fw-semibold ms-1">Follow it in ML Management</a>.
+    </div>
+  </div>
+  {% endif %}
+
   <!-- Dataset cards — operational workspace. Detailed analysis lives on the
        read-only Dataset Intelligence page (linked per card). -->
   <div class="row g-3 fade-rise-3">
@@ -338,11 +351,20 @@
                two are omitted rather than left to 404. Import stays available:
                re-importing is a legitimate way back from a removal. -->
           <div class="d-flex flex-wrap gap-2">
+            {# Disabled while a pipeline holds the lock. A CONVENIENCE only:
+               admin.dataset_import refuses the upload server-side before a byte
+               is parsed, and that refusal is the guard. This just stops an
+               administrator filling in a modal that can only be turned away. #}
             <button class="btn btn-warning btn-sm fw-semibold ds-import-btn"
                     data-key="{{ d.key }}" data-label="{{ d.label }}"
                     data-records="{{ d.records }}" data-exists="{{ 1 if d.exists and d.records else 0 }}"
-                    data-columns="{{ d.columns }}">
+                    data-columns="{{ d.columns }}"
+                    {% if pipeline_busy %}disabled title="{{ pipeline_busy_note }}"{% endif %}>
+              {% if pipeline_busy %}
+              <i class="bi bi-hourglass-split me-1"></i><span data-i18n="ds-btn-pipeline-running">Pipeline running</span>
+              {% else %}
               <i class="bi bi-upload me-1"></i><span data-i18n="ds-btn-import">Import Dataset</span>
+              {% endif %}
             </button>
             {% if d.exists %}
             <a href="{{ url_for('admin.dataset_view', key=d.key) }}" class="btn btn-outline-success btn-sm">
