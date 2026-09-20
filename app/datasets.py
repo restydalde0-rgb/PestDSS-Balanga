@@ -547,6 +547,60 @@ def _write_import_failure(key, summary):
     os.replace(tmp, _state_path(key))
 
 
+def note_training_blocked(key, reason):
+    """Record that the readiness gate refused to train on this dataset.
+
+    Recorded under its OWN keys, exactly like _write_import_failure above and
+    for the same reason: the dataset itself is fine. It imported, it validated,
+    it is the live file. What failed is the separate judgement that there is
+    enough of it, in the right shape, to fit a model -- and overwriting
+    `last_status` with that would make a perfectly good table read as a broken
+    import on every surface that shows dataset status.
+
+    Surfaced on the dataset card so the administrator who triggered the run
+    from Dataset Management sees WHY without opening the ML console.
+    """
+    os.makedirs(STATE_DIR, exist_ok=True)
+    state = read_state(key)
+    state['training_blocked'] = (reason or '')[:900]
+    state['training_blocked_at'] = datetime.now().strftime('%b %d, %Y %I:%M %p')
+    tmp = _state_path(key) + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(state, f, indent=2)
+    os.replace(tmp, _state_path(key))
+
+
+def clear_training_blocked(key):
+    """Drop a stale block notice once a run gets past the gate.
+
+    Cosmetic: the gate re-evaluates the live table on every run, so a leftover
+    notice could never prevent anything. It just stops the card describing a
+    refusal that no longer applies.
+    """
+    state = read_state(key)
+    if 'training_blocked' not in state and 'training_blocked_at' not in state:
+        return
+    state.pop('training_blocked', None)
+    state.pop('training_blocked_at', None)
+    try:
+        os.makedirs(STATE_DIR, exist_ok=True)
+        tmp = _state_path(key) + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(state, f, indent=2)
+        os.replace(tmp, _state_path(key))
+    except OSError:
+        pass
+
+
+def training_block_notice(key):
+    """{'reason', 'at'} if the last training attempt was refused, else None."""
+    state = read_state(key) or {}
+    reason = state.get('training_blocked')
+    if not reason:
+        return None
+    return {'reason': reason, 'at': state.get('training_blocked_at')}
+
+
 def _mark_changed(key):
     """Record that a record-level edit changed the dataset (drives status)."""
     status = 'Ready for Analytics' if key == 'weather' else 'Ready to Retrain'

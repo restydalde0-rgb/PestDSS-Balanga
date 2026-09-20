@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}Candidate Data Profile — {{ version.version_label }} — Pest DSS{% endblock %}
+
+{# The exploratory profile of the table ONE candidate was trained on.
+   Deliberately a separate page rather than a panel on ML Management:
+   static/js/eda_dashboard.js is an IIFE with no public entry point, which
+   drives itself from #edaLoading / #edaError / #edaSections plus the first
+   #edaSwitch [data-eda-url] button and fetches on load. Given that shape, a
+   page of its own reuses the renderer and the section shells exactly as they
+   are -- no new rendering code, no duplicated markup -- and keeps a 12-section
+   dashboard off the ML page for the majority of visits that never open it. #}
+{% block content %}
+<div class="container py-4" id="edaRoot">
+
+  <div class="mb-3 fade-rise">
+    <a href="{{ url_for('admin.ml_page') }}" class="btn btn-sm btn-outline-secondary mb-3">
+      <i class="bi bi-arrow-left me-1"></i>Back to ML Management
+    </a>
+    <h3 class="fw-bold mb-1">
+      <i class="bi bi-clipboard-data text-success me-2"></i>Candidate Data Profile
+    </h3>
+    <p class="text-muted mb-0">
+      The exploratory analysis of the <strong>{{ version.track|title }}</strong> training
+      table as it stood when <code>{{ version.version_label }}</code> was trained
+      {% if version.created_at %}on {{ version.created_at }}{% endif %}.
+    </p>
+  </div>
+
+  {# The whole point of storing this rather than recomputing it. #}
+  <div class="alert alert-info py-2 px-3 small fade-rise-2">
+    <i class="bi bi-pin-angle me-1"></i>
+    This is a <strong>stored snapshot</strong>, taken while the pipeline lock was held,
+    so it describes exactly the rows this candidate was fitted on — not the dataset as
+    it stands today. For the current dataset, see
+    <a href="{{ url_for('admin.eda_page') }}">Data Understanding</a>.
+  </div>
+
+  {# One button, so the existing switcher wiring loads this candidate's stored
+     payload with no change to the JS. #}
+  <div class="d-flex flex-wrap align-items-center gap-2 mb-3 eda-switch fade-rise-2" id="edaSwitch">
+    <span class="text-muted small me-1"><i class="bi bi-database me-1"></i>Snapshot:</span>
+    <button type="button" class="btn btn-sm btn-outline-success active"
+            data-eda-key="{{ version.track }}"
+            data-eda-url="{{ url_for('admin.ml_version_eda_data', vid=version.id) }}">
+      <i class="bi bi-box-seam me-1"></i>{{ version.track|title }}
+      <span class="badge bg-light text-muted ms-1">{{ version.version_label }}</span>
+    </button>
+  </div>
+
+  <nav class="eda-jumpnav fade-rise-3" aria-label="EDA sections">
+    {% for anchor, num, icon, title in eda_sections %}
+    <a href="#eda-{{ anchor }}" data-jump="{{ anchor }}"><i class="bi {{ icon }} me-1"></i>{{ num }}. {{ title }}</a>
+    {% endfor %}
+  </nav>
+
+  {% include "_eda_shells.html" %}
+
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/eda_dashboard.js') }}"></script>
+{% endblock %}

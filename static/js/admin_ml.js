@@ -105,6 +105,14 @@ document.addEventListener('DOMContentLoaded', () => {
   // server-state dependency and one poll payload is not worth adding one.
   const STAGED_TASKS = new Set(['train_rice', 'train_mango', 'train_eggplant']);
 
+  // Keyed on the exact lines app/mlops.py's _preflight writes. Matching the
+  // OUTCOME line rather than the announcement ("Readiness:" not "Readiness
+  // check:") so a step only ticks over once it actually finished.
+  const GATE_STEPS = [
+    { label: 'Readiness check', re: /\[Pipeline\] Readiness: / },
+    { label: 'EDA snapshot', re: /\[Pipeline\] EDA snapshot (stored|skipped)/ },
+  ];
+
   const TASK_STEPS = {
     eda: {
       pre: [
@@ -189,7 +197,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function buildSteps(task) {
     const def = TASK_STEPS[task] || { pre: [], post: [] };
-    state.steps = def.pre.map((s) => ({ ...s, status: 'pending' }));
+    // The readiness gate and the EDA snapshot run in the Python worker BEFORE
+    // the subprocess starts, and write their own [Pipeline] lines into the same
+    // log the subprocess then appends to. They lead the timeline because that
+    // is the order they happen in -- and because a blocked run stops here, so
+    // the step that failed is the first one on screen.
+    state.steps = (STAGED_TASKS.has(task) ? GATE_STEPS : [])
+      .concat(def.pre)
+      .map((s) => ({ ...s, status: 'pending' }));
     state.dynamicAt = state.steps.length;
     state.dynamicSeen = 0;
     def.post.forEach((s) => state.steps.push({ ...s, status: 'pending' }));
@@ -483,6 +498,22 @@ document.addEventListener('DOMContentLoaded', () => {
     const bar = $('rcProgressBar');
     bar.classList.remove('progress-bar-animated');
 
+    if (lr.status === 'Blocked') {
+      // Not a failure: nothing was trained and nothing was touched. The bar
+      // goes neutral rather than red, and the reasons are named rather than
+      // summarised as "something went wrong".
+      const active = state.steps.find((s) => s.status === 'active' || s.status === 'pending');
+      if (active) { active.status = 'failed'; }
+      renderSteps();
+      bar.style.width = '100%';
+      bar.classList.add('bg-warning');
+      bar.classList.remove('bg-success');
+      $('rcStepLabel').textContent =
+        'Blocked before training started. The deployed model is unchanged.';
+      setBadge('Blocked', 'bg-warning text-dark');
+      renderBlocked(lr);
+      return;
+    }
     if (lr.status === 'Success') {
       state.steps.forEach((s) => { s.status = 'done'; });
       renderSteps();
@@ -1034,6 +1065,37 @@ document.addEventListener('DOMContentLoaded', () => {
         new bootstrap.Modal(modalEl).show();
       });
     });
+  }
+
+  // A blocked run gets its OWN result panel: the specific checks that failed,
+  // not a generic error. The gate knows exactly which class was short and by
+  // how much, and throwing that away at the last step would leave the
+  // administrator to guess from a stack trace that does not exist.
+  function renderBlocked(lr) {
+    const slot = $('lastResultSlot');
+    if (!slot) return;
+    const box = h('div', 'alert alert-warning mb-0');
+    box.appendChild(h('div', 'fw-semibold mb-2',
+      'Training was not started — the dataset did not pass the readiness check.'));
+
+    const failed = ((lr.readiness || {}).failed) || [];
+    if (failed.length) {
+      const ul = h('ul', 'mb-2 ps-3');
+      failed.forEach((f) => {
+        const li = h('li');
+        li.append(h('strong', null, f.label + ': '),
+          document.createTextNode(f.detail || ''));
+        ul.appendChild(li);
+      });
+      box.appendChild(ul);
+    } else if (lr.detail) {
+      box.appendChild(h('div', 'small mb-2', lr.detail));
+    }
+
+    box.appendChild(h('div', 'small text-muted',
+      'Nothing was changed: no model was trained, no candidate was created, and '
+      + 'the imported dataset is still in place. Fix the data and run this again.'));
+    slot.replaceChildren(box);
   }
 
   function animateVersionUpdate(lr, res) {

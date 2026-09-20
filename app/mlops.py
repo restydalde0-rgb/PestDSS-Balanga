@@ -194,6 +194,12 @@ TASKS = {
 LOCKING_TASKS = frozenset(t for t, spec in TASKS.items()
                           if spec['train_track']) | {'evaluate'}
 
+#: A run the readiness gate refused. Deliberately its own status rather than
+#: 'Failed': nothing was trained and nothing was touched, so reporting it as a
+#: failure would make model_status() call a perfectly healthy deployed model
+#: "Training Failed".
+STATUS_BLOCKED = 'Blocked'
+
 NO_TEST_SPLIT_MESSAGE = (
     'The deployed Rice version has no stored test split -- it was restored from '
     'an archive made before the split was kept with each version. Evaluating it '
@@ -229,6 +235,17 @@ TASK_VERIFY = dict(TASK_OUTPUTS)
 #: Tasks that stage their output as a candidate for review instead of deploying
 #: it. Every task that trains a model, and only those.
 STAGED_TASKS = frozenset(t for t, spec in TASKS.items() if spec['train_track'])
+
+#: Side-car files a candidate carries beside its model artifacts.
+#:
+#: Deliberately NOT in TRACK_FILES or COMPANION_FILES. Those two sets define the
+#: DEPLOYABLE package -- what model_restore copies into models/ and refuses an
+#: archive for lacking. These describe the run that produced the package: they
+#: are read from the archive directory and never deployed, so adding them to
+#: either set would make every version archived before Stage 3 unrestorable for
+#: the sake of two reports.
+READINESS_FILE = 'readiness.json'
+EDA_SNAPSHOT_FILE = 'eda_snapshot.json'
 
 #: The out-of-distribution training envelope. One document covering all three
 #: crops when deployed; a one-crop PARTIAL inside a candidate, which approval
@@ -276,6 +293,44 @@ def _load_json_at(dirpath, name):
 def _load_json(name):
     """One JSON artifact of the DEPLOYED model package."""
     return _load_json_at(MODELS_DIR, name)
+
+
+def _write_json_at(dirpath, name, payload):
+    """Write one JSON side-car into a candidate directory.
+
+    Returns True on success. A side-car is descriptive, never load-bearing, so
+    the caller treats a False as something to mention rather than something to
+    fail the run over.
+    """
+    try:
+        os.makedirs(dirpath, exist_ok=True)
+        with open(os.path.join(dirpath, name), 'w', encoding='utf-8') as f:
+            json.dump(payload, f, indent=2, default=str)
+        return True
+    except (OSError, TypeError, ValueError):
+        return False
+
+
+def read_readiness(vdir):
+    """The readiness record stored with a version, or {}."""
+    return _load_json_at(vdir, READINESS_FILE) if vdir else {}
+
+
+def write_readiness(vdir, payload):
+    """Store the readiness record alongside a candidate's artifacts."""
+    return _write_json_at(vdir, READINESS_FILE, payload)
+
+
+def read_eda_snapshot(vdir):
+    """The EDA snapshot stored with a version, or {}.
+
+    Pinned to the exact table the candidate trained on: taken while the pipeline
+    lock was held, so nothing could rewrite the dataset between the snapshot and
+    the fit. Reading the LIVE dataset's EDA on the approval page instead would
+    describe whatever the file holds today, which is the one thing a reviewer
+    must not be shown when deciding about a model trained days ago.
+    """
+    return _load_json_at(vdir, EDA_SNAPSHOT_FILE) if vdir else {}
 
 
 def _metric_row(d):
@@ -453,6 +508,32 @@ def _track_metrics_summary(track, from_dir):
                 for m in ('pest_model', 'severity_model')
                 if m in full[crop]}
     return summary
+
+
+def _store_readiness(track, cand_dir, report):
+    """Write the readiness record, with the post-training metric comparison
+    folded in, into the candidate directory.
+
+    The metric warnings cannot come from the gate: they compare THIS run's
+    numbers against the deployed version's, and this run had not produced any
+    numbers when the gate ran. So they are appended here, where both sides
+    exist, and the approver sees one warnings list rather than two.
+    """
+    if not report:
+        return False
+    from app import training_readiness as tr
+    payload = dict(report)
+    try:
+        summary = _track_metrics_summary(track, cand_dir)
+        comparison = candidate_comparison({'track': track, 'metrics': summary})
+        payload['comparison'] = comparison
+        payload['warnings'] = list(payload.get('warnings') or []) + \
+            tr.metric_warnings(comparison)
+    except Exception:                                           # noqa: BLE001
+        # A comparison failure must not cost the reviewer the readiness record
+        # they would otherwise have had.
+        pass
+    return write_readiness(cand_dir, payload)
 
 
 def _register_candidate(track, label, cand_dir, trained_by, fingerprints):
@@ -1365,10 +1446,137 @@ def _launch(task, username, python, start_ts, lock_token):
             env.pop(P.MODELS_OUT_ENV, None)
         return env
 
+    def _blocked(report, why):
+        """Record a run the readiness gate refused to start.
+
+        STATUS_BLOCKED, not 'Failed', and the distinction is load-bearing.
+        model_status() reads _job['last_result'] and reports "Training Failed"
+        for the track when it sees a failed run -- which would be a lie here:
+        nothing was trained, nothing was touched, and the deployed model is
+        exactly as healthy as it was a second ago. The run was correctly
+        refused, and the tile must keep saying Active.
+        """
+        _discard_candidate(cand_dir)
+        detail = why or 'blocked by the readiness gate'
+        log_action(f'ML Task Finish: {TASKS[task]["label"]}', target=task,
+                   status=STATUS_BLOCKED, details=detail[:900],
+                   username=username)
+        # Surfaced on the dataset card too, so the reason is visible without
+        # opening the ML console -- the administrator who triggered this was
+        # most likely on Dataset Management when they did.
+        try:
+            from app import datasets as ds_mod
+            key = (TRACK_DATASETS.get(track) or [track])[0]
+            ds_mod.note_training_blocked(key, detail)
+        except Exception:                                       # noqa: BLE001
+            pass
+        _clear_prediction_caches()
+        with _lock:
+            _job.update(running=False, task=None, label=None, started_at=None,
+                        started_ts=None, phase=None, started_by=None,
+                        log_path=None,
+                        last_result={
+                            'task': task, 'label': TASKS[task]['label'],
+                            'status': STATUS_BLOCKED, 'detail': detail,
+                            'version': None, 'log_path': log_path,
+                            'exit_code': None, 'verified': {},
+                            'readiness': report or {},
+                            'elapsed_seconds': round(time.time() - start_ts, 1),
+                            'backup_dir': None,
+                            'finished_at': datetime.now()
+                            .strftime('%b %d, %Y %I:%M %p'),
+                        })
+
+    def _preflight(readiness_holder):
+        """Readiness gate, then the EDA snapshot. (ok, detail).
+
+        Runs in the WORKER thread, after the lock is held and the fingerprint is
+        recorded, before the subprocess starts -- so the table it judges is the
+        table that will be trained on, and a refusal costs no training time.
+
+        Order is gate-then-snapshot on purpose: a blocked run creates no
+        candidate, so a snapshot taken first would belong to nothing.
+        """
+        from app import training_readiness as tr
+        with open(log_path, 'a', encoding='utf-8') as logf:
+            logf.write('[Pipeline] Readiness check: %s\n' % track)
+            logf.flush()
+            key = (TRACK_DATASETS.get(track) or [track])[0]
+            try:
+                import pandas as pd
+                from app import datasets as ds_mod
+                # Through the MANAGED dataset registry, not paths.crop_table().
+                # Both resolve to the same file in production, but
+                # ds.DATASETS[key]['path'] is the app-facing API every other
+                # consumer reads. The gate has to judge the file the rest of the
+                # system calls this crop's dataset, not hold a second opinion
+                # about where that lives.
+                df = pd.read_csv(ds_mod.DATASETS[key]['path'])
+            except Exception as exc:                            # noqa: BLE001
+                logf.write('[Pipeline] Readiness check FAILED to read the '
+                           'training table: %s\n' % exc)
+                return False, 'could not read the %s training table: %s' % (
+                    track, exc)
+
+            report = tr.assess(track, df,
+                               rejected_pct=tr.rejected_pct(key),
+                               active=tr.active_training_facts(track))
+            readiness_holder['report'] = report
+            logf.write('[Pipeline] Readiness: %s — %s\n'
+                       % (report['status'], report['reason']))
+            for w in report['warnings']:
+                logf.write('[Pipeline] Warning: %s\n' % w['text'])
+            if not report['can_train']:
+                logf.flush()
+                return False, report['reason']
+            # Past the gate: retire any notice from a previous refusal so the
+            # dataset card stops describing a block that no longer applies.
+            try:
+                from app import datasets as ds_mod
+                ds_mod.clear_training_blocked(key)
+            except Exception:                                   # noqa: BLE001
+                pass
+
+            # EDA snapshot. A failure here is reported and does NOT stop the
+            # run: it is a descriptive artifact for the reviewer, not a
+            # correctness gate, and losing a chart payload is no reason to
+            # discard a model that trained correctly.
+            logf.write('[Pipeline] EDA snapshot: %s\n' % track)
+            logf.flush()
+            try:
+                from app import eda_analysis
+                snap = eda_analysis.get_eda(key)
+                if not _write_json_at(cand_dir, EDA_SNAPSHOT_FILE, snap):
+                    raise OSError('could not write %s' % EDA_SNAPSHOT_FILE)
+                logf.write('[Pipeline] EDA snapshot stored with the candidate\n')
+            except Exception as exc:                            # noqa: BLE001
+                readiness_holder.setdefault('report', {}).setdefault(
+                    'warnings', []).append(
+                        {'key': 'no_eda',
+                         'text': 'The exploratory-analysis snapshot could not be '
+                                 'taken for this candidate (%s), so the approval '
+                                 'page has no data profile to show. The model '
+                                 'itself trained normally.' % exc})
+                logf.write('[Pipeline] EDA snapshot skipped: %s\n' % exc)
+            logf.flush()
+        return True, ''
+
     def _run_body():
         status, detail, rc, verified = 'Success', '', None, {}
+        readiness_holder = {}
+
+        # The gate writes the first lines of the log itself, so the console can
+        # show its steps; the subprocess then APPENDS to the same file.
+        if cand_dir:
+            with open(log_path, 'w', encoding='utf-8'):
+                pass
+            ok, why = _preflight(readiness_holder)
+            if not ok:
+                _blocked(readiness_holder.get('report'), why)
+                return
+
         try:
-            with open(log_path, 'w', encoding='utf-8') as logf:
+            with open(log_path, 'a' if cand_dir else 'w', encoding='utf-8') as logf:
                 proc = subprocess.Popen(
                     [python.path, '-u', RUNNER, task],
                     cwd=BASE_DIR, stdout=logf, stderr=subprocess.STDOUT,
@@ -1407,6 +1615,12 @@ def _launch(task, username, python, start_ts, lock_token):
         if track:
             if status == 'Success':
                 try:
+                    # The readiness record goes in BEFORE the row is written:
+                    # once the row exists the approval page will look for it,
+                    # and a candidate whose warnings are missing reads as a
+                    # candidate with no warnings.
+                    _store_readiness(track, cand_dir,
+                                     readiness_holder.get('report'))
                     version_label = _register_candidate(
                         track, cand_label, cand_dir, username, fingerprints)
                     detail = (f'{version_label} is ready for review. The '

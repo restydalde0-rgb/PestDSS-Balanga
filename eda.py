@@ -16,9 +16,10 @@ dataset values, or the web application. It is purely descriptive.
 
 Primary dataset analysed
 ------------------------
-  data/processed/features.csv   — the EXACT table the Decision Tree is trained
-                                  on (raw inputs + engineered features + the
-                                  severity / pest_label targets).
+  data/processed/features.csv   — the EXACT table the Rice models are trained
+                                  on: a Decision Tree for pest, a Random Forest
+                                  for severity (raw inputs + engineered
+                                  features + the severity / pest_label targets).
 
 Context datasets (read for provenance only, tolerant of absence)
   data/raw/pest_data.csv                               — synthetic source
@@ -583,7 +584,8 @@ def build_report(df, real, by_year, by_month, corr):
           f'{int(sev_counts.get(2,0))} High. This imbalance is **real and expected** '
           '(a few common pests dominate the class counts; the severity mix reflects the '
           'seasonal observation rows plus the added climate-coverage rows). It is handled honestly rather '
-          'than masked: the Rice Decision Trees keep the natural distribution and are '
+          'than masked: the Rice models -- a Decision Tree for pest, a Random Forest '
+          'for severity -- keep the natural distribution and are '
           'judged on **cross-validation** scores (reported with their variance), and the '
           'Mango/Eggplant Random Forests use `class_weight="balanced"`. No rows were '
           'duplicated or deleted to force equal classes.')

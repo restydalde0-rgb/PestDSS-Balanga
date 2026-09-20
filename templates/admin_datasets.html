@@ -178,6 +178,27 @@
           </div>
           {% endif %}
 
+          <!-- A training run the readiness gate refused. Reported on its own
+               terms for exactly the reason above: the dataset imported and
+               validated fine and is the live file. What failed is the separate
+               judgement that there is enough of it, in the right shape, to fit
+               a model — so the card says so here rather than in the status
+               badge. Shown on the card because the administrator who triggered
+               the run was most likely standing on this page when they did. -->
+          {% if d.training_blocked %}
+          <div class="alert alert-warning py-2 px-3 small mb-3" role="alert"
+               data-training-blocked="{{ d.key }}">
+            <i class="bi bi-slash-circle me-1"></i>
+            <strong data-i18n="ds-training-blocked">Training was not started</strong>
+            {% if d.training_blocked.at %}<span class="text-muted">· {{ d.training_blocked.at }}</span>{% endif %}
+            <div class="mt-1">{{ d.training_blocked.reason }}</div>
+            <div class="text-muted mt-1" data-i18n="ds-training-blocked-note">
+              The dataset itself was not changed and the deployed model is
+              unaffected. Fix the data and start the training run again.
+            </div>
+          </div>
+          {% endif %}
+
           <!-- Single next-step call to action, shown only when one is due. -->
           {% if d.status == 'Ready to Retrain' %}
           <a href="{{ url_for('admin.ml_page') }}" class="next-action tone-warning ds-next mb-3 text-decoration-none">

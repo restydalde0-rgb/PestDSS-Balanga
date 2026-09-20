@@ -9,23 +9,6 @@
    dataset?". Dataset HEALTH — quality scores, validation outcome, missing
    values, duplicates, the column dictionary and training readiness — is
    answered once, on Dataset Intelligence, and is never restated here. #}
-{% set eda_sections = [
-     ('overview',      1,  'bi-clipboard-data',   'Dataset Snapshot'),
-     ('descriptive',   2,  'bi-table',            'Descriptive Statistics'),
-     ('distribution',  3,  'bi-bar-chart',        'Feature Distributions'),
-     ('correlation',   4,  'bi-grid-3x3',         'Correlation Analysis'),
-     ('outliers',      5,  'bi-exclamation-diamond', 'Outlier Analysis'),
-     ('class_balance', 6,  'bi-pie-chart',        'Class Distribution'),
-     ('seasonal',      7,  'bi-cloud-sun',        'Seasonal Analysis'),
-     ('crop_specific', 8,  'bi-flower1',          'Crop-Specific Analysis'),
-     ('relationships', 9,  'bi-diagram-3',        'Feature Relationships'),
-     ('leakage',       10, 'bi-shield-exclamation', 'Data Leakage Screening'),
-     ('insights',      11, 'bi-lightbulb',        'Research Insights')
-   ] %}
-
-{# Section anchor -> Information Popover help key (see app/help_registry.py). #}
-{% set eda_help = {'descriptive': 'descriptive_statistics', 'distribution': 'distribution', 'correlation': 'correlation', 'outliers': 'outliers', 'class_balance': 'class_balance', 'leakage': 'data_leakage'} %}
-{% set eda_open = ['overview', 'descriptive', 'insights'] %}
 {% block content %}
 <div class="container py-4" id="edaRoot" data-eda-base="{{ url_for('admin.eda_page') }}"
      data-eda-health="{{ url_for('admin.dataset_intelligence_page') }}">
@@ -80,33 +63,7 @@
     {% endfor %}
   </nav>
 
-  <!-- Loading / error banners -->
-  <div id="edaLoading" class="text-center text-muted eda-loading d-flex flex-column justify-content-center align-items-center">
-    <div class="spinner-border text-success mb-3" role="status"><span class="visually-hidden">Loading…</span></div>
-    <div>Computing exploratory analysis…</div>
-  </div>
-  <div id="edaError" class="alert alert-danger d-none" role="alert"></div>
-
-  <!-- Section shells (bodies injected by eda_dashboard.js) -->
-  <div id="edaSections" class="d-none">
-    {% for anchor, num, icon, title in eda_sections %}
-    <section class="card border-0 shadow-sm mb-3 eda-section" id="eda-{{ anchor }}" data-section="{{ anchor }}">
-      <div class="card-header bg-white border-0 py-3 d-flex align-items-center gap-2 eda-toggle"
-           role="button" data-bs-toggle="collapse" data-bs-target="#body-{{ anchor }}"
-           aria-expanded="{{ 'true' if anchor in eda_open else 'false' }}" aria-controls="body-{{ anchor }}">
-        <span class="eda-num">{{ num }}</span>
-        <h5 class="fw-bold mb-0 eda-section-title"><i class="bi {{ icon }} text-success me-2"></i>{{ title }}{% if eda_help.get(anchor) %}<span class="help-dot" data-help="{{ eda_help[anchor] }}" aria-label="Explain this section">&#9432;</span>{% endif %}</h5>
-        <span class="badge bg-light text-muted ms-2 d-none" data-section-badge></span>
-        <i class="bi bi-chevron-down ms-auto text-muted eda-chevron"></i>
-      </div>
-      <div class="collapse{{ ' show' if anchor in eda_open else '' }}" id="body-{{ anchor }}">
-        <div class="card-body pt-0" data-section-body>
-          <div class="text-muted small">Loading…</div>
-        </div>
-      </div>
-    </section>
-    {% endfor %}
-  </div>
+  {% include "_eda_shells.html" %}
 
 </div>
 {% endblock %}

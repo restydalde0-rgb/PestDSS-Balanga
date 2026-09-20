@@ -1,0 +1,35 @@
+{# Loading / error banners and the collapsible section shells that
+   static/js/eda_dashboard.js injects bodies into. Requires eda_sections,
+   eda_help and eda_open to be set -- include _eda_registry.html first.
+
+   Shared so the candidate snapshot page reuses the EXISTING renderer with
+   no new rendering code: eda_dashboard.js is an IIFE with no public entry
+   point, and it drives itself entirely off this DOM plus one
+   #edaSwitch [data-eda-url] button. #}
+  <!-- Loading / error banners -->
+  <div id="edaLoading" class="text-center text-muted eda-loading d-flex flex-column justify-content-center align-items-center">
+    <div class="spinner-border text-success mb-3" role="status"><span class="visually-hidden">Loading…</span></div>
+    <div>Computing exploratory analysis…</div>
+  </div>
+  <div id="edaError" class="alert alert-danger d-none" role="alert"></div>
+
+  <!-- Section shells (bodies injected by eda_dashboard.js) -->
+  <div id="edaSections" class="d-none">
+    {% for anchor, num, icon, title in eda_sections %}
+    <section class="card border-0 shadow-sm mb-3 eda-section" id="eda-{{ anchor }}" data-section="{{ anchor }}">
+      <div class="card-header bg-white border-0 py-3 d-flex align-items-center gap-2 eda-toggle"
+           role="button" data-bs-toggle="collapse" data-bs-target="#body-{{ anchor }}"
+           aria-expanded="{{ 'true' if anchor in eda_open else 'false' }}" aria-controls="body-{{ anchor }}">
+        <span class="eda-num">{{ num }}</span>
+        <h5 class="fw-bold mb-0 eda-section-title"><i class="bi {{ icon }} text-success me-2"></i>{{ title }}{% if eda_help.get(anchor) %}<span class="help-dot" data-help="{{ eda_help[anchor] }}" aria-label="Explain this section">&#9432;</span>{% endif %}</h5>
+        <span class="badge bg-light text-muted ms-2 d-none" data-section-badge></span>
+        <i class="bi bi-chevron-down ms-auto text-muted eda-chevron"></i>
+      </div>
+      <div class="collapse{{ ' show' if anchor in eda_open else '' }}" id="body-{{ anchor }}">
+        <div class="card-body pt-0" data-section-body>
+          <div class="text-muted small">Loading…</div>
+        </div>
+      </div>
+    </section>
+    {% endfor %}
+  </div>

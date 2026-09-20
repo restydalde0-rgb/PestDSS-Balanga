@@ -173,6 +173,26 @@ def get_version(version_id):
     return dict(row) if row else None
 
 
+def get_version_by_label(label):
+    """One model_versions row looked up by its version_label, or None.
+
+    The registry's other lookups take an id. A label is what resolve_active()
+    and the audit log carry, so reading a version's stored side-cars from those
+    needs this rather than a second query written at each call site.
+    """
+    if not label:
+        return None
+    try:
+        conn = _db()
+        row = conn.execute(
+            "SELECT * FROM model_versions WHERE version_label = ? "
+            "ORDER BY id DESC LIMIT 1", (label,)).fetchone()
+        conn.close()
+    except sqlite3.Error:
+        return None
+    return dict(row) if row else None
+
+
 def _active_label(track):
     try:
         conn = _db()

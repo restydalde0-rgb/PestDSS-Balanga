@@ -394,6 +394,34 @@
         </p>
         {% endif %}
 
+        {# Recorded by the readiness gate when the run started, plus any metric
+           that fell against the deployed model. Warnings never blocked the run
+           -- they are here so the person approving it sees what the training
+           data looked like, which is the whole reason the gate records them
+           rather than just passing or failing. #}
+        {% if c.warnings %}
+        <div class="alert alert-warning py-2 px-3 small mb-2">
+          <div class="fw-semibold mb-1">
+            <i class="bi bi-exclamation-triangle me-1"></i>
+            {{ c.warnings | length }} thing{{ '' if c.warnings|length == 1 else 's' }}
+            to know about this candidate's training data
+          </div>
+          <ul class="mb-0 ps-3">
+            {% for w in c.warnings %}<li>{{ w.text }}</li>{% endfor %}
+          </ul>
+        </div>
+        {% endif %}
+
+        {% set rd = c.readiness %}
+        {% if rd and rd.checks_total %}
+        <p class="small text-muted mb-2" data-readiness-summary>
+          <i class="bi bi-clipboard-check me-1"></i>
+          Readiness at training time: <strong>{{ rd.status }}</strong> —
+          {{ rd.checks_passed }}/{{ rd.checks_total }} blocking checks passed on
+          {{ rd.n_rows }} rows{% if rd.n_months %}, {{ rd.n_months }} month{{ '' if rd.n_months == 1 else 's' }}{% endif %}{% if rd.n_years %} across {{ rd.n_years }} year{{ '' if rd.n_years == 1 else 's' }}{% endif %}.
+        </p>
+        {% endif %}
+
         <p class="small text-muted mb-2">
           <i class="bi bi-shield-check me-1"></i>
           <span data-i18n="ml-pending-note">Approving deploys these artifacts and records
@@ -414,6 +442,15 @@
                   {% if job.running %}disabled{% endif %}>
             <i class="bi bi-x-circle me-1"></i><span data-i18n="ml-reject-btn">Reject</span>
           </button>
+          {# Opens the profile of the table this candidate was fitted on, pinned
+             at training time. A separate page so the existing renderer is
+             reused unchanged -- see templates/admin_ml_eda.html. #}
+          {% if c.has_eda %}
+          <a class="btn btn-outline-secondary btn-sm fw-semibold"
+             href="{{ url_for('admin.ml_version_eda', vid=c.id) }}">
+            <i class="bi bi-clipboard-data me-1"></i><span data-i18n="ml-eda-btn">View data profile</span>
+          </a>
+          {% endif %}
         </div>
       </div>
       {% endfor %}

@@ -256,6 +256,12 @@ def datasets_page():
                        if removed_key else None),
         datasets=[dict(m, stages=ds.pipeline_stages(m),
                        summary_current=ds.summary_describes_current_file(m),
+                       # A training run the readiness gate refused. Attached
+                       # here like `stages` so no other consumer of the meta
+                       # dict changes shape; it is NOT the dataset's status,
+                       # for the same reason a rejected import is not (the
+                       # file in use is fine).
+                       training_blocked=ds.training_block_notice(m['key']),
                        snapshots=snaps.get(m['key']))
                   for m in ds.all_meta()])
 
@@ -528,11 +534,50 @@ def dataset_export(key):
 # managed datasets. It never mutates a file, calls prepare(), touches a model or
 # writes to the database — it only READS the CSVs (see app/eda_analysis.py).
 
+# EDA section registry: (anchor, number, icon, title).
+#
+# In PYTHON, not in the template, because two pages need it now -- Data
+# Understanding and the per-candidate EDA snapshot -- and a Jinja {% include %}
+# cannot export a {% set %} back to its parent. A template-side copy in each
+# page is exactly the drift this avoids: static/js/eda_dashboard.js keys its
+# renderers on these anchors, so the JS, the jump-nav and the section shells
+# have to agree.
+_EDA_SECTIONS = [
+    ('overview', 1, 'bi-clipboard-data', 'Dataset Snapshot'),
+    ('descriptive', 2, 'bi-table', 'Descriptive Statistics'),
+    ('distribution', 3, 'bi-bar-chart', 'Feature Distributions'),
+    ('correlation', 4, 'bi-grid-3x3', 'Correlation Analysis'),
+    ('outliers', 5, 'bi-exclamation-diamond', 'Outlier Analysis'),
+    ('class_balance', 6, 'bi-pie-chart', 'Class Distribution'),
+    ('seasonal', 7, 'bi-cloud-sun', 'Seasonal Analysis'),
+    ('crop_specific', 8, 'bi-flower1', 'Crop-Specific Analysis'),
+    ('relationships', 9, 'bi-diagram-3', 'Feature Relationships'),
+    ('leakage', 10, 'bi-shield-exclamation', 'Data Leakage Screening'),
+    ('insights', 11, 'bi-lightbulb', 'Research Insights'),
+]
+
+#: Section anchor -> Information Popover help key (see app/help_registry.py).
+_EDA_HELP = {'descriptive': 'descriptive_statistics', 'distribution': 'distribution',
+             'correlation': 'correlation', 'outliers': 'outliers',
+             'class_balance': 'class_balance', 'leakage': 'data_leakage'}
+
+#: Sections expanded on first paint; the rest stay collapsed to keep the first
+#: screen calm.
+_EDA_OPEN = ['overview', 'descriptive', 'insights']
+
+
+def _eda_context():
+    """The three variables _eda_shells.html needs, for any page including it."""
+    return {'eda_sections': _EDA_SECTIONS, 'eda_help': _EDA_HELP,
+            'eda_open': _EDA_OPEN}
+
+
 @admin.route('/eda')
 def eda_page():
     """The interactive Data Understanding module (admin-only via the blueprint
     guard). The shell only; charts are drawn client-side from the JSON route."""
-    return render_template('admin_eda.html', datasets=ds.all_meta())
+    return render_template('admin_eda.html', datasets=ds.all_meta(),
+                           **_eda_context())
 
 
 @admin.route('/eda/<key>/data')
@@ -1169,7 +1214,18 @@ def ml_page():
     pending = model_restore.annotate_versions(
         [dict(c) for c in mlops.pending_candidates()])
     for cand in pending:
-        cand['comparison'] = mlops.candidate_comparison(cand)
+        vdir = model_restore.version_dir(cand)
+        # The readiness record stored WITH the candidate, not recomputed: it
+        # describes the table as it was when the run happened, which is what the
+        # approver is being asked about. Its comparison is preferred over a live
+        # one for the same reason, with a live one as the fallback for
+        # candidates from before the record existed.
+        readiness = mlops.read_readiness(vdir)
+        cand['readiness'] = readiness
+        cand['warnings'] = (readiness or {}).get('warnings') or []
+        cand['comparison'] = ((readiness or {}).get('comparison')
+                              or mlops.candidate_comparison(cand))
+        cand['has_eda'] = bool(mlops.read_eda_snapshot(vdir))
         cand['missing'] = model_restore.missing_artifacts(cand)
     return render_template(
         'admin_ml.html',
@@ -1221,6 +1277,42 @@ def ml_restore_version(vid):
     ok, msg = model_restore.restore(vid, g.user['username'])
     flash(msg, 'success' if ok else 'danger')
     return redirect(url_for('admin.ml_page'))
+
+
+@admin.route('/ml/version/<int:vid>/eda')
+def ml_version_eda(vid):
+    """The stored exploratory profile of the table one candidate trained on."""
+    from app import model_review
+    version = model_review.get_version(vid)
+    if not version:
+        abort(404)
+    return render_template('admin_ml_eda.html', version=version,
+                           **_eda_context())
+
+
+@admin.route('/ml/version/<int:vid>/eda/data')
+def ml_version_eda_data(vid):
+    """The snapshot payload, in the shape eda_dashboard.js already consumes.
+
+    Read from the version's archive directory, never recomputed: recomputing
+    would profile the dataset as it stands TODAY, which is the one thing a
+    reviewer must not be shown when deciding about a model trained days ago.
+
+    `exists: False` is the renderer's own "nothing to show" contract, so a
+    candidate whose snapshot could not be taken degrades to the error banner
+    the page already has rather than a blank set of sections.
+    """
+    from app import mlops, model_restore, model_review
+    version = model_review.get_version(vid)
+    if not version:
+        abort(404)
+    snapshot = mlops.read_eda_snapshot(model_restore.version_dir(version))
+    if not snapshot:
+        return jsonify({
+            'exists': False,
+            'error': 'No exploratory snapshot was stored with this version. '
+                     'Versions trained before this feature have none.'})
+    return jsonify(snapshot)
 
 
 @admin.route('/ml/version/<int:vid>/approve', methods=['POST'])
