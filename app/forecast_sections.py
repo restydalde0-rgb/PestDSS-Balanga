@@ -169,7 +169,8 @@ def _s4_composition(track, latest, active):
             s = F.build_series(crop, composition=comp)
             facts = F.series_facts(s)
             usable = (facts['n_months'] >= F.MIN_MONTHS
-                      and facts['n_active_months'] >= F.MIN_ACTIVE_MONTHS)
+                      and facts['n_active_months'] >= F.MIN_ACTIVE_MONTHS
+                      and facts['n_months'] >= F.min_months_for_backtest())
         except Exception:
             facts, usable = F.series_facts(None), False
         views.append({

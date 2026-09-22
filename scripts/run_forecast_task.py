@@ -116,10 +116,18 @@ def main():
         log('[Forecast] monthly_series.csv saved')
 
     # ── Stage 2: readiness validation ────────────────────────────────────────
+    # The backtest configuration is resolved first: readiness checks that THIS
+    # configuration yields a design able to produce a champion.
+    cfg = {k: v for k, v in (('min_train', args.min_train),
+                             ('horizon', args.horizon),
+                             ('step', args.step),
+                             ('max_folds', args.max_folds),
+                             ('min_folds', args.min_folds)) if v is not None}
     log('[Forecast] Validating forecast readiness')
     readiness = F.assess_readiness(
         crop, s, facts, provenance, dataset_path=dataset_path,
-        dataset_fingerprint=dataset_fp, composition=args.composition)
+        dataset_fingerprint=dataset_fp, composition=args.composition,
+        backtest_cfg=cfg or None)
     write_json(os.path.join(out, 'readiness_report.json'), readiness)
     log(f'[Forecast] Readiness status: {readiness["status"]} '
         f'({readiness["checks_passed"]}/{readiness["checks_total"]} blocking checks, '
@@ -163,11 +171,6 @@ def main():
 
     # ── Stage 3: rolling-origin backtest ─────────────────────────────────────
     log('[Forecast] Designing rolling-origin backtest')
-    cfg = {k: v for k, v in (('min_train', args.min_train),
-                             ('horizon', args.horizon),
-                             ('step', args.step),
-                             ('max_folds', args.max_folds),
-                             ('min_folds', args.min_folds)) if v is not None}
     design = F.design_backtest(facts['n_months'], cfg or None)
     if not design.get('feasible'):
         log(f'[Forecast] ERROR backtest design not feasible: {design.get("reason")}')

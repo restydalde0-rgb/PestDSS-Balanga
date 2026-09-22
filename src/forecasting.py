@@ -287,7 +287,7 @@ def _check(key, label, ok, detail, blocking=True):
 
 def assess_readiness(crop, s, facts, provenance, dataset_path=None,
                      dataset_fingerprint=None, composition='all',
-                     scope=None, active_fingerprint=None):
+                     scope=None, active_fingerprint=None, backtest_cfg=None):
     """Forecast Readiness engine.
 
     Runs the hard checks that decide whether a monthly series may enter
@@ -295,6 +295,11 @@ def assess_readiness(crop, s, facts, provenance, dataset_path=None,
     should be trusted. Returns one of four states plus the full reasoning, so
     the page can always show WHY a state was assigned rather than just the
     badge.
+
+    `backtest_cfg` is the backtest configuration the run will use (None for
+    the defaults). Readiness passes only if design_backtest can build a design
+    from it that is able to produce a champion, so "ready" never means "ready
+    to run a backtest that cannot succeed".
     """
     scope = scope or f'All recorded {crop} pests and diseases'
     prov = provenance or {}
@@ -346,6 +351,25 @@ def assess_readiness(crop, s, facts, provenance, dataset_path=None,
         'min_active', f'At least {MIN_ACTIVE_MONTHS} active months exist', enough_active,
         f'{facts["n_active_months"]} months carry at least one record '
         f'(need >= {MIN_ACTIVE_MONTHS})'))
+
+    # 6b. enough history for a backtest that can select a champion. Checked
+    # against the same design the run will build, so the two cannot disagree.
+    design = design_backtest(facts['n_months'], backtest_cfg)
+    feasible = bool(design.get('feasible'))
+    needed = min_months_for_backtest(backtest_cfg)
+    if feasible:
+        feasible_detail = (f'{design["n_folds"]} backtest fold(s) possible '
+                           f'(need >= {design["min_folds"]})')
+    elif design.get('errors'):
+        feasible_detail = design['reason']
+    else:
+        feasible_detail = (f'{facts["n_months"]} monthly periods; a backtest '
+                           f'needs >= {needed} for the required '
+                           f'{design["min_folds"]} folds')
+    checks.append(_check(
+        'backtest_feasible',
+        'Enough history for a backtest that can select a method',
+        feasible, feasible_detail))
 
     # 7. no duplicate monthly index rows after aggregation
     no_dupes = not facts['duplicate_index']
@@ -428,11 +452,15 @@ def assess_readiness(crop, s, facts, provenance, dataset_path=None,
              'far too few for a statistically meaningful projection.')
 
     # ── State ────────────────────────────────────────────────────────────────
+    # An invalid backtest configuration is a structural failure; a valid one
+    # that the series is too short for is a history shortfall.
+    history_keys = ('min_months', 'min_active') + (
+        () if design.get('errors') else ('backtest_feasible',))
     hard = [c for c in checks if c['blocking']]
     structural_failed = [c for c in hard
-                         if not c['ok'] and c['key'] not in ('min_months', 'min_active')]
+                         if not c['ok'] and c['key'] not in history_keys]
     history_failed = [c for c in hard
-                      if not c['ok'] and c['key'] in ('min_months', 'min_active')]
+                      if not c['ok'] and c['key'] in history_keys]
 
     if structural_failed:
         status = FAILED
@@ -883,6 +911,30 @@ def validate_backtest_config(cfg):
     return clean, errors
 
 
+def _backtest_ladder(clean):
+    """(tier, min_train, horizon, step) for each design tier, most preferred
+    first, from an already-validated configuration."""
+    half = max(1, clean['horizon'] // 2)
+    return [
+        ('requested', clean['min_train'], clean['horizon'], clean['step']),
+        ('denser_origins', clean['min_train'], clean['horizon'], half),
+        ('shorter_horizon', clean['min_train'], half, half),
+    ]
+
+
+def min_months_for_backtest(cfg=None):
+    """Fewest monthly periods for which design_backtest is feasible.
+
+    The smallest, over the ladder's tiers, of the months that tier needs for
+    `min_folds` folds. Returns None for an invalid configuration.
+    """
+    clean, errors = validate_backtest_config(cfg)
+    if errors:
+        return None
+    return min(min_train + horizon + (clean['min_folds'] - 1) * step
+               for _tier, min_train, horizon, step in _backtest_ladder(clean))
+
+
 def design_backtest(n_months, cfg=None):
     """Expanding-window rolling-origin design sized from the available coverage.
 
@@ -893,6 +945,12 @@ def design_backtest(n_months, cfg=None):
     If the requested configuration cannot yield `min_folds`, a documented
     degradation ladder shortens the validation horizon rather than failing
     outright — and the tier that fired is recorded so the page can disclose it.
+
+    Every tier must still reach `min_folds`. There is deliberately no tier
+    below that: recommend_champion requires at least `min_folds` VALID folds,
+    so a design with fewer could never produce a champion — it would only run
+    the whole backtest to fail at the end. Such a series is refused here, with
+    the number of months it would need.
     """
     clean, errors = validate_backtest_config(cfg)
     if errors:
@@ -900,15 +958,8 @@ def design_backtest(n_months, cfg=None):
                 'reason': 'Invalid backtest configuration: ' + ' '.join(errors)}
 
     requested = dict(clean)
-    ladder = [
-        ('requested', clean['min_train'], clean['horizon'], clean['step']),
-        ('denser_origins', clean['min_train'], clean['horizon'],
-         max(1, clean['horizon'] // 2)),
-        ('shorter_horizon', clean['min_train'], max(1, clean['horizon'] // 2),
-         max(1, clean['horizon'] // 2)),
-    ]
     chosen = None
-    for tier, min_train, horizon, step in ladder:
+    for tier, min_train, horizon, step in _backtest_ladder(clean):
         if n_months < min_train + horizon:
             continue
         k = (n_months - min_train - horizon) // step + 1
@@ -916,21 +967,19 @@ def design_backtest(n_months, cfg=None):
             chosen = (tier, min_train, horizon, step, k)
             break
     if chosen is None:
-        tier, min_train, horizon, step = ladder[-1][0], *ladder[-1][1:]
-        k = ((n_months - min_train - horizon) // step + 1
-             if n_months >= min_train + horizon else 0)
-        if k < 2:
-            return {
-                'feasible': False,
-                'n_folds': max(k, 0),
-                'errors': [],
-                'requested': requested,
-                'reason': (
-                    f'Only {n_months} monthly periods are available. A rolling '
-                    f'backtest needs at least {min_train + horizon * 2} months to '
-                    f'produce two folds at a {min_train}-month minimum training '
-                    f'window and a {horizon}-month validation horizon.')}
-        chosen = ('last_resort', min_train, horizon, step, k)
+        needed = min_months_for_backtest(clean)
+        return {
+            'feasible': False,
+            'n_folds': 0,
+            'errors': [],
+            'requested': requested,
+            'min_folds': clean['min_folds'],
+            'months_needed': needed,
+            'reason': (
+                f'Only {n_months} monthly periods are available. A rolling '
+                f'backtest needs at least {needed} months to produce the '
+                f'required {clean["min_folds"]} folds, even at the shortest '
+                f'validation window it allows.')}
 
     tier, min_train, horizon, step, k_possible = chosen
     capped = k_possible > clean['max_folds']

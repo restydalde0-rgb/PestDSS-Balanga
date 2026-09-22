@@ -169,6 +169,13 @@ def sandboxed_rice_table(tmp_path, monkeypatch):
     table = tmp_path / 'features.csv'
     _shutil.copy2(FORECAST_RICE_FIXTURE, table)
 
+    # Import EVERY alias before patching. Patching only the aliases already
+    # loaded left a gap: if `src.analytics` was first imported during the test
+    # (forecast_sections imports it lazily), that fresh copy was never patched
+    # and read the live table. Both names are importable -- src/ is on sys.path.
+    import importlib as _importlib
+    for name in ci._ANALYTICS_ALIASES:
+        _importlib.import_module(name)
     monkeypatch.setitem(_ds.DATASETS['rice'], 'path', str(table))
     for mod in ci._loaded(ci._ANALYTICS_ALIASES):
         monkeypatch.setitem(mod.CROP_TRAINING_CSV, 'Rice', str(table))
