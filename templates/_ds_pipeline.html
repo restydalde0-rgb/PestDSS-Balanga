@@ -1,0 +1,95 @@
+{# ── Dataset-card pipeline pieces, shared by the page and the status endpoint ──
+
+   ONE RENDERER. templates/admin_datasets.html renders these macros for the
+   first paint; admin.datasets_pipeline_status renders the SAME macros into the
+   JSON it returns, and static/js/admin_datasets.js swaps that markup in while
+   a run is in flight. The JavaScript builds no HTML of its own, so the first
+   paint and every repaint cannot drift apart -- there is only one copy of the
+   markup to drift.
+
+   Imported, not included: a Jinja {% include %} cannot export a {% set %} back
+   to its parent (verified during Phase 3 Stage 3), but {% from ... import %}
+   does. That is how `stage_style` reaches the page's own stepper loop. #}
+
+{# Pipeline-stage styling. The stage STATES come from datasets.pipeline_stages()
+   and app.pipeline_view; the final import stage carries the live dataset status
+   string, which stays the backend contract (dataset_status() and the ML
+   Management readiness card match on those exact words). The status line uses
+   these same tones, so it adds no second visual language to the page. #}
+{% set stage_style = {
+     'done':    ('success',   'bi-check-circle-fill'),
+     'current': ('warning',   'bi-arrow-right-circle-fill'),
+     'failed':  ('danger',    'bi-x-circle-fill'),
+     'skipped': ('secondary', 'bi-dash-circle'),
+     'running': ('info',      'bi-hourglass-split'),
+     'pending': ('secondary', 'bi-circle')
+   } %}
+
+
+{# One stepper row. `extra` marks the two rows Phase 3 added, which the JS
+   replaces on each repaint; the five import rows are never touched by it. #}
+{% macro pipe_stage(st, extra=False) -%}
+{%- set pstyle = stage_style.get(st.state, ('secondary', 'bi-circle')) -%}
+<li class="ds-stage is-{{ st.state }}"{% if extra %} data-pipe-extra="{{ st.key }}"{% endif %}>
+  <i class="bi {{ pstyle[1] }} ds-stage-icon text-{{ pstyle[0] }}"></i>
+  <div class="ds-stage-body">
+    {# The fixed import stage names translate; the final import stage is the
+       live status vocabulary and stays as the backend reports it. #}
+    <div class="ds-stage-label"{% if st.key != 'ready' %} data-i18n="ds-stage-{{ st.key }}"{% endif %}>{{ st.label }}</div>
+    {% if st.detail %}<div class="ds-stage-detail">{{ st.detail }}</div>{% endif %}
+  </div>
+</li>
+{%- endmacro %}
+
+
+{# The one-sentence status line. Rendered as an empty, hidden container when
+   there is nothing to say, so the JS always has somewhere to swap into -- an
+   idle card shows no banner at all rather than a neutral one people learn to
+   scroll past. #}
+{% macro pipe_line(key, p) -%}
+{%- set line = p.line if p else none -%}
+<div data-pipe-line="{{ key }}"
+     class="{% if line %}ds-pipe-status alert alert-{{ line.tone }} py-2 px-3 small d-flex gap-2 mb-3{% else %}d-none{% endif %}"
+     {% if line %}role="status" data-pipe-kind="{{ line.kind }}"{% endif %}>
+  {%- if line %}
+  <i class="bi {{ line.icon }} flex-shrink-0 mt-1"></i>
+  <div class="ds-pipe-status-body">
+    <span data-pipe-text>{{ line.text }}</span>
+    {# Readiness notes: a COUNT, linked to the Awaiting Approval panel that
+       lists every one. No count at all -- not "0" -- when the candidate
+       recorded none, because it predates the gate. #}
+    {%- if line.kind == 'candidate' and line.notes %}
+    <span class="text-muted">·</span>
+    <a href="/admin/ml#pendingCard" data-pipe-notes="{{ line.notes }}">{{ line.notes }} readiness note{{ '' if line.notes == 1 else 's' }}</a>
+    {%- endif %}
+    {%- if line.more %}
+    <button type="button" class="btn btn-link btn-sm p-0 ms-1 align-baseline ds-pipe-more"
+            data-pipe-more="{{ key }}" aria-expanded="false"
+            data-more="Show all {{ line.more|length + 1 }} reasons" data-less="Show fewer">Show all {{ line.more|length + 1 }} reasons</button>
+    <ul class="ds-pipe-reasons mb-0 mt-1 ps-3 d-none" data-pipe-reasons="{{ key }}">
+      {% for m in line.more %}<li>{{ m }}</li>{% endfor %}
+    </ul>
+    {%- endif %}
+    {%- if line.note %}<div class="mt-1" data-pipe-note>{{ line.note }}</div>{% endif %}
+    {%- if line.at %}<div class="text-muted mt-1">{{ line.at }}</div>{% endif %}
+  </div>
+  {%- endif %}
+</div>
+{%- endmacro %}
+
+
+{# Links that appear only when relevant. Same muted-label-and-dotted-list shape
+   as the card's "Analyse:" row directly above, so it reads as the same kind of
+   thing; a separate label because these are pipeline actions, not analysis. #}
+{% macro pipe_links(key, p) -%}
+{%- set links = p.links if p else [] -%}
+<div class="ds-analyse small mt-1{% if not links %} d-none{% endif %}" data-pipe-links="{{ key }}">
+  {%- if links %}
+  <span class="text-muted" data-i18n="ds-pipeline-links">Pipeline:</span>
+  {%- for l in links %}
+  {% if not loop.first %}<span class="text-muted">·</span>{% endif %}
+  <a href="{{ l.href }}" data-pipe-link="{{ l.key }}"><i class="bi {{ l.icon }} me-1"></i>{{ l.label }}</a>
+  {%- endfor %}
+  {%- endif %}
+</div>
+{%- endmacro %}

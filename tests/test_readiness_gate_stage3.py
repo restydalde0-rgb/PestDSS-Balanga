@@ -746,11 +746,24 @@ def test_the_approval_panel_shows_warnings_and_the_profile_link():
     assert 'Readiness at training time' in tpl
 
 
-def test_the_dataset_card_surfaces_a_block():
+def test_the_dataset_card_surfaces_a_block(box):
+    """The refusal reaches the dataset card -- through the pipeline status line.
+
+    This used to assert the literal text of a separate yellow block box in
+    admin_datasets.html. That box duplicated the status line added in the
+    Dataset Management UI pass and was removed (approved), so the assertion now
+    follows the block to where it is actually reported: the status line built
+    by app/pipeline_view from the same persisted notice.
+    """
+    from app import pipeline_view
+    ds.note_training_blocked('mango', 'Training was not started: too few rows')
+    line = pipeline_view.crop_view('mango')['line']
+    assert line['kind'] == 'blocked'
+    assert line['text'].startswith('Training was not started')
+    assert 'not changed' in line['note']
     tpl = io.open(os.path.join(REPO_ROOT, 'templates', 'admin_datasets.html'),
                   encoding='utf-8').read()
-    assert 'training_blocked' in tpl
-    assert 'Training was not started' in tpl
+    assert 'data-training-blocked' not in tpl, 'the duplicate box came back'
 
 
 # ═══════════════════════════════════════ 9. eda.py is untouched and separate

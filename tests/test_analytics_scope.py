@@ -21,6 +21,11 @@ import pytest
 
 from app import forecast_ops as ops
 
+# Their own frozen Rice table, never the live one: the forecast subprocess
+# reads its input from disk, and production data must not decide whether
+# these tests pass. See conftest.sandboxed_rice_table.
+pytestmark = pytest.mark.usefixtures('sandboxed_rice_table')
+
 API = '/api/analytics/crop-modules'
 CROPS = ('Rice', 'Mango', 'Eggplant')
 TRACKS = {'Rice': 'forecast_rice', 'Mango': 'forecast_mango',

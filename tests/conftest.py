@@ -104,6 +104,92 @@ def _sandbox_versions(app, sandbox_dir, monkeypatch):
     yield
 
 
+#: A FROZEN copy of the Rice table the forecast tests were written against:
+#: byte-identical to data/processed/features.csv as committed at c508f63
+#: (1,797 rows, 132 months, 2014-2024). Git stores it as that same blob.
+FORECAST_RICE_FIXTURE = REPO_ROOT / 'tests' / 'fixtures' / 'forecast_rice_features.csv'
+
+#: The real forecast runner, and the variable the test-only wrapper reads.
+_REAL_FORECAST_RUNNER = REPO_ROOT / 'scripts' / 'run_forecast_task.py'
+_RICE_TABLE_ENV = 'PESTDSS_TEST_RICE_TABLE'
+
+#: A throw-away runner that points the forecast at the sandboxed Rice table and
+#: then executes the REAL scripts/run_forecast_task.py unchanged.
+_WRAPPER_SOURCE = """\
+import os, runpy, sys
+REPO = {repo!r}
+sys.path[:0] = [REPO, os.path.join(REPO, 'scripts'), os.path.join(REPO, 'src')]
+# KeyError on purpose if the variable is missing: this runner must never fall
+# back to the live table it exists to keep the tests away from.
+table = os.environ[{env!r}]
+live = os.path.abspath(os.path.join(REPO, 'data', 'processed', 'features.csv'))
+if os.path.abspath(table) == live:
+    sys.exit('refusing to run a test forecast against the live Rice table')
+for name in ('src.analytics', 'analytics'):
+    __import__(name)
+    mod = sys.modules[name]
+    mod.CROP_TRAINING_CSV['Rice'] = table
+    mod.FEATURES_CSV = table
+runpy.run_path({runner!r}, run_name='__main__')
+"""
+
+
+@pytest.fixture
+def sandboxed_rice_table(tmp_path, monkeypatch):
+    """Give a forecast test its own Rice table instead of the live one.
+
+    WHY THIS EXISTS
+    The forecast tests sandboxed the forecast's OUTPUT (VERSIONS_DIR, LOG_DIR)
+    but read its INPUT -- the live data/processed/features.csv. So their outcome
+    depended on production data: a deliberate Rice import that narrowed the
+    table from 132 months to 36 left too little history for any forecast method
+    to qualify, and 28 of them failed with "exit code 5" while every line of
+    code was unchanged. Tests must never depend on production data.
+
+    WHAT IT COVERS, BOTH SIDES OF THE PROCESS BOUNDARY
+      * in this process: datasets.DATASETS['rice']['path'] (every fingerprint
+        check reads it) and analytics.CROP_TRAINING_CSV['Rice'] on BOTH loaded
+        aliases of analytics -- the app imports it as `analytics` and as
+        `src.analytics`, and each copy has its own dict and its own caches;
+      * in the forecast SUBPROCESS, which computes its paths afresh and cannot
+        see a monkeypatch: forecast_ops.RUNNER is pointed at a small wrapper that
+        repoints analytics and then runs the real runner, untouched. The runner
+        code under test is exactly the production code; only its input moves.
+
+    Test-side only. No production file changes to make this work.
+
+    Opt-in, not autouse: tests that genuinely want to profile the live data are
+    unaffected. The three forecast lifecycle files opt in with pytestmark.
+    """
+    import shutil as _shutil
+    from app import cache_invalidation as ci
+    from app import datasets as _ds
+    from app import forecast_ops as _ops
+
+    table = tmp_path / 'features.csv'
+    _shutil.copy2(FORECAST_RICE_FIXTURE, table)
+
+    monkeypatch.setitem(_ds.DATASETS['rice'], 'path', str(table))
+    for mod in ci._loaded(ci._ANALYTICS_ALIASES):
+        monkeypatch.setitem(mod.CROP_TRAINING_CSV, 'Rice', str(table))
+        monkeypatch.setattr(mod, 'FEATURES_CSV', str(table))
+
+    wrapper = tmp_path / 'run_forecast_task_sandboxed.py'
+    wrapper.write_text(_WRAPPER_SOURCE.format(
+        repo=str(REPO_ROOT), env=_RICE_TABLE_ENV,
+        runner=str(_REAL_FORECAST_RUNNER)), encoding='utf-8')
+    monkeypatch.setattr(_ops, 'RUNNER', str(wrapper))
+    monkeypatch.setenv(_RICE_TABLE_ENV, str(table))
+
+    # Records built from the live table must not survive into this test, and
+    # records built from the fixture must not survive out of it.
+    ci.clear_analytics_caches()
+    try:
+        yield table
+    finally:
+        ci.clear_analytics_caches()
+
+
 @pytest.fixture(autouse=True)
 def _sandbox_pipeline_lock(monkeypatch):
     """Point the cross-process pipeline lock at a per-test file, never the real

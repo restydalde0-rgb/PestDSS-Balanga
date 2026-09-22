@@ -55,14 +55,10 @@
        datasets.pipeline_stages(); the final stage carries the live dataset
        status string, which stays the backend contract (dataset_status() and the
        ML Management readiness card match on those exact words). -->
-  {% set stage_style = {
-       'done':    ('success',   'bi-check-circle-fill'),
-       'current': ('warning',   'bi-arrow-right-circle-fill'),
-       'failed':  ('danger',    'bi-x-circle-fill'),
-       'skipped': ('secondary', 'bi-dash-circle'),
-       'running': ('info',      'bi-hourglass-split'),
-       'pending': ('secondary', 'bi-circle')
-     } %}
+  {# stage_style and the pipeline macros live in _ds_pipeline.html, shared
+     with admin.datasets_pipeline_status so the first paint and every live
+     repaint render from one copy of the markup. #}
+  {% from "_ds_pipeline.html" import stage_style, pipe_stage, pipe_line, pipe_links %}
 
   {# One statement of why every Import button is disabled, so the reason is
      readable rather than hidden in a tooltip. #}
@@ -79,6 +75,9 @@
 
   <!-- Dataset cards — operational workspace. Detailed analysis lives on the
        read-only Dataset Intelligence page (linked per card). -->
+  <div id="dsPipelineRoot" hidden
+       data-running="{{ 1 if pipeline_running else 0 }}"
+       data-status-url="{{ url_for('admin.datasets_pipeline_status') }}"></div>
   <div class="row g-3 fade-rise-3">
     {% for d in datasets %}
     <div class="col-md-6">
@@ -99,6 +98,10 @@
             <span class="badge bg-danger-subtle text-danger border border-danger" data-i18n="ds-missing">file missing</span>
             {% endif %}
           </div>
+
+          {# One plain sentence: what the pipeline is doing with this crop
+             right now. Only crop datasets have one; weather feeds no model. #}
+          {% if d.pipeline %}{{ pipe_line(d.key, d.pipeline) }}{% endif %}
 
           {% if d.key == 'weather' %}
           <div class="mb-2">
@@ -129,18 +132,13 @@
               {% endif %}
             </div>
             <ol class="ds-pipe">
-              {% for st in d.stages %}
-              {% set pstyle = stage_style.get(st.state, ('secondary', 'bi-circle')) %}
-              <li class="ds-stage is-{{ st.state }}">
-                <i class="bi {{ pstyle[1] }} ds-stage-icon text-{{ pstyle[0] }}"></i>
-                <div class="ds-stage-body">
-                  {# The four fixed stage names translate; the final stage is the
-                     live status vocabulary and stays as the backend reports it. #}
-                  <div class="ds-stage-label"{% if st.key != 'ready' %} data-i18n="ds-stage-{{ st.key }}"{% endif %}>{{ st.label }}</div>
-                  {% if st.detail %}<div class="ds-stage-detail">{{ st.detail }}</div>{% endif %}
-                </div>
-              </li>
+              {% for st in d.stages %}{{ pipe_stage(st) }}
               {% endfor %}
+              {# The two stages Phase 3 added after the import: the readiness
+                 gate and the EDA snapshot. Same row shape, same connector, so
+                 the whole journey reads as one list. #}
+              {% if d.pipeline %}{% for st in d.pipeline.stages %}{{ pipe_stage(st, extra=True) }}
+              {% endfor %}{% endif %}
             </ol>
             {% if d.last_summary and d.summary_current is false %}
             <p class="ds-pipe-foot ds-pipe-stale mb-0" data-i18n="ds-pipe-stale">
@@ -191,26 +189,12 @@
           </div>
           {% endif %}
 
-          <!-- A training run the readiness gate refused. Reported on its own
-               terms for exactly the reason above: the dataset imported and
-               validated fine and is the live file. What failed is the separate
-               judgement that there is enough of it, in the right shape, to fit
-               a model — so the card says so here rather than in the status
-               badge. Shown on the card because the administrator who triggered
-               the run was most likely standing on this page when they did. -->
-          {% if d.training_blocked %}
-          <div class="alert alert-warning py-2 px-3 small mb-3" role="alert"
-               data-training-blocked="{{ d.key }}">
-            <i class="bi bi-slash-circle me-1"></i>
-            <strong data-i18n="ds-training-blocked">Training was not started</strong>
-            {% if d.training_blocked.at %}<span class="text-muted">· {{ d.training_blocked.at }}</span>{% endif %}
-            <div class="mt-1">{{ d.training_blocked.reason }}</div>
-            <div class="text-muted mt-1" data-i18n="ds-training-blocked-note">
-              The dataset itself was not changed and the deployed model is
-              unaffected. Fix the data and start the training run again.
-            </div>
-          </div>
-          {% endif %}
+          {# A refused training run is reported ONCE, by the pipeline status
+             line at the top of this card (_ds_pipeline.html). It used to be
+             reported a second time here, in a yellow box saying the same thing
+             in a different colour -- the status line superseded it, and it
+             carries this box's one sentence of its own ("the dataset itself was
+             not changed...") so nothing was lost by removing it. #}
 
           <!-- Single next-step call to action, shown only when one is due. -->
           {% if d.status == 'Ready to Retrain' %}
@@ -395,6 +379,7 @@
               <i class="bi bi-diagram-3 me-1"></i><span data-i18n="ds-next-prep">Data Preparation</span>
             </a>
           </div>
+          {% if d.pipeline %}{{ pipe_links(d.key, d.pipeline) }}{% endif %}
         </div>
       </div>
     </div>

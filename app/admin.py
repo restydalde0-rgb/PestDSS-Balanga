@@ -27,7 +27,8 @@ admin = Blueprint('admin', __name__, url_prefix='/admin')
 #: outcome, because an HTML login page or error page fed to JSON.parse throws in
 #: the poller once per second. str.startswith accepts a tuple, so adding a path
 #: here costs nothing.
-_JSON_POLL_PREFIXES = ('/admin/ml/status', '/admin/forecast/status')
+_JSON_POLL_PREFIXES = ('/admin/ml/status', '/admin/forecast/status',
+                       '/admin/datasets/pipeline-status')
 
 
 @admin.before_request
@@ -248,8 +249,9 @@ def datasets_page():
     #
     # The disabled button is a CONVENIENCE. The server-side refusal is the
     # guard, and it is tested as such.
-    from app import pipeline_lock
+    from app import pipeline_lock, pipeline_view
     lock_holder = pipeline_lock.status()
+    views = pipeline_view.all_views()
     # One-click-undo banner after a removal. Both values are validated before
     # they reach the template: an unknown key or a snapshot that is not a real
     # snapshot for that dataset renders no banner at all.
@@ -266,14 +268,14 @@ def datasets_page():
                        if removed_key else None),
         datasets=[dict(m, stages=ds.pipeline_stages(m),
                        summary_current=ds.summary_describes_current_file(m),
-                       # A training run the readiness gate refused. Attached
-                       # here like `stages` so no other consumer of the meta
-                       # dict changes shape; it is NOT the dataset's status,
-                       # for the same reason a rejected import is not (the
-                       # file in use is fine).
-                       training_blocked=ds.training_block_notice(m['key']),
+                       # The pipeline's journey for this crop -- status line,
+                       # the two Phase 3 stepper rows, conditional links. Built
+                       # by the SAME function the pipeline-status endpoint
+                       # returns, so the first paint and every JS repaint agree.
+                       pipeline=views['crops'].get(m['key']),
                        snapshots=snaps.get(m['key']))
                   for m in ds.all_meta()],
+        pipeline_running=views['running'],
         pipeline_busy=lock_holder,
         pipeline_busy_note=(pipeline_lock.describe(lock_holder)
                             if lock_holder else None))
@@ -288,6 +290,37 @@ def dataset_intelligence_page():
     path, no model, no dataset mutation — mirrors datasets_page()."""
     return render_template('admin_dataset_intelligence.html',
                            datasets=ds.all_meta())
+
+
+@admin.route('/datasets/pipeline-status')
+def datasets_pipeline_status():
+    """Read-only JSON: what the pipeline is doing for each crop.
+
+    Polled by admin_datasets.js ONLY while a pipeline holds the lock, and read
+    once more when it frees so each card settles into candidate-ready or
+    blocked. Writes nothing and logs nothing -- consistent with dataset_status.
+
+    Declared BEFORE /datasets/<key> so a reader need not know that Werkzeug
+    ranks a static segment above a converter; a test pins that it routes here.
+    """
+    from flask import get_template_attribute
+    from app import pipeline_view
+    payload = pipeline_view.all_views()
+    # The SAME Jinja macros the page used for its first paint, rendered here so
+    # admin_datasets.js swaps markup in rather than building its own. Two
+    # renderers of one card is how a first paint and a repaint start to
+    # disagree; this keeps it to one.
+    line = get_template_attribute('_ds_pipeline.html', 'pipe_line')
+    stage = get_template_attribute('_ds_pipeline.html', 'pipe_stage')
+    links = get_template_attribute('_ds_pipeline.html', 'pipe_links')
+    for key, view in payload['crops'].items():
+        view['html'] = {
+            'line': str(line(key, view)),
+            'stages': ''.join(str(stage(st, extra=True))
+                              for st in view['stages']),
+            'links': str(links(key, view)),
+        }
+    return jsonify(payload)
 
 
 @admin.route('/datasets/<key>')

@@ -122,7 +122,13 @@ def _target_checks(prefix, label, counts, n_rows, min_per_class):
         out.append(_check(
             f'{prefix}_per_class',
             f'{label}: at least {min_per_class} rows in every class', ok,
-            f'Smallest class "{worst}" has {worst_n} row(s); '
+            # An em dash, NOT a semicolon. assess() joins every failed check's
+            # detail with '; ' into the one reason string the dataset card
+            # persists and later splits back apart, so a detail may not contain
+            # that joiner itself. This message used to, which made the most
+            # common crop block split into a stray "7 needed" fragment shown as
+            # a reason of its own.
+            f'Smallest class "{worst}" has {worst_n} row(s) — '
             f'{min_per_class} needed' if not ok
             else f'Smallest class "{worst}" has {worst_n} rows'))
     else:

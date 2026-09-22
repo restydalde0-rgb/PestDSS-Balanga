@@ -531,7 +531,93 @@ function wireRecordTable() {
   });
 }
 
+// ── Pipeline status (cards page only) ───────────────────────────────────────
+// Its own function for the reason spelled out at the top of this file: which
+// page a handler belongs to must not depend on where it sits in a shared
+// callback.
+//
+// WHAT IT DOES, AND WHAT IT DELIBERATELY DOES NOT
+//  * Polls /admin/datasets/pipeline-status ONLY while a pipeline holds the lock
+//    (#dsPipelineRoot data-running="1"). An idle page makes no requests at all.
+//  * Swaps in markup the SERVER rendered from the same Jinja macros as the first
+//    paint. It builds no HTML of its own, so a repaint cannot drift from the
+//    page it repaints.
+//  * When the lock frees, reloads ONCE. That is the final read: every card
+//    settles into candidate-ready or blocked, and the Import buttons and the
+//    running banner Stage 4 disabled come back from the server's own render
+//    rather than from a second copy of their markup here.
+function wirePipelineStatus() {
+  const root = document.getElementById('dsPipelineRoot');
+  if (!root) return;                       // not the cards page
+
+  // "Show all N reasons" -- delegated, so it keeps working after a repaint
+  // replaces the button it was bound to.
+  document.addEventListener('click', (ev) => {
+    const btn = ev.target.closest('[data-pipe-more]');
+    if (!btn) return;
+    const list = document.querySelector(
+      `[data-pipe-reasons="${btn.dataset.pipeMore}"]`);
+    if (!list) return;
+    const open = list.classList.toggle('d-none') === false;
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    btn.textContent = open ? btn.dataset.less : btn.dataset.more;
+  });
+
+  if (root.dataset.running !== '1') return;   // idle: stay silent
+
+  const url = root.dataset.statusUrl;
+  const INTERVAL_MS = 5000;
+  let timer = null;
+
+  function swap(key, html) {
+    const line = document.querySelector(`[data-pipe-line="${key}"]`);
+    if (line && html.line) line.outerHTML = html.line;
+    const links = document.querySelector(`[data-pipe-links="${key}"]`);
+    if (links && html.links) links.outerHTML = html.links;
+    // Only the two Phase 3 rows are replaced; the five import rows are the
+    // server's record of the import itself and never change mid-run.
+    const card = document.querySelector(`[data-ds-card="${key}"]`);
+    const list = card && card.querySelector('.ds-pipe');
+    if (list && html.stages) {
+      list.querySelectorAll('[data-pipe-extra]').forEach((li) => li.remove());
+      list.insertAdjacentHTML('beforeend', html.stages);
+    }
+  }
+
+  function stop() { if (timer) { clearTimeout(timer); timer = null; } }
+
+  async function poll() {
+    let payload;
+    try {
+      const r = await fetch(url, { headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                                   credentials: 'same-origin' });
+      // 401/403 arrive as JSON (the route is in _JSON_POLL_PREFIXES). A lost
+      // session will not come back by asking again every five seconds.
+      if (r.status === 401 || r.status === 403) { stop(); return; }
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      payload = await r.json();
+    } catch (e) {
+      // A transient failure must not freeze the page on stale text forever,
+      // nor spin: try again on the normal schedule.
+      timer = setTimeout(poll, INTERVAL_MS);
+      return;
+    }
+    if (!payload.running) {                 // the lock freed: settle once
+      stop();
+      window.location.reload();
+      return;
+    }
+    Object.entries(payload.crops || {}).forEach(([key, view]) => {
+      if (view && view.html) swap(key, view.html);
+    });
+    timer = setTimeout(poll, INTERVAL_MS);
+  }
+
+  timer = setTimeout(poll, INTERVAL_MS);
+}
+
 document.addEventListener('DOMContentLoaded', () => {
   wireDatasetCards();
   wireRecordTable();
+  wirePipelineStatus();
 });

@@ -26,6 +26,11 @@ from src import analytics
 # the shared temporary database, so importing it costs nothing extra.
 from tests.test_analytics_scope import active_all  # noqa: F401
 
+# Their own frozen Rice table, never the live one: the forecast subprocess
+# reads its input from disk, and production data must not decide whether
+# these tests pass. See conftest.sandboxed_rice_table.
+pytestmark = pytest.mark.usefixtures('sandboxed_rice_table')
+
 API = '/api/analytics/crop-modules'
 HORIZONS = (12, 24, 36, 60)
 CROPS = ('Rice', 'Mango', 'Eggplant')
