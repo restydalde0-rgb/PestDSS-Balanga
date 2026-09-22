@@ -81,3 +81,30 @@ def test_guard_fails_the_session_when_a_new_versions_directory_appears():
     finally:
         shutil.rmtree(target, ignore_errors=True)
     assert not target.exists(), 'could not remove the probe directory %s' % target
+
+
+def test_guard_hashes_the_live_database():
+    """Phase 4 Stage 2 added predictions.db to the guard, when run recording
+    started writing database rows.
+
+    WHAT THIS PROVES, AND WHAT IT CANNOT
+    It proves the guard's hash map -- the exact function the session fixture
+    compares before and after -- contains the live database, keyed as the guard
+    reports it, with the file's real digest. It reads the live database; it
+    never writes it. The behavioural half (a changed live database fails the
+    session) is NOT exercised: the only way to show it would be to modify the
+    real predictions.db, which no test may do. It rests on the same
+    before/after comparison the directory probe above proves for models/.
+
+    The loaded conftest is taken from sys.modules, not imported: importing it
+    re-executes it (see tests/test_forecast_test_isolation.py).
+    """
+    import hashlib
+    cf = sys.modules.get('conftest')
+    assert cf is not None and pathlib.Path(cf.__file__).resolve() == (
+        REPO_ROOT / 'tests' / 'conftest.py'), 'the live conftest is not loaded'
+    live_db = REPO_ROOT / 'predictions.db'
+    assert live_db.is_file()
+    hashed = cf._hash_live_files()
+    assert 'predictions.db' in hashed, 'the guard does not hash the live database'
+    assert hashed['predictions.db'] == hashlib.sha256(live_db.read_bytes()).hexdigest()

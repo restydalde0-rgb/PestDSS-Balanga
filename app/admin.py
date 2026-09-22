@@ -1609,7 +1609,7 @@ def forecast_page():
 
 @admin.route('/forecast/<track>/data')
 def forecast_data(track):
-    """All 14 sections for one track (read-only — no audit write)."""
+    """All 15 sections for one track (read-only — no audit write)."""
     _forecast_track_or_404(track)
     from app import forecast_sections as fsec
     data = fsec.build(track)

@@ -27,14 +27,20 @@ ORDER = [
     ('candidates',  5,  'bi-sliders',           'Candidate Model Configuration'),
     ('backtest_cfg', 6, 'bi-arrow-repeat',      'Rolling Backtest Configuration'),
     ('console',     7,  'bi-terminal',          'Live Run Console'),
-    ('comparison',  8,  'bi-bar-chart-line',    'Candidate Comparison'),
-    ('diagnostics', 9,  'bi-activity',          'Forecast Diagnostics'),
-    ('champion',    10, 'bi-trophy',            'Recommended Champion'),
-    ('approval',    11, 'bi-shield-check',      'Approval and Activation'),
-    ('active',      12, 'bi-broadcast',         'Active Forecast Summary'),
-    ('history',     13, 'bi-clock-history',     'Version History and Restore'),
-    ('limitations', 14, 'bi-exclamation-triangle', 'Limitations'),
+    # Anchor is a stable link target (Dataset Management's "Why?" link, Phase 4
+    # Stage 4): /admin/forecast?track=<track>#fm-last_not_produced. Keep it.
+    ('last_not_produced', 8, 'bi-exclamation-octagon', 'Latest Run Not Produced'),
+    ('comparison',  9,  'bi-bar-chart-line',    'Candidate Comparison'),
+    ('diagnostics', 10, 'bi-activity',          'Forecast Diagnostics'),
+    ('champion',    11, 'bi-trophy',            'Recommended Champion'),
+    ('approval',    12, 'bi-shield-check',      'Approval and Activation'),
+    ('active',      13, 'bi-broadcast',         'Active Forecast Summary'),
+    ('history',     14, 'bi-clock-history',     'Version History and Restore'),
+    ('limitations', 15, 'bi-exclamation-triangle', 'Limitations'),
 ]
+
+#: Stable anchor of the "latest run that did not produce a forecast" section.
+LAST_NOT_PRODUCED_ANCHOR = 'last_not_produced'
 
 #: Sections open by default. Everything else starts collapsed (progressive
 #: disclosure) — advanced configuration and raw diagnostics stay out of the way.
@@ -251,6 +257,66 @@ def _s7_console(track, latest):
         'log_available': bool((latest or {}).get('run_log_path')),
         'note': ('The console streams the real run log. A run writes a new '
                  'version directory and never overwrites an existing one.'),
+    }
+
+
+#: Where a run that produced nothing stopped, in plain language.
+_STAGE_TEXT = {
+    'readiness':         'Stopped at the readiness check, before any backtest ran.',
+    'backtest_design':   'Stopped before backtesting: no feasible backtest design.',
+    'champion':          'The backtest ran, but no forecasting method qualified.',
+    'output_validation': 'A forecast was fitted, but its output failed validation.',
+    'crash':             'The forecast run crashed with an unexpected error.',
+    'app_side':          ('The forecast run finished, but the application could '
+                          'not verify or register its result.'),
+    'runner':            'The forecast runner stopped with an error.',
+    'launch':            'The forecast run could not be started.',
+}
+
+
+def _last_not_produced(track):
+    """Latest forecast run for this track that did NOT produce a forecast,
+    and why. Read-only: reads pipeline_runs, never forecast_versions."""
+    from app import pipeline_runs as pr
+    run = pr.latest(ops.DB_PATH, pr.SYSTEM_FORECAST, track,
+                    outcomes=(pr.OUTCOME_NOT_PRODUCED, pr.OUTCOME_FAILED))
+    if run is None:
+        return {'available': True, 'run': None,
+                'note': ('No forecast run for this track has ended without '
+                         'producing a forecast.')}
+    newest = pr.latest(ops.DB_PATH, pr.SYSTEM_FORECAST, track)
+    later_success = (newest if newest and newest['id'] > run['id']
+                     and newest['outcome'] == pr.OUTCOME_SUCCEEDED else None)
+    not_produced = run['outcome'] == pr.OUTCOME_NOT_PRODUCED
+    details = run.get('details') or {}
+    return {
+        'available': True,
+        'run': {
+            'id': run['id'],
+            'outcome': run['outcome'],
+            'outcome_label': 'Not produced' if not_produced else 'Failed',
+            'tone': 'warning' if not_produced else 'danger',
+            'stage': run.get('stage'),
+            'stage_text': _STAGE_TEXT.get(run.get('stage'),
+                                          'The run did not produce a forecast.'),
+            'reason': run.get('reason'),
+            'failed_checks': details.get('failed_checks') or [],
+            'excluded': details.get('excluded') or [],
+            'problems': details.get('problems') or [],
+            'exit_code': run.get('exit_code'),
+            'run_label': run.get('run_label'),
+            'trigger': run.get('run_trigger'),
+            'started_by': run.get('started_by'),
+            'started_at': run.get('started_at'),
+            'finished_at': run.get('finished_at'),
+        },
+        'later_success': ({'run_label': later_success.get('run_label'),
+                           'finished_at': later_success.get('finished_at')}
+                          if later_success else None),
+        'note': ('A run that does not produce a forecast leaves the active '
+                 'forecast exactly as it was. Not produced (amber) means the '
+                 'data could not support a forecast; Failed (red) means a '
+                 'genuine error.'),
     }
 
 
@@ -487,7 +553,7 @@ def _s14_limitations(track, latest, active):
 # ── Assembly ──────────────────────────────────────────────────────────────────
 
 def build(track):
-    """All 14 sections for one forecast track."""
+    """All 15 sections for one forecast track."""
     if not ops.valid_track(track):
         return None
     latest = _candidate_version(track)
@@ -503,6 +569,7 @@ def build(track):
         'candidates':   lambda: _s5_candidates(track, latest),
         'backtest_cfg': lambda: _s6_backtest_cfg(track, latest),
         'console':      lambda: _s7_console(track, latest),
+        'last_not_produced': lambda: _last_not_produced(track),
         'comparison':   lambda: _s8_comparison(track, latest),
         'diagnostics':  lambda: _s9_diagnostics(track, latest),
         'champion':     lambda: _s10_champion(track, latest),

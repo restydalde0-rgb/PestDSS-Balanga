@@ -2,7 +2,7 @@
  * forecast_dashboard.js — client renderer for Forecast Model Management.
  *
  * Fetches the read-only JSON produced by app/forecast_sections.py
- * (GET /admin/forecast/<track>/data) and draws the fourteen sections, plus the
+ * (GET /admin/forecast/<track>/data) and draws the fifteen sections, plus the
  * live run console driven by GET /admin/forecast/status.
  *
  * Pure presentation: every number comes from the backend. All mutations go
@@ -461,6 +461,45 @@
     setBadge('console', d.running ? 'Running' : 'Idle', d.running ? 'info' : 'secondary');
   }
 
+  function rLastNotProduced(d) {
+    var a = 'last_not_produced';
+    var b = bodyOf(a); b.innerHTML = '';
+    if (!d.available) { return unavailable(a, d.reason); }
+    if (!d.run) {
+      b.appendChild(el('div', 'alert alert-light border small mb-0',
+        '<i class="bi bi-check-circle me-2"></i>' + esc(d.note)));
+      setBadge(a, 'None', 'secondary');
+      return;
+    }
+    var r = d.run;
+    var html = '<strong>' + esc(r.outcome_label) + '</strong> — ' + esc(r.stage_text) +
+      '<div class="mt-2">' + esc(r.reason || '') + '</div>';
+    var items = [];
+    (r.failed_checks || []).forEach(function (c) {
+      items.push('<li><strong>' + esc(c.label) + ':</strong> ' + esc(c.detail) + '</li>');
+    });
+    (r.excluded || []).forEach(function (x) {
+      items.push('<li><strong>' + esc(x.label || x.key) + ':</strong> ' + esc(x.reason) + '</li>');
+    });
+    (r.problems || []).forEach(function (p) { items.push('<li>' + esc(p) + '</li>'); });
+    if (items.length) { html += '<ul class="mb-0 mt-2">' + items.join('') + '</ul>'; }
+    html += '<div class="text-muted mt-2">' + esc(r.run_label || '') +
+      ' · finished ' + esc(r.finished_at || '—') +
+      (r.started_by ? ' · started by ' + esc(r.started_by) : '') +
+      (r.trigger ? ' · ' + esc(r.trigger) : '') +
+      (r.exit_code !== null && r.exit_code !== undefined ? ' · exit code ' + esc(r.exit_code) : '') +
+      '</div>';
+    b.appendChild(el('div', 'alert alert-' + r.tone + ' small mb-2', html));
+    if (d.later_success) {
+      b.appendChild(el('div', 'alert alert-light border small mb-2',
+        '<i class="bi bi-info-circle me-2"></i>A later run (' +
+        esc(d.later_success.run_label) + ', finished ' +
+        esc(d.later_success.finished_at) + ') did produce a forecast.'));
+    }
+    b.appendChild(note(d.note));
+    setBadge(a, r.outcome_label, r.tone);
+  }
+
   function rComparison(d) {
     var b = bodyOf('comparison'); b.innerHTML = '';
     if (!d.available) { return unavailable('comparison', d.reason); }
@@ -825,7 +864,8 @@
   var RENDERERS = {
     dataset: rDataset, series: rSeries, readiness: rReadiness,
     composition: rComposition, candidates: rCandidates,
-    backtest_cfg: rBacktestCfg, console: rConsole, comparison: rComparison,
+    backtest_cfg: rBacktestCfg, console: rConsole,
+    last_not_produced: rLastNotProduced, comparison: rComparison,
     diagnostics: rDiagnostics, champion: rChampion, approval: rApproval,
     active: rActive, history: rHistory, limitations: rLimitations
   };
@@ -862,6 +902,7 @@
         render(payload);
         document.getElementById('fmLoading').classList.add('d-none');
         document.getElementById('fmSections').classList.remove('d-none');
+        scrollToHashOnce();
       })
       .catch(function (e) {
         document.getElementById('fmLoading').classList.add('d-none');
@@ -869,6 +910,27 @@
         err.textContent = 'Could not load forecast analysis: ' + e.message;
         err.classList.remove('d-none');
       });
+  }
+
+  // Sections render after the page loads, so the browser's own jump to a
+  // #fm-<anchor> fragment finds nothing. Honour it once, after the first
+  // render, and open the section if it starts collapsed. This is what makes
+  // links such as ?track=forecast_rice#fm-last_not_produced work.
+  var hashHandled = false;
+  function scrollToHashOnce() {
+    if (hashHandled) { return; }
+    hashHandled = true;
+    var h = location.hash || '';
+    if (h.indexOf('#fm-') !== 0) { return; }
+    var target = document.getElementById(h.slice(1));
+    if (!target) { return; }
+    var body = target.querySelector('.collapse');
+    if (body && !body.classList.contains('show') && window.bootstrap) {
+      window.bootstrap.Collapse.getOrCreateInstance(body, { toggle: false }).show();
+    }
+    setTimeout(function () {
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 50);
   }
 
   /* ── Live run console polling ──────────────────────────────────────────── */

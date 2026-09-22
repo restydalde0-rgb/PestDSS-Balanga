@@ -275,6 +275,12 @@ def _init_db():
     conn.execute("CREATE INDEX IF NOT EXISTS ix_forecast_track_created "
                  "ON forecast_versions(track, created_at DESC)")
 
+    # One row per classifier-training and forecast run, success or failure.
+    # Separate from both registries on purpose, and like forecast_versions it
+    # has no CHECK constraints -- see app/pipeline_runs.py.
+    from app import pipeline_runs
+    pipeline_runs.ensure_table(conn)
+
     # Idempotent seed: guarantee at least one active administrator exists so
     # the system can never lock itself out (also self-heals a restored backup
     # that predates authentication).

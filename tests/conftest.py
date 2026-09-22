@@ -238,8 +238,17 @@ def _sandbox_pipeline_lock(monkeypatch):
 # trees every module builds under models/versions/.
 #
 # Cost: about 1.7s per pass, 3.3s per session, for ~580MB.
+#
+# The live predictions.db is hashed too (Phase 4 Stage 2, when run recording
+# started writing database rows). PESTDSS_DB_PATH and pytest_sessionstart keep
+# the suite on a throw-away database; this is the independent check that they
+# did. Caveat: a live Flask app writing to the real database WHILE the suite
+# runs fails the session too -- a false alarm, but a loud one, by design.
 
 _LIVE_ROOTS = ('data/processed', 'data/raw', 'models')
+
+#: Single live files outside _LIVE_ROOTS.
+_LIVE_FILES = ('predictions.db',)
 
 #: Directory-name prefixes the suite owns and may freely create and delete.
 _LIVE_SKIP_PREFIXES = ('_pytest_', '_sandbox_')
@@ -249,6 +258,20 @@ def _hash_live_files():
     """{path: sha256} for every live file, skipping test-owned directories."""
     import hashlib
     out = {}
+
+    def _digest(path):
+        digest = hashlib.sha256()
+        with open(path, 'rb') as f:
+            for chunk in iter(lambda: f.read(1 << 20), b''):
+                digest.update(chunk)
+        return digest.hexdigest()
+
+    for name in _LIVE_FILES:
+        path = REPO_ROOT / name
+        try:
+            out[name] = _digest(path)
+        except OSError:
+            continue                    # absent: reported as created/removed
     for root in _LIVE_ROOTS:
         base = REPO_ROOT / root
         if not base.is_dir():
@@ -258,14 +281,10 @@ def _hash_live_files():
                            if not d.startswith(_LIVE_SKIP_PREFIXES)]
             for name in filenames:
                 path = os.path.join(dirpath, name)
-                digest = hashlib.sha256()
                 try:
-                    with open(path, 'rb') as f:
-                        for chunk in iter(lambda: f.read(1 << 20), b''):
-                            digest.update(chunk)
+                    out[os.path.relpath(path, REPO_ROOT)] = _digest(path)
                 except OSError:
                     continue            # vanished mid-walk: reported as removed
-                out[os.path.relpath(path, REPO_ROOT)] = digest.hexdigest()
     return out
 
 

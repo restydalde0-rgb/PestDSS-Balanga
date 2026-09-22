@@ -439,7 +439,7 @@ def start_backtest(track, username, cfg=None, composition='all',
 
 def _run(track, label, out_dir, log_path, args, username, composition, cfg):
     """Background worker: run the subprocess, verify, then register the version."""
-    status, detail, version_id = 'Success', '', None
+    status, detail, version_id, rc = 'Success', '', None, None
     try:
         with open(log_path, 'w', encoding='utf-8') as logf:
             proc = subprocess.Popen(args, cwd=BASE_DIR, stdout=logf,
@@ -481,6 +481,14 @@ def _run(track, label, out_dir, log_path, args, username, composition, cfg):
         log_action('Forecast Backtest Finish', target=label, status='Success',
                    details=detail[:900], username=username)
 
+    # The durable record, success or failure -- pipeline_runs, never
+    # forecast_versions (see app/pipeline_runs.py). A failure's reason is read
+    # from the file the runner stopped at, not reduced to its exit code.
+    # record_forecast_run_safely never raises: bookkeeping cannot strand the
+    # job slot below.
+    _record_run(track, label, out_dir, log_path, username, status, detail,
+                version_id, rc)
+
     with _lock:
         _job.update({
             'running': False, 'phase': None,
@@ -493,6 +501,16 @@ def _run(track, label, out_dir, log_path, args, username, composition, cfg):
                                     if _job.get('started_ts') else None),
             },
         })
+
+
+def _record_run(track, label, out_dir, log_path, username, status, detail,
+                version_id, rc):
+    from app import pipeline_runs as pr
+    pr.record_forecast_run_safely(
+        DB_PATH, track=track, label=label, run_dir=out_dir, log_path=log_path,
+        username=username, failed=(status == 'Failed'), detail=detail,
+        version_id=version_id, rc=rc, started_at=_job.get('started_at'),
+        started_ts=_job.get('started_ts'))
 
 
 def _verify_run_outputs(out_dir):

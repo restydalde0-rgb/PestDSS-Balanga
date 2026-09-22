@@ -1351,7 +1351,8 @@ def start_task(task, username, candidate=True, lock_token=None):
                     started_ts=start_ts, phase='running',
                     started_by=username)
     try:
-        return _launch(task, username, python, start_ts, lock_token)
+        return _launch(task, username, python, start_ts, lock_token,
+                       upload_triggered=borrowed)
     except BaseException:
         # Anything that fails before the worker thread owns the lock must give
         # it back, or every write in the app is refused until it goes stale. A
@@ -1365,8 +1366,13 @@ def start_task(task, username, candidate=True, lock_token=None):
         raise
 
 
-def _launch(task, username, python, start_ts, lock_token):
-    """The body of start_task after the job slot and lock are claimed."""
+def _launch(task, username, python, start_ts, lock_token,
+            upload_triggered=False):
+    """The body of start_task after the job slot and lock are claimed.
+
+    `upload_triggered` is True when a dataset import handed its own lock over
+    (start_task's `lock_token`), which is exactly the upload-triggered path.
+    """
 
     os.makedirs(ML_LOG_DIR, exist_ok=True)
     stamp = datetime.now().strftime('%Y%m%d_%H%M%S')
@@ -1416,6 +1422,28 @@ def _launch(task, username, python, start_ts, lock_token):
 
     log_action(f'ML Task Start: {TASKS[task]["label"]}', target=task,
                username=username)
+    started_label = datetime.now().strftime('%b %d, %Y %I:%M %p')
+
+    def _record(outcome, stage, reason, version_label=None, rc=None,
+                details=None):
+        """One pipeline_runs row for a TRAINING run (Evaluate and EDA are
+        maintenance tasks, not pipeline runs, and are not recorded).
+        record_safely never raises, so this cannot strand the job slot."""
+        if not track:
+            return
+        from app import pipeline_runs as pr
+        pr.record_safely(
+            DB_PATH, system=pr.SYSTEM_CLASSIFIER, track=track, task=task,
+            trigger=(pr.TRIGGER_UPLOAD if upload_triggered
+                     else pr.TRIGGER_MANUAL),
+            outcome=outcome, stage=stage, reason=reason, details=details,
+            exit_code=rc, run_label=cand_label, version_ref=version_label,
+            # Only a staged candidate keeps its folder; every other outcome
+            # discards it, so pointing at it would name a folder that is gone.
+            run_dir=cand_dir if outcome == 'succeeded' else None,
+            log_path=log_path, started_by=username,
+            started_at=started_label,
+            elapsed_seconds=round(time.time() - start_ts, 1))
 
     def _run():
         try:
@@ -1433,6 +1461,7 @@ def _launch(task, username, python, start_ts, lock_token):
                            username=username)
             except Exception:                                  # noqa: BLE001
                 pass
+            _record('failed', 'crash', detail)
             with _lock:
                 if _job['running'] and _job['task'] == task:
                     _job.update(running=False, task=None, label=None,
@@ -1490,6 +1519,14 @@ def _launch(task, username, python, start_ts, lock_token):
         log_action(f'ML Task Finish: {TASKS[task]["label"]}', target=task,
                    status=STATUS_BLOCKED, details=detail[:900],
                    username=username)
+        _record('blocked', 'readiness', detail,
+                details=({'readiness_status': (report or {}).get('status'),
+                          'failed_checks': [
+                              {'key': c.get('key'), 'label': c.get('label'),
+                               'detail': c.get('detail')}
+                              for c in (report or {}).get('checks') or []
+                              if c.get('blocking') and not c.get('ok')]}
+                         if report else None))
         # Surfaced on the dataset card too, so the reason is visible without
         # opening the ML console -- the administrator who triggered this was
         # most likely on Dataset Management when they did.
@@ -1592,6 +1629,7 @@ def _launch(task, username, python, start_ts, lock_token):
 
     def _run_body():
         status, detail, rc, verified = 'Success', '', None, {}
+        stage = None
         readiness_holder = {}
 
         # The gate writes the first lines of the log itself, so the console can
@@ -1622,9 +1660,10 @@ def _launch(task, username, python, start_ts, lock_token):
                             pipeline_lock.heartbeat(lock_token)
             if rc != 0:
                 status = 'Failed'
+                stage = 'training'
                 detail = f'exit code {rc} — see log {os.path.basename(log_path)}'
         except OSError as exc:
-            status, detail = 'Failed', str(exc)
+            status, detail, stage = 'Failed', str(exc), 'launch'
 
         # Success is only reported after the expected outputs are confirmed
         # to exist and to have been rewritten by this very run.
@@ -1638,6 +1677,7 @@ def _launch(task, username, python, start_ts, lock_token):
                 ok, problem, verified = _verify_outputs(task, start_ts)
             if not ok:
                 status = 'Failed'
+                stage = 'verification'
                 detail = f'output verification failed: {problem}'
 
         version_label = None
@@ -1660,6 +1700,7 @@ def _launch(task, username, python, start_ts, lock_token):
                     # it and nothing can approve it. Discard it rather than leave
                     # an orphan directory that looks like a real version.
                     status = 'Failed'
+                    stage = 'registration'
                     detail = f'trained OK but the candidate could not be recorded: {exc}'
                     _discard_candidate(cand_dir)
             else:
@@ -1673,6 +1714,8 @@ def _launch(task, username, python, start_ts, lock_token):
         _clear_prediction_caches()
         log_action(f'ML Task Finish: {TASKS[task]["label"]}', target=task,
                    status=status, details=detail, username=username)
+        _record('succeeded' if status == 'Success' else 'failed', stage,
+                detail, version_label=version_label, rc=rc)
         with _lock:
             _job.update(running=False, task=None, label=None,
                         started_at=None, started_ts=None, phase=None,
