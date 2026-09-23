@@ -1727,6 +1727,10 @@ def dashboard():
     monthly_data, pest_data, sev_data, recent, total_count = _load_db_chart_data(
         barangay_filter, crop_filter
     )
+    # What this render describes, for the live poller to compare itself against.
+    # The newest id, not a timestamp: it is what the poller can read cheaply,
+    # and the count beside it catches a row being deleted as well as added.
+    latest_prediction_id = recent[0]['id'] if recent else 0
 
     # No fallback. When the filtered prediction count is zero these stay empty
     # and the page says so. Substituting the Rice training table here used to
@@ -1811,6 +1815,7 @@ def dashboard():
         barangay_scope=barangay_scope,    # panels: only what the filter covers
         crop_types=CROP_TYPES,
         total_count=total_count,
+        latest_prediction_id=latest_prediction_id,
         pagasa_chart_data=json.dumps(pagasa_chart_data),
         outbreak_summary=outbreak_summary,
         barangay_risk=barangay_risk,
@@ -2054,6 +2059,37 @@ def api_weather():
     if payload.get('ok'):
         payload['barangay'] = request.args.get('barangay') or None
     return jsonify(payload)
+
+
+@main.route('/api/dashboard-status')
+def api_dashboard_status():
+    """How many predictions the ACTIVE dashboard filter covers, and which is
+    newest. Read-only, tiny, and polled by the page.
+
+    WHY THIS RATHER THAN A FULL DATA ENDPOINT
+    The dashboard renders far more than its three charts: insight tiles, the
+    severity KPIs, a recommendation, the Barangay Risk Overview and the recent
+    table, all derived in Jinja. Shipping those as JSON would mean a second
+    renderer for the same facts in JavaScript, which is what this project
+    avoids everywhere else (see templates/_ds_pipeline.html). So the page asks
+    one question -- "has anything changed for MY filter?" -- and reloads itself
+    when the answer is yes. One renderer, and nothing on the page can be fresh
+    while the rest of it is stale.
+
+    The filter is honoured here exactly as the page honours it, through the
+    same _dashboard_filter_sql builder: a poll that counted every crop would
+    reload a Rice-filtered page because a Mango prediction was saved.
+    """
+    where, params = _dashboard_filter_sql(request.args.get('barangay', 'All'),
+                                          request.args.get('crop', 'All'))
+    conn = get_db()
+    try:
+        row = conn.execute(
+            f'SELECT COUNT(*) AS cnt, COALESCE(MAX(id), 0) AS latest '
+            f'FROM predictions {where}', params).fetchone()
+    finally:
+        conn.close()
+    return jsonify({'ok': True, 'count': row['cnt'], 'latest_id': row['latest']})
 
 
 @main.route('/api/predict', methods=['POST'])

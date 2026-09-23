@@ -17,7 +17,11 @@
   <!-- ── Barangay / Crop Filter ── -->
   <div class="card border-0 shadow-sm mb-4">
     <div class="card-body py-3">
-      <form method="GET" action="{{ url_for('main.dashboard') }}" class="row g-2 align-items-end">
+      <form method="GET" action="{{ url_for('main.dashboard') }}" class="row g-2 align-items-end"
+            id="dashFilterForm"
+            data-status-url="{{ url_for('main.api_dashboard_status') }}"
+            data-count="{{ total_count }}"
+            data-latest-id="{{ latest_prediction_id }}">
         <div class="col-12 col-sm-auto filter-form-col">
           <label class="form-label fw-semibold small mb-1" data-i18n="dash-label-barangay">
             <i class="bi bi-geo-alt-fill text-danger me-1"></i>Barangay
@@ -41,9 +45,15 @@
           </select>
         </div>
         <div class="col-12 col-sm-auto filter-form-col">
+          {# The button stays for people without JavaScript; with it, changing
+             a dropdown applies the filter on its own (dashboard_live.js). #}
           <button type="submit" class="btn btn-success btn-sm px-4" data-i18n="dash-filter-label">
             <i class="bi bi-funnel me-1"></i>Apply Filter
           </button>
+          {# Live-update state: hidden until the poller has something to say, so
+             an idle page shows no chrome people learn to scroll past. #}
+          <span class="ms-2 small text-muted d-none" id="dashLiveState"
+                role="status" aria-live="polite"></span>
           {% if barangay_filter != 'All' or crop_filter != 'All' %}
           <a href="{{ url_for('main.dashboard') }}" class="btn btn-outline-secondary btn-sm ms-1" data-i18n="dash-filter-clear">
             <i class="bi bi-x-circle me-1"></i>Clear
@@ -964,4 +974,7 @@ if (pestData.labels && pestData.labels.length > 0) {
   }
 })();
 </script>
+{# Keeps the page current without anyone pressing anything: applies the filter
+   on change, and reloads only when THIS filter's data has actually changed. #}
+<script src="{{ url_for('static', filename='js/dashboard_live.js') }}" defer></script>
 {% endblock %}
