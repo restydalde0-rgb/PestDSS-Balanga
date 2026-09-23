@@ -572,6 +572,10 @@ function wirePipelineStatus() {
   function swap(key, html) {
     const line = document.querySelector(`[data-pipe-line="${key}"]`);
     if (line && html.line) line.outerHTML = html.line;
+    // The outcome strip: what each system last produced. Server-rendered from
+    // the same macro as the first paint, like everything else swapped here.
+    const outcomes = document.querySelector(`[data-pipe-outcomes="${key}"]`);
+    if (outcomes && html.outcomes) outcomes.outerHTML = html.outcomes;
     const links = document.querySelector(`[data-pipe-links="${key}"]`);
     if (links && html.links) links.outerHTML = html.links;
     // Only the two Phase 3 rows are replaced; the five import rows are the

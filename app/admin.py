@@ -313,9 +313,11 @@ def datasets_pipeline_status():
     line = get_template_attribute('_ds_pipeline.html', 'pipe_line')
     stage = get_template_attribute('_ds_pipeline.html', 'pipe_stage')
     links = get_template_attribute('_ds_pipeline.html', 'pipe_links')
+    outcomes = get_template_attribute('_ds_pipeline.html', 'pipe_outcomes')
     for key, view in payload['crops'].items():
         view['html'] = {
             'line': str(line(key, view)),
+            'outcomes': str(outcomes(key, view)),
             'stages': ''.join(str(stage(st, extra=True))
                               for st in view['stages']),
             'links': str(links(key, view)),

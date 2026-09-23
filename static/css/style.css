@@ -1236,6 +1236,38 @@ summary:focus-visible,
 }
 .ds-pipe-foot code { font-size: var(--fs-xs); color: var(--text-muted); }
 
+/* ---- Outcome strip: one row per system (Phase 4 Stage 4) ----
+   Compact and stacked, directly under the card's status line: the line says
+   what is happening now, these two rows say how each system's last run ended.
+   Tinted by tone rather than boxed, so two rows read as one quiet strip and
+   never compete with the alert above them. */
+.ds-outcomes { display: flex; flex-direction: column; gap: var(--space-1); }
+.ds-outcome {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2);
+  font-size: var(--fs-xs); line-height: 1.4;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  border-left: 3px solid var(--border);
+  background: var(--surface-sunken);
+}
+.ds-outcome-icon { font-size: 0.8rem; align-self: center; }
+.ds-outcome-label {
+  font-weight: var(--fw-semibold); color: var(--text);
+  min-width: 4.5rem;
+}
+.ds-outcome-text { color: var(--text-muted); min-width: 0; flex: 1 1 12rem; }
+.ds-outcome-when { font-size: var(--fs-xs); white-space: nowrap; }
+.ds-outcome-why { font-weight: var(--fw-medium); text-decoration: none; }
+.ds-outcome-why:hover { text-decoration: underline; }
+.ds-outcome-reasons { flex: 1 0 100%; color: var(--text-muted); }
+.ds-outcome-success { border-left-color: var(--success-fg); }
+.ds-outcome-warning { border-left-color: var(--warning-fg); background: var(--warning-bg); }
+.ds-outcome-warning .ds-outcome-text { color: var(--warning-fg); }
+.ds-outcome-danger  { border-left-color: var(--danger-fg); background: var(--danger-bg); }
+.ds-outcome-danger .ds-outcome-text { color: var(--danger-fg); }
+.ds-outcome-info    { border-left-color: var(--info-fg); }
+.ds-stage.is-notproduced .ds-stage-label { color: #8a6d0b; }
+
 /* ---- Restore from backup (dataset card) ---- */
 .ds-restore-empty {
   border: 1px dashed var(--border); border-radius: var(--radius-md);

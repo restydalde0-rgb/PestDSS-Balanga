@@ -35,6 +35,7 @@ worker. Everything here agrees with that button by construction.
 """
 from app import datasets as ds
 from app import mlops, model_restore, pipeline_lock
+from app import pipeline_runs as pr
 
 # ── States, tones, icons ──────────────────────────────────────────────────────
 #
@@ -75,6 +76,150 @@ BLOCKED_NOTE = ('The dataset itself was not changed and the deployed model is '
 IN_PROGRESS_DETAIL = 'part of the current training run'
 
 
+# ── The outcome strip (Phase 4 Stage 4) ───────────────────────────────────────
+#
+# One row per system, stacked: what the CLASSIFIER did, and what the FORECAST
+# did. Both read app/pipeline_runs.py, which Stage 2 made the durable record of
+# every run -- so a forecast that produced nothing is visible here instead of
+# only inside a run folder nothing points at.
+#
+# THREE TONES, AND WHY "NOT PRODUCED" IS NOT RED
+# A forecast that could not be produced is a statement about the DATA, not a
+# fault: Rice's current table triggers it on every upload. Red for both would
+# teach people that red on this card means nothing. So: green for a package
+# that is ready to review, amber for "no forecast was produced", red for a
+# blocked or failed run.
+
+OUTCOME_TONE = {
+    pr.OUTCOME_SUCCEEDED:    'success',
+    pr.OUTCOME_NOT_PRODUCED: 'warning',
+    pr.OUTCOME_BLOCKED:      'danger',
+    pr.OUTCOME_FAILED:       'danger',
+}
+OUTCOME_ICON = {
+    pr.OUTCOME_SUCCEEDED:    'bi-check-circle-fill',
+    pr.OUTCOME_NOT_PRODUCED: 'bi-exclamation-triangle-fill',
+    pr.OUTCOME_BLOCKED:      'bi-x-circle-fill',
+    pr.OUTCOME_FAILED:       'bi-x-circle-fill',
+}
+
+#: The stepper state each outcome maps to, for the two rows added below.
+OUTCOME_STAGE_STATE = {
+    pr.OUTCOME_SUCCEEDED:    'done',
+    pr.OUTCOME_NOT_PRODUCED: 'notproduced',
+    pr.OUTCOME_BLOCKED:      'failed',
+    pr.OUTCOME_FAILED:       'failed',
+}
+
+SYSTEM_LABEL = {pr.SYSTEM_CLASSIFIER: 'Classifier', pr.SYSTEM_FORECAST: 'Forecast'}
+
+#: Shown instead of a row's outcome while this crop's pipeline is running.
+RUNNING_TEXT = {
+    pr.SYSTEM_CLASSIFIER: 'Training now — the result is staged for review.',
+    pr.SYSTEM_FORECAST: 'Runs after the classifier, in the same pipeline run.',
+}
+
+#: No row at all yet. Not an error, and deliberately not "ready": nothing has
+#: run, so there is nothing to report.
+NEVER_RUN_TEXT = {
+    pr.SYSTEM_CLASSIFIER: 'No training run recorded yet.',
+    pr.SYSTEM_FORECAST: 'No forecast run recorded yet.',
+}
+
+#: The forecast track for a classifier track. Forecast rows are keyed by it.
+FORECAST_TRACK = 'forecast_%s'
+
+
+def forecast_track(track):
+    return FORECAST_TRACK % track
+
+
+def _latest_run(system, track):
+    """The newest pipeline_runs row for one system, or None.
+
+    Each system is read through the module that WRITES it, so a test that
+    sandboxes one engine's database sees its own rows here too.
+    """
+    from app import forecast_ops as fops
+    db = mlops.DB_PATH if system == pr.SYSTEM_CLASSIFIER else fops.DB_PATH
+    try:
+        return pr.latest(db, system, track)
+    except Exception:                                           # noqa: BLE001
+        return None
+
+
+def _outcome_row(system, track, run, running):
+    """One row of the outcome strip: {system, label, tone, icon, text, ...}."""
+    row = {'system': system, 'label': SYSTEM_LABEL[system], 'track': track,
+           'why': [], 'link': None, 'at': None, 'trigger': None}
+    if running:
+        row.update(state='running', tone='info', icon='bi-hourglass-split',
+                   text=RUNNING_TEXT[system])
+        return row
+    if not run:
+        row.update(state='none', tone='secondary', icon='bi-circle',
+                   text=NEVER_RUN_TEXT[system])
+        return row
+
+    outcome = run.get('outcome')
+    reason = (run.get('reason') or '').strip()
+    details = run.get('details') or {}
+    row.update(state=outcome,
+               tone=OUTCOME_TONE.get(outcome, 'secondary'),
+               icon=OUTCOME_ICON.get(outcome, 'bi-circle'),
+               at=run.get('finished_at'),
+               trigger=run.get('run_trigger'))
+
+    if system == pr.SYSTEM_CLASSIFIER:
+        if outcome == pr.OUTCOME_SUCCEEDED:
+            ref = run.get('version_ref')
+            row['text'] = ('Candidate %s is ready for review.' % ref if ref
+                           else 'A candidate is ready for review.')
+        elif outcome == pr.OUTCOME_BLOCKED:
+            row['text'] = 'Training was blocked by the readiness gate.'
+            # Every failed check, behind the row's own Why? toggle. The gate
+            # records them individually, so they are listed rather than
+            # re-split out of one sentence.
+            row['why'] = [c.get('detail') or c.get('label')
+                          for c in details.get('failed_checks') or []] or (
+                              [reason] if reason else [])
+        else:
+            row['text'] = 'The training run failed.'
+            row['why'] = [reason] if reason else []
+    else:
+        if outcome == pr.OUTCOME_SUCCEEDED:
+            row['text'] = 'A forecast draft is ready for review.'
+        elif outcome == pr.OUTCOME_NOT_PRODUCED:
+            row['text'] = 'No forecast was produced from this data.'
+        else:
+            row['text'] = 'The forecast run failed.'
+        if outcome != pr.OUTCOME_SUCCEEDED:
+            # Out to the panel Stage 2 built, which shows the full reason.
+            # The anchor is the stable link target that section reserves.
+            row['link'] = {
+                'label': 'Why?',
+                'href': '/admin/forecast?track=%s#fm-last_not_produced' % track,
+            }
+    return row
+
+
+def outcomes(track, running=False):
+    """The outcome strip for one crop: the classifier row, then the forecast.
+
+    Each row is the NEWEST run of that system, read independently. They are not
+    forced to come from one upload: if the last forecast was started by hand
+    from Forecast Model Management, saying otherwise would be a lie, so the row
+    carries its own trigger and time and the template shows them.
+    """
+    ftrack = forecast_track(track)
+    return [
+        _outcome_row(pr.SYSTEM_CLASSIFIER, track,
+                     _latest_run(pr.SYSTEM_CLASSIFIER, track), running),
+        _outcome_row(pr.SYSTEM_FORECAST, ftrack,
+                     _latest_run(pr.SYSTEM_FORECAST, ftrack), running),
+    ]
+
+
 def split_reason(reason):
     """A persisted refusal reason, back as its individual failed checks.
 
@@ -112,6 +257,27 @@ def _newest_candidate(track):
     readiness = mlops.read_readiness(vdir) or None
     has_eda = bool(mlops.read_eda_snapshot(vdir))
     return row, readiness, has_eda, len(pending)
+
+
+def _outcome_stages(rows):
+    """Phase 4 Stage 4: one stepper row per system, after the Phase 3 rows.
+
+    The same {key, label, state, detail} shape as every other row, and the
+    same facts as the outcome strip above it -- both are built from the same
+    pipeline_runs rows, so the strip and the stepper cannot disagree.
+    """
+    out = []
+    for row in rows:
+        if row['state'] == 'running':
+            state, detail = 'running', IN_PROGRESS_DETAIL
+        elif row['state'] == 'none':
+            state, detail = 'pending', 'runs automatically after an import'
+        else:
+            state = OUTCOME_STAGE_STATE.get(row['state'], 'skipped')
+            detail = row['text']
+        out.append({'key': row['system'], 'label': row['label'],
+                    'state': state, 'detail': detail})
+    return out
 
 
 def _stages(state, holder, notice_parts, readiness, has_eda, has_candidate):
@@ -256,13 +422,16 @@ def crop_view(key, holder=None):
                       'icon': 'bi-check2-square',
                       'href': '/admin/ml#pendingCard'})
 
+    outcome_rows = outcomes(track, running=state == LINE_RUNNING)
     return {
         'key': key,
         'track': track,
         'running': state == LINE_RUNNING,
         'line': line,
-        'stages': _stages(state, holder, notice_parts, readiness, has_eda,
-                          bool(cand)),
+        'outcomes': outcome_rows,
+        'stages': (_stages(state, holder, notice_parts, readiness, has_eda,
+                           bool(cand))
+                   + _outcome_stages(outcome_rows)),
         'links': links,
     }
 

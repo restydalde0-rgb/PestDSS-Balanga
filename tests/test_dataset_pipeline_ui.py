@@ -259,13 +259,25 @@ def test_a_class_name_containing_the_joiner_degrades_readably(box):
     assert line['more'], 'the rest of the reason must still be reachable'
 
 
+def _phase3_states(view):
+    """The two rows Phase 3 added, by key.
+
+    Keyed rather than positional: Phase 4 Stage 4 appends a Classifier and a
+    Forecast row to the same list, and these tests are about the readiness
+    gate and the EDA snapshot only. The new rows have their own tests in
+    tests/test_dataset_outcome_strip_phase4_stage4.py.
+    """
+    by_key = {s['key']: s['state'] for s in view['stages']}
+    return [by_key['readiness'], by_key['eda']]
+
+
 # ═══════════════════════════════════════ 2. the status line, by state
 
 def test_an_idle_card_has_no_line_and_no_links(box):
     view = pipeline_view.crop_view('mango')
     assert view['line'] is None
     assert view['links'] == []
-    assert [s['state'] for s in view['stages']] == ['pending', 'pending']
+    assert _phase3_states(view) == ['pending', 'pending']
 
 
 def test_weather_has_no_pipeline_view(box):
@@ -287,9 +299,9 @@ def test_both_new_stepper_rows_show_one_honest_span_while_training(box):
     """The lock says 'training' without distinguishing the gate from the
     snapshot from the fit, so neither row claims a precise phase."""
     token = pipeline_lock.acquire('train', crop='mango', owner='admin')
-    stages = pipeline_view.crop_view('mango',
-                                     holder=pipeline_lock.status())['stages']
-    assert [s['state'] for s in stages] == ['running', 'running']
+    view = pipeline_view.crop_view('mango', holder=pipeline_lock.status())
+    stages = [s for s in view['stages'] if s['key'] in ('readiness', 'eda')]
+    assert _phase3_states(view) == ['running', 'running']
     assert all(s['detail'] == pipeline_view.IN_PROGRESS_DETAIL for s in stages)
     pipeline_lock.release(token)
 
@@ -298,7 +310,7 @@ def test_the_import_phase_reads_as_importing(box):
     token = pipeline_lock.acquire('import', crop='mango', owner='admin')
     view = pipeline_view.crop_view('mango', holder=pipeline_lock.status())
     assert view['line']['text'].startswith('Importing the Mango')
-    assert [s['state'] for s in view['stages']] == ['pending', 'pending']
+    assert _phase3_states(view) == ['pending', 'pending']
     assert view['links'] == [], 'nothing to watch until training starts'
     pipeline_lock.release(token)
 
@@ -319,7 +331,7 @@ def test_a_blocked_card_names_its_first_reason_and_keeps_the_rest(box):
     assert line['kind'] == 'blocked' and line['tone'] == 'danger'
     assert report['failed'][0]['detail'].rstrip('.') in line['text']
     assert line['more'] == [f['detail'] for f in report['failed'][1:]]
-    assert [s['state'] for s in view['stages']] == ['failed', 'skipped']
+    assert _phase3_states(view) == ['failed', 'skipped']
 
 
 def test_the_blocked_line_carries_the_reassurance(box):
@@ -358,7 +370,7 @@ def test_a_candidate_line_counts_its_readiness_notes(box):
     assert keys == ['eda', 'review']
     eda = [l for l in view['links'] if l['key'] == 'eda'][0]
     assert eda['href'] == '/admin/ml/version/%d/eda' % vid
-    assert [s['state'] for s in view['stages']] == ['done', 'done']
+    assert _phase3_states(view) == ['done', 'done']
 
 
 def test_a_pre_stage3_candidate_has_no_count_not_zero(box):
@@ -367,8 +379,9 @@ def test_a_pre_stage3_candidate_has_no_count_not_zero(box):
     candidate(box, readiness=False, eda=False)
     view = pipeline_view.crop_view('mango')
     assert view['line']['notes'] is None
-    assert view['stages'][0]['state'] == 'skipped'
-    assert 'not recorded' in view['stages'][0]['detail']
+    readiness_row = next(s for s in view['stages'] if s['key'] == 'readiness')
+    assert readiness_row['state'] == 'skipped'
+    assert 'not recorded' in readiness_row['detail']
     assert [l['key'] for l in view['links']] == ['review'], \
         'no snapshot link for a candidate without a snapshot'
 

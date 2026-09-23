@@ -22,8 +22,12 @@
      'failed':  ('danger',    'bi-x-circle-fill'),
      'skipped': ('secondary', 'bi-dash-circle'),
      'running': ('info',      'bi-hourglass-split'),
-     'pending': ('secondary', 'bi-circle')
+     'pending': ('secondary', 'bi-circle'),
+     'notproduced': ('warning', 'bi-exclamation-triangle-fill')
    } %}
+{# 'notproduced' is Phase 4 Stage 4: a forecast that could not be produced is a
+   statement about the data, not a fault, so it is amber -- distinct from the
+   grey of a step that never ran and from the red of a failure. #}
 
 
 {# One stepper row. `extra` marks the two rows Phase 3 added, which the JS
@@ -74,6 +78,47 @@
     {%- if line.at %}<div class="text-muted mt-1">{{ line.at }}</div>{% endif %}
   </div>
   {%- endif %}
+</div>
+{%- endmacro %}
+
+
+{# ── The outcome strip (Phase 4 Stage 4) ───────────────────────────────────
+   One row per system, stacked: what the classifier did, what the forecast did.
+   Both rows come from app/pipeline_view.outcomes(), which reads the
+   pipeline_runs table -- so this says what actually happened, including the
+   runs that produced nothing.
+
+   A blocked or failed CLASSIFIER keeps its reasons on the row, behind a Why?
+   toggle (the same delegated toggle the status line's "Show all N reasons"
+   uses, so no second piece of JavaScript learns this markup). A forecast that
+   produced nothing links OUT instead, to the panel that holds its full reason:
+   /admin/forecast?track=<track>#fm-last_not_produced. #}
+{% macro pipe_outcomes(key, p) -%}
+{%- set rows = p.outcomes if p else [] -%}
+<div data-pipe-outcomes="{{ key }}" class="ds-outcomes mb-3{% if not rows %} d-none{% endif %}">
+  {%- for r in rows %}
+  <div class="ds-outcome ds-outcome-{{ r.tone }}" data-outcome="{{ r.system }}"
+       data-outcome-state="{{ r.state }}">
+    <i class="bi {{ r.icon }} ds-outcome-icon text-{{ r.tone }}"></i>
+    <span class="ds-outcome-label">{{ r.label }}</span>
+    <span class="ds-outcome-text">{{ r.text }}</span>
+    {%- if r.why %}
+    <button type="button" class="btn btn-link btn-sm p-0 ms-1 align-baseline ds-pipe-more"
+            data-pipe-more="{{ key }}-{{ r.system }}" aria-expanded="false"
+            data-more="Why?" data-less="Hide">Why?</button>
+    {%- elif r.link %}
+    <a class="ds-outcome-why" href="{{ r.link.href }}"
+       data-outcome-link="{{ r.system }}">{{ r.link.label }} <span aria-hidden="true">&rarr;</span></a>
+    {%- endif %}
+    {%- if r.at %}<span class="ds-outcome-when text-muted">{{ r.at }}</span>{% endif %}
+    {%- if r.why %}
+    <ul class="ds-pipe-reasons ds-outcome-reasons mb-0 mt-1 ps-3 d-none"
+        data-pipe-reasons="{{ key }}-{{ r.system }}">
+      {% for w in r.why %}<li>{{ w }}</li>{% endfor %}
+    </ul>
+    {%- endif %}
+  </div>
+  {%- endfor %}
 </div>
 {%- endmacro %}
 

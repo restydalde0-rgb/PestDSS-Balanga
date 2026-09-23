@@ -58,7 +58,7 @@
   {# stage_style and the pipeline macros live in _ds_pipeline.html, shared
      with admin.datasets_pipeline_status so the first paint and every live
      repaint render from one copy of the markup. #}
-  {% from "_ds_pipeline.html" import stage_style, pipe_stage, pipe_line, pipe_links %}
+  {% from "_ds_pipeline.html" import stage_style, pipe_stage, pipe_line, pipe_links, pipe_outcomes %}
 
   {# One statement of why every Import button is disabled, so the reason is
      readable rather than hidden in a tooltip. #}
@@ -103,6 +103,11 @@
              right now. Only crop datasets have one; weather feeds no model. #}
           {% if d.pipeline %}{{ pipe_line(d.key, d.pipeline) }}{% endif %}
 
+          {# What each system last produced for this crop. One row per system,
+             directly under the live status line: the line says what is
+             happening now, the strip says how the last run of each ended. #}
+          {% if d.pipeline %}{{ pipe_outcomes(d.key, d.pipeline) }}{% endif %}
+
           {% if d.key == 'weather' %}
           <div class="mb-2">
             <span class="badge bg-info-subtle text-info border border-info"
@@ -134,9 +139,11 @@
             <ol class="ds-pipe">
               {% for st in d.stages %}{{ pipe_stage(st) }}
               {% endfor %}
-              {# The two stages Phase 3 added after the import: the readiness
-                 gate and the EDA snapshot. Same row shape, same connector, so
-                 the whole journey reads as one list. #}
+              {# The rows added after the import: the readiness gate and the
+                 EDA snapshot (Phase 3), then one row per system for what the
+                 classifier and the forecast produced (Phase 4 Stage 4). Same
+                 row shape, same connector, so the whole journey reads as one
+                 list. #}
               {% if d.pipeline %}{% for st in d.pipeline.stages %}{{ pipe_stage(st, extra=True) }}
               {% endfor %}{% endif %}
             </ol>
