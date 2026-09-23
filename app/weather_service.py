@@ -52,7 +52,12 @@ from app.weather_providers import (
 
 # Modes the UI may request. 'manual' is handled entirely in the browser (the
 # user types the values) and is never routed to a provider.
-SUPPORTED_MODES = ('current', 'historical')
+#: 'current' (live Visual Crossing retrieval) was removed from the Predict
+#: form. The adapter itself is left in app/weather_providers.py, unreferenced,
+#: pending a separate decision; dropping the mode here is what makes it
+#: unreachable -- get_weather('current') now returns the ordinary friendly
+#: refusal rather than calling out to the network.
+SUPPORTED_MODES = ('historical',)
 
 # The five form fields are all shown to one decimal place.
 _PRECISION = 1

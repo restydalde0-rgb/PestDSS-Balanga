@@ -28,12 +28,12 @@
 
   // ── Elements ───────────────────────────────────────────────────────────────
   var radios          = panel.querySelectorAll('input[name="weather_mode"]');
-  var currentPanel    = document.getElementById('wsrcCurrentPanel');
+
   var historicalPanel = document.getElementById('wsrcHistoricalPanel');
   var statusBox       = document.getElementById('wsrcStatus');
-  var dateInput       = document.getElementById('weatherDate');
+
   var yearSelect      = document.getElementById('weatherYear');
-  var currentBtn      = document.getElementById('wsrcCurrentBtn');
+
   var historicalBtn   = document.getElementById('wsrcHistoricalBtn');
   var monthSelect     = document.getElementById('monthSelect');
   var barangaySelect  = document.querySelector('[name="barangay"]');
@@ -112,147 +112,38 @@
   }
 
   // ── Rainfall labelling ─────────────────────────────────────────────────────
-  // Rainfall is a MONTHLY total for the model. When Current mode pre-fills a
-  // month-to-date sum the label says so explicitly, so nobody mistakes a
-  // part-month figure for a full one.
-  function setRainfallLabel(mode, isPartial) {
+  // Rainfall is a MONTHLY total for the model. The month-to-date wording existed
+  // for one source only -- the online Current Weather option, which pre-filled a
+  // part-month sum -- and went with it. Historical Reference always loads a full
+  // month, and a typed value is whatever the user says it is, so the label has
+  // one form again. The 'predict-label-rainfall-mtd' string and the partial-sum
+  // note stay in the codebase: predictions saved before the removal still carry
+  // rainfall_is_partial, and the result and History pages still render it.
+  function setRainfallLabel() {
     if (!rainfallLabel) return;
-    var mtd = (mode === 'current' && isPartial);
-    var key = mtd ? 'predict-label-rainfall-mtd' : 'predict-label-rainfall';
-    var fallback = mtd
-      ? 'Rainfall from the 1st of the month to the selected date (mm)'
-      : 'Rainfall (mm)';
-    rainfallLabel.setAttribute('data-i18n', key);
-    rainfallLabel.innerHTML = t(key, fallback);
-
-    if (partialNote) partialNote.classList.toggle('d-none', !mtd);
-    if (rainfallHelp) rainfallHelp.classList.toggle('d-none', mtd);
-  }
-
-  // ── Month ⇆ Date synchronisation (Current Weather) ─────────────────────────
-  // The MONTH selector is the primary control. In Current mode the weather Date
-  // is derived from the selected month so the prediction month and the retrieved
-  // weather month can never drift — while every field stays manually editable.
-  function todayParts() {
-    var d = new Date();
-    return { y: d.getFullYear(), m: d.getMonth() + 1, d: d.getDate() };
-  }
-  function daysInMonth(year, month) {           // month is 1-12
-    return new Date(year, month, 0).getDate();
-  }
-  function isoOf(y, m, d) {
-    return y + '-' + ('0' + m).slice(-2) + '-' + ('0' + d).slice(-2);
-  }
-  // Today's day within the selected month of the CURRENT year, clamped to that
-  // month's last valid day. Returns null for a month later than the current one
-  // (no online data exists yet — the caller shows guidance instead of fetching).
-  // NOTE: the locals here are deliberately NOT called `t` — that name belongs to
-  // the i18n helper above, and shadowing it breaks every message in this scope.
-  function dateForSelectedMonth(month) {
-    var now = todayParts();
-    if (!month || month > now.m) return null;
-    return isoOf(now.y, month, Math.min(now.d, daysInMonth(now.y, month)));
-  }
-
-  // A month later than the current one has no online weather yet.
-  function isFutureMonth(month) {
-    return !!month && month > todayParts().m;
-  }
-
-  // Fetch Current weather for whatever date is in the picker (used by the button,
-  // by a Month change, and after the user hand-picks a historical date).
-  function fetchCurrent() {
-    var d = dateInput ? dateInput.value : '';
-    if (!d) {
-      // Pressing Get Weather while a future month is selected must repeat the
-      // real reason, not the generic "choose a date" line.
-      if (monthSelect && isFutureMonth(parseInt(monthSelect.value, 10))) {
-        showFutureMonthWarning();
-      } else {
-        showStatus('error', t('predict-wsrc-need-date', 'Please choose a date first.'));
-      }
-      return;
-    }
-    // The date drives the Month, on every fetch path. Without this, pressing Get
-    // Weather while a future month is selected would load a different month's
-    // weather than the one being predicted for.
-    var parts = d.split('-');
-    if (monthSelect && parts.length === 3) {
-      monthSelect.value = String(parseInt(parts[1], 10));
-    }
-    var url = '/api/weather?mode=current&date=' + encodeURIComponent(d);
-    if (barangaySelect && barangaySelect.value) {
-      url += '&barangay=' + encodeURIComponent(barangaySelect.value);
-    }
-    request(url, 'current', currentBtn);
-  }
-
-  // A future month is selected: no fetch, no silent substitution of another
-  // month's data, and nothing left over from the previously selected month —
-  // the stale "Weather loaded" line and its provenance both go, replaced by one
-  // visible warning. The date picker and Get Weather stay enabled so the user
-  // can pick a valid past date (which auto-fetches) or type values by hand.
-  function showFutureMonthWarning() {
-    clearProvenance();                   // nothing fetched ⇒ claim no source
-    setRainfallLabel('manual', false);   // drop any month-to-date wording
-    if (dateInput) dateInput.value = '';  // the old date belongs to another month
-    showStatus('warn', t('predict-wsrc-future-month',
-      'Online weather is only available up to today. Select a valid past date '
-      + 'using the calendar, or enter the weather values manually.'));
-  }
-
-  // Drive the Current-mode date from the selected month, then auto-fetch.
-  function syncCurrentToMonth() {
-    if (!monthSelect) { fetchCurrent(); return; }
-    var now = todayParts();
-    var m = parseInt(monthSelect.value, 10);
-    if (!m) { monthSelect.value = String(now.m); m = now.m; } // default to current month
-    if (isFutureMonth(m)) { showFutureMonthWarning(); return; }
-    var iso = dateForSelectedMonth(m);
-    if (iso && dateInput) { dateInput.value = iso; }         // programmatic → no change event
-    fetchCurrent();
+    rainfallLabel.setAttribute('data-i18n', 'predict-label-rainfall');
+    rainfallLabel.innerHTML = t('predict-label-rainfall', 'Rainfall (mm)');
+    if (partialNote) partialNote.classList.add('d-none');
+    if (rainfallHelp) rainfallHelp.classList.remove('d-none');
   }
 
   // ── Mode switching ─────────────────────────────────────────────────────────
+  // Two sources now: type the values, or load a validated historical month. The
+  // online Current Weather option is gone, and with it the month⇆date sync, the
+  // fetch-on-month-change and the future-month guidance that only that option
+  // needed. The prediction Month is once again just the prediction Month.
   function applyMode(mode, keepStatus) {
-    if (currentPanel)    currentPanel.classList.toggle('d-none', mode !== 'current');
     if (historicalPanel) historicalPanel.classList.toggle('d-none', mode !== 'historical');
     if (mode === 'manual') {
       // Manual claims no provenance, so drop anything a previous fetch left.
       clearProvenance();
-      setRainfallLabel('manual', false);
+      setRainfallLabel();
     }
     if (!keepStatus) clearStatus();
   }
 
   for (var i = 0; i < radios.length; i++) {
-    radios[i].addEventListener('change', function () {
-      applyMode(this.value);
-      // Selecting Current Weather immediately syncs the date to the chosen month
-      // and fetches (or, for a future month, explains the limit).
-      if (this.value === 'current') syncCurrentToMonth();
-    });
-  }
-
-  // Month is the primary control: changing it while Current Weather is active
-  // re-derives the date and refetches for the newly selected month.
-  if (monthSelect) {
-    monthSelect.addEventListener('change', function () {
-      if (selectedMode() === 'current') syncCurrentToMonth();
-    });
-  }
-
-  // Keep the weather date and the prediction month coherent: hand-picking a date
-  // sets the Month the prediction is made for, and — in Current mode — auto-fetches
-  // that date (this is how a future-month selection is satisfied: the user picks a
-  // valid past date and the weather loads). Programmatic date changes in
-  // syncCurrentToMonth do not dispatch 'change', so there is no double fetch.
-  if (dateInput && monthSelect) {
-    dateInput.addEventListener('change', function () {
-      var parts = (this.value || '').split('-');
-      if (parts.length === 3) monthSelect.value = String(parseInt(parts[1], 10));
-      if (selectedMode() === 'current') fetchCurrent();
-    });
+    radios[i].addEventListener('change', function () { applyMode(this.value); });
   }
 
   // ── Applying a successful retrieval ────────────────────────────────────────
@@ -279,7 +170,7 @@
     // "was it edited?" flag by diffing the submitted values against it.
     if (snapshotInput) snapshotInput.value = JSON.stringify(values);
 
-    setRainfallLabel(mode, meta.rainfall_is_partial === 1);
+    setRainfallLabel();
 
     if (mode === 'historical' && monthSelect && meta.weather_reference_month) {
       monthSelect.value = String(meta.weather_reference_month);
@@ -324,10 +215,6 @@
       .then(function () { if (button) button.disabled = false; });
   }
 
-  if (currentBtn) {
-    currentBtn.addEventListener('click', function () { fetchCurrent(); });
-  }
-
   if (historicalBtn) {
     historicalBtn.addEventListener('click', function () {
       var y = yearSelect  ? yearSelect.value  : '';
@@ -347,24 +234,6 @@
   }
 
   // ── Initial state ──────────────────────────────────────────────────────────
-  // Default the date picker to today and stop future dates being chosen.
-  if (dateInput) {
-    var today = new Date();
-    var iso = today.getFullYear() + '-' +
-              ('0' + (today.getMonth() + 1)).slice(-2) + '-' +
-              ('0' + today.getDate()).slice(-2);
-    dateInput.max = iso;
-    if (!dateInput.value) dateInput.value = iso;
-  }
-
   // Restore the panel that matches the mode re-rendered after a POST.
-  var initialMode = selectedMode();
-  applyMode(initialMode, true);
-  if (initialMode === 'current' && META_INPUTS.rainfall_is_partial) {
-    setRainfallLabel('current', META_INPUTS.rainfall_is_partial.value === '1');
-  }
-  if (initialMode === 'current' && META_INPUTS.weather_reference_date &&
-      META_INPUTS.weather_reference_date.value && dateInput) {
-    dateInput.value = META_INPUTS.weather_reference_date.value;
-  }
+  applyMode(selectedMode(), true);
 })();

@@ -105,38 +105,12 @@
                     </label>
                   </div>
                   <div class="form-check">
-                    <input class="form-check-input" type="radio" name="weather_mode" id="wsrcCurrent"
-                           value="current" {% if wmode == 'current' %}checked{% endif %} />
-                    <label class="form-check-label small" for="wsrcCurrent">
-                      <span class="fw-semibold" data-i18n="predict-wsrc-current">Current Weather (Online)</span>
-                      <span class="text-muted" data-i18n="predict-wsrc-current-desc">— retrieve recent conditions for Balanga</span>
-                    </label>
-                  </div>
-                  <div class="form-check">
                     <input class="form-check-input" type="radio" name="weather_mode" id="wsrcHistorical"
                            value="historical" {% if wmode == 'historical' %}checked{% endif %} />
                     <label class="form-check-label small" for="wsrcHistorical">
                       <span class="fw-semibold" data-i18n="predict-wsrc-historical">Historical Monthly Reference</span>
                       <span class="text-muted" data-i18n="predict-wsrc-historical-desc">— load a validated month from the project dataset</span>
                     </label>
-                  </div>
-
-                  <!-- Current Weather controls -->
-                  <div class="mt-3 d-none" id="wsrcCurrentPanel">
-                    <div class="row g-2 align-items-end">
-                      <div class="col-7">
-                        <label class="form-label small fw-semibold mb-1" for="weatherDate" data-i18n="predict-wsrc-date">Date</label>
-                        <input type="date" class="form-control form-control-sm" id="weatherDate" />
-                      </div>
-                      <div class="col-5">
-                        <button type="button" class="btn btn-sm btn-outline-primary w-100" id="wsrcCurrentBtn">
-                          <i class="bi bi-cloud-download me-1"></i><span data-i18n="predict-wsrc-fetch">Get Weather</span>
-                        </button>
-                      </div>
-                    </div>
-                    <div class="form-text small" data-i18n="predict-wsrc-current-note">
-                      Retrieved from Visual Crossing for the City of Balanga — the nearest available weather data, not exact barangay-level measurements.
-                    </div>
                   </div>
 
                   <!-- Historical Monthly Reference controls -->

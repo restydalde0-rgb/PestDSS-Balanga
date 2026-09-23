@@ -294,7 +294,11 @@ def _get_pagasa_advisory(month: int) -> str:
 # The helpers below merely record which method was used, so a reader of the
 # History table or the thesis appendix can see where a row's numbers came from.
 
-WEATHER_MODES = ('manual', 'current', 'historical')
+#: How the Predict form may fill the five environmental inputs. 'current' --
+#: live retrieval from Visual Crossing -- was removed from the UI; the LABEL for
+#: it stays below because 30 saved predictions carry it and the History table
+#: and the prediction-details card must go on rendering them correctly.
+WEATHER_MODES = ('manual', 'historical')
 
 WEATHER_SOURCE_LABELS = {
     'manual':     'Manual Input',
@@ -302,6 +306,9 @@ WEATHER_SOURCE_LABELS = {
     'historical': 'Historical Dataset',
 }
 
+#: How a stored row's rainfall figure was aggregated. 'month_to_date' belongs to
+#: the removed live-retrieval path and is never written again; it stays named
+#: here because saved rows carry it and the result card still reads it.
 _RAINFALL_AGG_TYPES = ('month_to_date', 'monthly_total')
 
 # The five values a provider can pre-fill, used for the "was it edited?" diff.
@@ -373,12 +380,9 @@ def _build_weather_meta(form, submitted):
     if mode not in WEATHER_MODES:
         mode = 'manual'
 
-    reference_date = _iso_date_or_none(form.get('weather_reference_date'))
     ref_year       = _int_or_none(form.get('weather_reference_year'), 1900, 2999)
     ref_month      = _int_or_none(form.get('weather_reference_month'), 1, 12)
 
-    if mode == 'current' and not reference_date:
-        mode = 'manual'
     if mode == 'historical' and not (ref_year and ref_month):
         mode = 'manual'
 
@@ -401,28 +405,20 @@ def _build_weather_meta(form, submitted):
 
     meta['weather_modified_by_user'] = _weather_values_edited(form, submitted)
 
-    if mode == 'current':
-        retrieved = (form.get('weather_retrieved_at') or '').strip()
-        agg       = (form.get('rainfall_aggregation_type') or '').strip()
-        meta.update({
-            'weather_retrieved_at':      retrieved[:40] or None,
-            'weather_reference_date':    reference_date,
-            'rainfall_aggregation_type': agg if agg in _RAINFALL_AGG_TYPES
-                                         else 'month_to_date',
-            'rainfall_period_start': _iso_date_or_none(
-                form.get('rainfall_period_start')),
-            'rainfall_period_end': _iso_date_or_none(
-                form.get('rainfall_period_end')),
-            'rainfall_is_partial':
-                1 if (form.get('rainfall_is_partial') or '') == '1' else 0,
-        })
-    else:  # historical
-        meta.update({
-            'weather_reference_year':    ref_year,
-            'weather_reference_month':   ref_month,
-            # The historical file stores real monthly totals.
-            'rainfall_aggregation_type': 'monthly_total',
-        })
+    # Historical is the only pre-filling source left. The 'current' branch that
+    # stood here recorded a live retrieval's timestamp, reference date and
+    # month-to-date rainfall window; with the option gone from WEATHER_MODES it
+    # had become unreachable, so it went rather than sitting here looking live.
+    # Nothing about STORED rows changes: WEATHER_SOURCE_LABELS keeps its
+    # 'current' entry, and every reader of the 30 saved Visual Crossing rows --
+    # History, the prediction-details card, model_metadata -- reads the columns
+    # those rows already carry.
+    meta.update({
+        'weather_reference_year':    ref_year,
+        'weather_reference_month':   ref_month,
+        # The historical file stores real monthly totals.
+        'rainfall_aggregation_type': 'monthly_total',
+    })
     return meta
 
 
@@ -2209,8 +2205,11 @@ def api_weather():
     """Weather PRE-FILL for the Predict form (login required, JSON).
 
     Params:
-      ``mode=current``    + ``date=YYYY-MM-DD``
       ``mode=historical`` + ``year=YYYY`` + ``month=1..12``
+
+    ``mode=current`` was the live Visual Crossing retrieval. It is no longer
+    offered, and now falls through to the same "unknown source, enter manually"
+    answer as any other unrecognised mode -- a 200 with ok=false, never a 500.
       ``barangay`` is accepted and echoed back as the location of interest, but
       Balanga is served by a single weather point — disclosed in the UI as
       "nearest available weather data, not exact barangay-level measurements".
@@ -2221,10 +2220,7 @@ def api_weather():
     """
     mode = (request.args.get('mode') or '').strip().lower()
 
-    if mode == 'current':
-        payload = weather_service.get_weather(
-            'current', reference_date=request.args.get('date'))
-    elif mode == 'historical':
+    if mode == 'historical':
         payload = weather_service.get_weather(
             'historical',
             year=request.args.get('year'),
