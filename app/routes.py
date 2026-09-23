@@ -13,6 +13,7 @@ Plus a Crop Intelligence module (Rice, Mango, Eggplant) from official Balanga Ci
 """
 
 import os
+import re
 import sys
 import json
 from datetime import datetime
@@ -366,10 +367,12 @@ def _save_prediction(crop_type, barangay, month, temp, tempmax, tempmin,
     conn.close()
 
 
-def _load_db_chart_data(barangay_filter='All', crop_filter='All'):
+def _load_db_chart_data(barangay_filter='All', crop_filter='All',
+                        date_from=None, date_to=None):
     conn = get_db()
 
-    where, params = _dashboard_filter_sql(barangay_filter, crop_filter)
+    where, params = _dashboard_filter_sql(barangay_filter, crop_filter,
+                                          date_from, date_to)
 
     monthly_rows = conn.execute(
         f'SELECT month, COUNT(*) as cnt FROM predictions {where} '
@@ -903,13 +906,62 @@ def _inject_coverage():
     return {'coverage': _LazyCoverage()}
 
 
-def _dashboard_filter_sql(barangay_filter='All', crop_filter='All'):
+#: What a dashboard date box accepts. The browser's own date input produces
+#: exactly this, and anything else is a typed URL.
+_DATE_RE = re.compile(r'^\d{4}-\d{2}-\d{2}$')
+
+
+def parse_date_range(date_from, date_to):
+    """(from, to, problems) for the dashboard's date filter.
+
+    A date that is not a real YYYY-MM-DD, or a range that ends before it
+    starts, is REFUSED and named in `problems` rather than quietly dropped: a
+    page that ignores half of what you asked for, and says nothing, is how
+    someone ends up reading the wrong rows and believing them.
+
+    Both ends are optional and independent -- "everything since June" and
+    "everything up to June" are both ordinary questions.
+    """
+    problems = []
+    clean = {}
+    for label, value in (('from', date_from), ('to', date_to)):
+        value = (value or '').strip()
+        if not value:
+            continue
+        if not _DATE_RE.match(value):
+            problems.append('The "%s" date must look like YYYY-MM-DD '
+                            '(got "%s"), so it was not applied.' % (label, value))
+            continue
+        try:
+            datetime.strptime(value, '%Y-%m-%d')
+        except ValueError:
+            problems.append('There is no such date as "%s", so the "%s" date '
+                            'was not applied.' % (value, label))
+            continue
+        clean[label] = value
+    if 'from' in clean and 'to' in clean and clean['from'] > clean['to']:
+        problems.append('The "from" date (%s) is after the "to" date (%s), so '
+                        'the date range was not applied.'
+                        % (clean['from'], clean['to']))
+        clean = {}
+    return clean.get('from'), clean.get('to'), problems
+
+
+def _dashboard_filter_sql(barangay_filter='All', crop_filter='All',
+                          date_from=None, date_to=None):
     """Build the WHERE fragment + params shared by every dashboard query.
 
     Single source of truth for the dashboard filter so the tiles, the charts and
     the Barangay Risk Overview can never disagree about which rows they describe
     (they previously did: three tiles were filtered, one was global, and the
-    overview ignored the filter entirely)."""
+    overview ignored the filter entirely). The date range added here is part of
+    that same single source for exactly the same reason -- and the live poller
+    (/api/dashboard-status) builds its WHERE here too, so it cannot decide the
+    page is stale by counting rows the page is not showing.
+
+    Dates are compared as `date(created_at)`, so a `to` of 2026-09-22 includes
+    everything saved that day rather than stopping at midnight.
+    """
     clauses, params = [], []
     if barangay_filter and barangay_filter != 'All':
         clauses.append('barangay = ?')
@@ -917,18 +969,27 @@ def _dashboard_filter_sql(barangay_filter='All', crop_filter='All'):
     if crop_filter and crop_filter != 'All':
         clauses.append('crop_type = ?')
         params.append(crop_filter)
+    clean_from, clean_to, _problems = parse_date_range(date_from, date_to)
+    if clean_from:
+        clauses.append('date(created_at) >= ?')
+        params.append(clean_from)
+    if clean_to:
+        clauses.append('date(created_at) <= ?')
+        params.append(clean_to)
     where = ('WHERE ' + ' AND '.join(clauses)) if clauses else ''
     return where, params
 
 
-def _barangay_risk_summary(barangay_filter='All', crop_filter='All') -> dict:
+def _barangay_risk_summary(barangay_filter='All', crop_filter='All',
+                           date_from=None, date_to=None) -> dict:
     """Most recent prediction per barangay WITHIN the active dashboard filter.
 
     The filter is applied inside the "latest per barangay" subquery, so `latest`
     means "the latest record that matches the filter" — not the latest overall
     record, which could belong to another crop and would silently contradict the
     page header."""
-    where, params = _dashboard_filter_sql(barangay_filter, crop_filter)
+    where, params = _dashboard_filter_sql(barangay_filter, crop_filter,
+                                          date_from, date_to)
     conn = get_db()
     rows = conn.execute(f"""
         SELECT p.barangay, p.crop_type, p.predicted_pest, p.severity, p.created_at
@@ -948,13 +1009,15 @@ def _barangay_risk_summary(barangay_filter='All', crop_filter='All') -> dict:
     return result
 
 
-def _crop_risk_summary(barangay_filter='All', crop_filter='All') -> dict:
+def _crop_risk_summary(barangay_filter='All', crop_filter='All',
+                       date_from=None, date_to=None) -> dict:
     """Risk score per crop over the WHOLE filtered set (High=3/Moderate=2/Low=1).
 
     Previously the Highest-Risk Crop tile was derived from the 10 rows of the
     `recent` list, so it described the last ten predictions rather than the
     records the rest of the page is describing."""
-    where, params = _dashboard_filter_sql(barangay_filter, crop_filter)
+    where, params = _dashboard_filter_sql(barangay_filter, crop_filter,
+                                          date_from, date_to)
     conn = get_db()
     rows = conn.execute(
         f'SELECT crop_type, severity, COUNT(*) AS cnt FROM predictions {where} '
@@ -1699,6 +1762,10 @@ def predict_view():
 def dashboard():
     barangay_filter = request.args.get('barangay', 'All')
     crop_filter     = request.args.get('crop', 'All')
+    # Refused rather than silently dropped -- `date_problems` is shown on the
+    # page, so nobody reads a wider set than they asked for without being told.
+    date_from, date_to, date_problems = parse_date_range(
+        request.args.get('from'), request.args.get('to'))
 
     eval_data  = load_evaluation()
     crop_models = load_crop_models()
@@ -1725,7 +1792,7 @@ def dashboard():
         fi_reports[_crop.title()] = {'file': _file,
                                      'generated_at': _report_generated_at(_file)}
     monthly_data, pest_data, sev_data, recent, total_count = _load_db_chart_data(
-        barangay_filter, crop_filter
+        barangay_filter, crop_filter, date_from, date_to
     )
     # What this render describes, for the live poller to compare itself against.
     # The newest id, not a timestamp: it is what the poller can read cheaply,
@@ -1770,8 +1837,10 @@ def dashboard():
     # Barangay Risk Overview and the Highest-Risk Barangay / Highest-Risk Crop
     # tiles used to bypass the filter, so the page could name a barangay or crop
     # that the header said was not being viewed.
-    barangay_risk      = _barangay_risk_summary(barangay_filter, crop_filter)
-    crop_risk          = _crop_risk_summary(barangay_filter, crop_filter)
+    barangay_risk      = _barangay_risk_summary(barangay_filter, crop_filter,
+                                                date_from, date_to)
+    crop_risk          = _crop_risk_summary(barangay_filter, crop_filter,
+                                            date_from, date_to)
     insights           = _build_dashboard_insights(
         pest_data, sev_data, barangay_risk, recent,
         crop_risk=crop_risk, crop_filter=crop_filter
@@ -1811,6 +1880,9 @@ def dashboard():
         recent=recent,
         barangay_filter=barangay_filter,
         crop_filter=crop_filter,
+        date_from=date_from or '',
+        date_to=date_to or '',
+        date_problems=date_problems,
         barangays=barangays_all,          # filter dropdown: always the full list
         barangay_scope=barangay_scope,    # panels: only what the filter covers
         crop_types=CROP_TYPES,
@@ -2081,7 +2153,9 @@ def api_dashboard_status():
     reload a Rice-filtered page because a Mango prediction was saved.
     """
     where, params = _dashboard_filter_sql(request.args.get('barangay', 'All'),
-                                          request.args.get('crop', 'All'))
+                                          request.args.get('crop', 'All'),
+                                          request.args.get('from'),
+                                          request.args.get('to'))
     conn = get_db()
     try:
         row = conn.execute(

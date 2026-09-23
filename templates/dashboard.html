@@ -44,9 +44,28 @@
             {% endfor %}
           </select>
         </div>
+        {# Optional at both ends: "everything since June" and "everything up to
+           June" are both ordinary questions. A date that is not real, or a
+           range that ends before it starts, is refused and named below — never
+           quietly dropped. #}
+        <div class="col-6 col-sm-auto filter-form-col">
+          <label class="form-label fw-semibold small mb-1" for="dashFrom" data-i18n="dash-label-from">
+            <i class="bi bi-calendar-event me-1 text-primary"></i>From
+          </label>
+          <input type="date" class="form-select form-select-sm" id="dashFrom"
+                 name="from" value="{{ date_from }}" />
+        </div>
+        <div class="col-6 col-sm-auto filter-form-col">
+          <label class="form-label fw-semibold small mb-1" for="dashTo" data-i18n="dash-label-to">
+            <i class="bi bi-calendar-check me-1 text-primary"></i>To
+          </label>
+          <input type="date" class="form-select form-select-sm" id="dashTo"
+                 name="to" value="{{ date_to }}" />
+        </div>
         <div class="col-12 col-sm-auto filter-form-col">
           {# The button stays for people without JavaScript; with it, changing
-             a dropdown applies the filter on its own (dashboard_live.js). #}
+             a dropdown or a date applies the filter on its own
+             (dashboard_live.js). #}
           <button type="submit" class="btn btn-success btn-sm px-4" data-i18n="dash-filter-label">
             <i class="bi bi-funnel me-1"></i>Apply Filter
           </button>
@@ -54,7 +73,7 @@
              an idle page shows no chrome people learn to scroll past. #}
           <span class="ms-2 small text-muted d-none" id="dashLiveState"
                 role="status" aria-live="polite"></span>
-          {% if barangay_filter != 'All' or crop_filter != 'All' %}
+          {% if barangay_filter != 'All' or crop_filter != 'All' or date_from or date_to %}
           <a href="{{ url_for('main.dashboard') }}" class="btn btn-outline-secondary btn-sm ms-1" data-i18n="dash-filter-clear">
             <i class="bi bi-x-circle me-1"></i>Clear
           </a>
@@ -86,6 +105,14 @@
           {% endif %}
         </div>
       </form>
+      {# A refused date is named here, because the page below is then showing a
+         WIDER set than was asked for, and saying so is the whole point. #}
+      {% if date_problems %}
+      <div class="alert alert-warning py-2 px-3 small mt-2 mb-0" role="alert" id="dashDateProblems">
+        <i class="bi bi-exclamation-triangle me-2"></i>
+        {% for p in date_problems %}<div>{{ p }}</div>{% endfor %}
+      </div>
+      {% endif %}
     </div>
   </div>
 
