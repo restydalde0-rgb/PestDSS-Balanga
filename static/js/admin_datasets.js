@@ -230,6 +230,20 @@ function renderImportPreview(data) {
   if (!data.would_commit) {
     lines.unshift('<strong>This file would be rejected: no valid rows.</strong>');
   }
+  // WHY they would be rejected, grouped. Same reading the card shows after a
+  // real import, from the same server-side summary.
+  const rr = data.rejection_reasons;
+  if (rr && rr.reasons && rr.reasons.length) {
+    const items = rr.reasons.map((r) => {
+      const eg = r.example_row ? ` <span class="text-muted">· e.g. row ${esc(r.example_row)}</span>` : '';
+      return `<li><strong>${n(r.count)}</strong> ${esc(r.reason)}${eg}</li>`;
+    }).join('');
+    lines.push(`<div class="mt-1">Why rows would be rejected:</div><ul class="mb-0">${items}</ul>`);
+    if (rr.total_reasons > rr.shown) {
+      lines.push(`<div class="text-muted">Showing the ${n(rr.shown)} most common of `
+        + `${n(rr.total_reasons)} reasons.</div>`);
+    }
+  }
   lines.push('<div class="text-muted mt-1">Nothing has changed yet. '
     + 'Press Import to apply it.</div>');
   showImportPreview(data.would_commit ? 'success' : 'danger', lines.join(''));

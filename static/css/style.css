@@ -1268,6 +1268,27 @@ summary:focus-visible,
 .ds-outcome-info    { border-left-color: var(--info-fg); }
 .ds-stage.is-notproduced .ds-stage-label { color: #8a6d0b; }
 
+/* ---- Why rows were rejected (dataset card + import dry run) ----
+   A compact reading of the rejected-rows report: the most common reasons with
+   their counts, so one systematic mistake is visible without opening a
+   spreadsheet. Quiet by design -- it explains a number that is already on the
+   card, and must not shout louder than the card's own status. */
+.ds-reject-why {
+  font-size: var(--fs-xs); line-height: 1.45;
+  border-left: 3px solid var(--danger-fg);
+  background: var(--surface-sunken);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2) var(--space-3);
+}
+.ds-reject-why-head {
+  font-weight: var(--fw-semibold); color: var(--text); margin-bottom: 0.15rem;
+}
+.ds-reject-why ul { margin: 0; padding-left: var(--space-3); color: var(--text-muted); }
+.ds-reject-count {
+  font-weight: var(--fw-semibold); color: var(--danger-fg);
+  font-variant-numeric: tabular-nums;
+}
+
 /* ---- Restore from backup (dataset card) ---- */
 .ds-restore-empty {
   border: 1px dashed var(--border); border-radius: var(--radius-md);

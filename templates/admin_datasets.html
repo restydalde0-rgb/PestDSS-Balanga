@@ -168,6 +168,35 @@
               {% endif %}
             </p>
             {% endif %}
+            {# WHY rows were rejected, not just how many. A file with
+               thousands of rejected rows is usually ONE systematic mistake,
+               and reading that used to mean downloading the report and opening
+               a spreadsheet. The full report is still one click away below. #}
+            {% set rr = d.last_summary.rejection_reasons if d.last_summary else none %}
+            {% if rr and rr.reasons %}
+            <div class="ds-reject-why mt-2" data-ds-reject-why="{{ d.key }}">
+              <div class="ds-reject-why-head" data-i18n="ds-rejected-why">Why rows were rejected</div>
+              <ul class="mb-0">
+                {% for r in rr.reasons %}
+                <li>
+                  <span class="ds-reject-count">{{ r.count }}</span>
+                  {{ r.reason }}
+                  {% if r.example_row %}
+                  <span class="text-muted">· e.g. row {{ r.example_row }}</span>
+                  {% endif %}
+                </li>
+                {% endfor %}
+              </ul>
+              {# A truncated list SAYS it is truncated: showing five of twelve
+                 reasons without saying so hides the other seven. #}
+              {% if rr.total_reasons > rr.shown %}
+              <div class="text-muted mt-1">
+                Showing the {{ rr.shown }} most common of {{ rr.total_reasons }} reasons —
+                the downloadable report has every row.
+              </div>
+              {% endif %}
+            </div>
+            {% endif %}
             {% if d.rejected_file and d.last_summary and d.last_summary.rows_rejected %}
             <a href="{{ url_for('admin.dataset_rejected', key=d.key, filename=d.rejected_file) }}"
                class="btn btn-outline-danger btn-sm mt-2">

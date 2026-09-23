@@ -915,6 +915,11 @@ def _prepare_import_unlocked(key, file_storage):
 
     clean, rejected, summary = dv.clean_and_validate(key, raw)
     summary['rejected_file'] = _save_rejected(key, rejected) if len(rejected) else None
+    # Grouped by reason and carried in the summary, which _write_state persists,
+    # so the card can say WHY rows were rejected instead of only how many. The
+    # full report stays exactly as it was -- this is the reading, not a
+    # replacement for the rows themselves.
+    summary['rejection_reasons'] = rejection_reasons(rejected)
     summary['committed'] = False
 
     if summary['final_row_count'] == 0:
@@ -1002,6 +1007,57 @@ def delete_row(key, row_id):
     return _locked('record_edit', key, _delete_row_unlocked, key, row_id)
 
 
+#: How many distinct reasons a summary names before it starts counting the
+#: rest. Enough to show a pattern, few enough to read at a glance.
+REASON_SUMMARY_LIMIT = 5
+
+
+def rejection_reasons(rejected_df, limit=REASON_SUMMARY_LIMIT):
+    """The rejected rows grouped by WHY, most common first.
+
+    A file with 3,000 rejected rows is usually one systematic mistake, not
+    3,000 different ones -- but the only way to learn that was to download the
+    report and open it in a spreadsheet. This says it on the page.
+
+    Returns {'reasons': [{reason, count, example_row}], 'shown', 'total_reasons',
+    'total_rows'}. `shown` and `total_reasons` are BOTH reported so a truncated
+    list can say it is truncated: a page that silently showed five of twelve
+    reasons would be a page that quietly hides eight of them.
+
+    `example_row` is the 1-based line number in the UPLOADED file (the same
+    _row_number the downloadable report carries), so someone can go straight to
+    a real offending row rather than hunting for one.
+    """
+    empty = {'reasons': [], 'shown': 0, 'total_reasons': 0, 'total_rows': 0}
+    if rejected_df is None or not len(rejected_df):
+        return empty
+    if '_reason' not in rejected_df.columns:
+        return empty
+
+    groups = {}
+    has_row_numbers = '_row_number' in rejected_df.columns
+    for i, reason in enumerate(rejected_df['_reason'].tolist()):
+        text = str(reason or '').strip() or 'Rejected without a stated reason'
+        entry = groups.setdefault(text, {'reason': text, 'count': 0,
+                                         'example_row': None})
+        entry['count'] += 1
+        if entry['example_row'] is None and has_row_numbers:
+            try:
+                entry['example_row'] = int(rejected_df['_row_number'].iloc[i])
+            except (TypeError, ValueError):
+                entry['example_row'] = None
+
+    # Most common first; ties broken by the reason text so the same file always
+    # produces the same list.
+    ordered = sorted(groups.values(), key=lambda g: (-g['count'], g['reason']))
+    return {
+        'reasons': ordered[:limit],
+        'shown': len(ordered[:limit]),
+        'total_reasons': len(ordered),
+        'total_rows': int(len(rejected_df)),
+    }
+
+
 def preview_import(key, file_storage):
     """Say what an import of this file WOULD do. Writes nothing, anywhere.
 
@@ -1043,6 +1099,7 @@ def preview_import(key, file_storage):
         'would_keep': would_keep,
         'would_reject': int(summary.get('rows_rejected') or len(rejected)),
         'rows_corrected': int(summary.get('rows_corrected') or 0),
+        'rejection_reasons': rejection_reasons(rejected),
         # A file with nothing left would be REFUSED by the real import; saying
         # so here is the whole point of checking first.
         'would_commit': would_keep > 0,
