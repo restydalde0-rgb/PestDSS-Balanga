@@ -376,6 +376,17 @@ def ml_box(monkeypatch):
                                               TimeoutExpired=subprocess.TimeoutExpired))
     monkeypatch.setattr(mlops.interpreter, 'resolve',
                         lambda: types.SimpleNamespace(path=sys.executable, source='t'))
+
+    # mlops._job is a MODULE GLOBAL that outlives this test. Waiting for the
+    # slot to free is not enough: the tests here deliberately drive runs to
+    # failure, and a failed last_result left behind makes model_status() report
+    # "Training Failed" for that track in every later test file. That is how
+    # test_candidate_review_stage2's job-slot pair started failing whenever its
+    # module ran after this one -- alphabetical order was all that hid it.
+    # Snapshotted and restored rather than reset, so a future key is covered
+    # without anyone remembering to add it here. Same shape as the box fixtures
+    # in test_candidate_review_stage2 and test_readiness_gate_stage3.
+    job_before = dict(mlops._job)
     try:
         yield types.SimpleNamespace(root=root, models=models)
     finally:
@@ -383,6 +394,8 @@ def ml_box(monkeypatch):
         deadline = time.time() + 15
         while mlops._job['running'] and time.time() < deadline:
             time.sleep(0.05)
+        mlops._job.clear()
+        mlops._job.update(job_before)
         shutil.rmtree(root, ignore_errors=True)
 
 
