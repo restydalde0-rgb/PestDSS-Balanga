@@ -450,8 +450,10 @@
           <p class="small mb-2" id="removeContext"></p>
           <p class="small mb-2">
             This deletes the dataset file the system reads. Pages that use it will
-            say so plainly instead of showing figures. No model is deleted or
-            retrained, and no other dataset is affected.
+            say so plainly instead of showing figures. No other dataset is affected.
+          </p>
+          <p class="small mb-2 text-danger fw-semibold">
+            For a crop dataset, this will also remove the active model and forecast for this crop.
           </p>
           <label class="form-label small fw-semibold mb-1" for="removeConfirm">
             Type <code id="removeExpect"></code> to confirm

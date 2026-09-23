@@ -498,14 +498,21 @@ def dataset_remove(key):
         flash(message, 'danger')
         return redirect(url_for('admin.datasets_page'))
 
-    ok, message, snapshot = dr.remove(key)
-    if not ok:
+    # For a crop dataset this also removes the crop's deployed model and its
+    # active forecast (dataset_restore.remove_with_dependents). Each part keeps
+    # its own audit row: dataset and model here, the forecast in forecast_ops.
+    ok, message, result = dr.remove_with_dependents(key, g.user['username'])
+    snapshot = result['snapshot']
+    if snapshot is None:
         log_action('Dataset Removed', target=key, status='Failed',
-                   details=message)
+                   details=message[:900])
         flash(message, 'danger')
         return redirect(url_for('admin.datasets_page'))
     log_action('Dataset Removed', target=key, details=f'snapshot={snapshot}')
-    flash(message, 'warning')
+    if result['model'] is not None:
+        _log_model_removal(result['model']['track'], result['model']['ok'],
+                           result['model']['message'], result['model']['info'])
+    flash(message, 'warning' if ok else 'danger')
     # The banner offers one-click restore of the snapshot just taken.
     return redirect(url_for('admin.datasets_page',
                             removed=key, snapshot=snapshot))
@@ -1512,6 +1519,19 @@ def ml_delete_version(vid):
     return redirect(url_for('admin.ml_page'))
 
 
+def _log_model_removal(track, ok, message, info):
+    """The 'Model Removed' audit row, shared by ml_remove_models and the
+    dataset-removal cascade so both record a model removal identically."""
+    if not ok:
+        log_action('Model Removed', target=track, status='Failed',
+                   details=message[:900])
+        return
+    log_action('Model Removed', target=track,
+               details=(f'snapshot={info["version_label"]} '
+                        f'(version id {info["version_id"]}); '
+                        f'artifacts removed: {", ".join(info["files"])}')[:900])
+
+
 @admin.route('/ml/<track>/remove', methods=['POST'])
 def ml_remove_models(track):
     """Remove one track's deployed artifacts, after snapshotting them.
@@ -1537,16 +1557,11 @@ def ml_remove_models(track):
         return redirect(url_for('admin.ml_page'))
 
     ok, message, info = model_removal.remove(track, g.user['username'])
+    _log_model_removal(track, ok, message, info)
     if not ok:
-        log_action('Model Removed', target=track, status='Failed',
-                   details=message[:900])
         flash(message, 'danger')
         return redirect(url_for('admin.ml_page'))
 
-    log_action('Model Removed', target=track,
-               details=(f'snapshot={info["version_label"]} '
-                        f'(version id {info["version_id"]}); '
-                        f'artifacts removed: {", ".join(info["files"])}')[:900])
     flash(message, 'warning')
     # The banner offers one-click restore of the snapshot just taken.
     return redirect(url_for('admin.ml_page',

@@ -49,7 +49,7 @@ TRACKS = frozenset(('forecast_rice', 'forecast_mango', 'forecast_eggplant'))
 RUN_STATUSES = frozenset(('backtested', 'validation_failed', 'backtest_failed'))
 APPROVAL_STATUSES = frozenset(('draft', 'approved', 'rejected'))
 ACTIVATION_STATUSES = frozenset(('never', 'active', 'superseded',
-                                 'activation_failed'))
+                                 'activation_failed', 'removed'))
 COMPOSITIONS = frozenset(('all', 'generated', 'real'))
 
 #: Files a complete forecast package must contain before it may be activated.
@@ -942,6 +942,103 @@ def restore(version_id, username):
         return False, ('Only a previously approved version can be restored. '
                        'This version was never approved.')
     return activate(version_id, username, is_restore=True)
+
+
+# ── Removal ───────────────────────────────────────────────────────────────────
+#
+# Takes a track's active forecast out of service without activating another.
+# Like activation it is a pure pointer flip: the version directory and its row
+# stay exactly as they are, so the removed version is still approved and can be
+# put back with the existing Restore control (restore() -> activate()). There is
+# deliberately no file deletion here -- nothing to snapshot, nothing to lose.
+
+def remove_refusal(track):
+    """Why removing `track`'s active forecast must not happen now, or None.
+
+    Separate from remove_active() so the dataset cascade can ask the SAME
+    question before it touches anything (app/dataset_restore). Does not check
+    the pipeline lock -- remove_active() takes it, and the cascade already
+    holds it.
+    """
+    if not valid_track(track):
+        return 'Unknown forecast track.'
+    job = get_status()
+    if job.get('running') and job.get('track') == track:
+        return ('A forecast run for %s is in progress. Wait for it to finish '
+                'before removing the active forecast.' % track_crop(track))
+    if not active_version(track):
+        return 'There is no active forecast for %s to remove.' % track_crop(track)
+    return None
+
+
+def _remove_active_unlocked(track, username):
+    reason = remove_refusal(track)
+    if reason:
+        return False, reason, None
+
+    conn = sqlite3.connect(DB_PATH, timeout=15, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    label = None
+    try:
+        conn.execute('PRAGMA busy_timeout = 15000')
+        conn.execute('BEGIN IMMEDIATE')
+        row = conn.execute("SELECT id, version_label FROM forecast_versions "
+                           "WHERE track = ? AND active = 1", (track,)).fetchone()
+        if row is None:
+            conn.execute('ROLLBACK')
+            return False, ('There is no active forecast for %s to remove.'
+                           % track_crop(track)), None
+        label, vid = row['version_label'], row['id']
+        conn.execute("UPDATE forecast_versions SET active = 0, "
+                     "activation_status = 'removed', "
+                     "deactivated_at = CURRENT_TIMESTAMP WHERE id = ?", (vid,))
+        conn.execute('COMMIT')
+    except sqlite3.Error as exc:
+        try:
+            conn.execute('ROLLBACK')
+        except sqlite3.Error:
+            pass
+        log_action('Forecast Version Removed', target=label or track,
+                   status='Failed', details=f'Database error: {exc}'[:900],
+                   username=username)
+        return False, (f'Could not remove the active forecast ({exc}). '
+                       f'Nothing was changed.'), None
+    finally:
+        try:
+            conn.close()
+        except sqlite3.Error:
+            pass
+
+    try:
+        from app import forecast_active
+        forecast_active.invalidate(track_crop(track))
+    except Exception:
+        pass
+    log_action('Forecast Version Removed', target=label,
+               details=(f'{track}: {label} -> none. The version is kept and '
+                        f'can be restored.'),
+               username=username)
+    return True, (f'The active {track_crop(track)} forecast ({label}) was '
+                  f'removed. The version is kept and can be restored.'), {
+        'track': track, 'version_label': label, 'version_id': vid}
+
+
+def remove_active(track, username, lock_token=None):
+    """Take `track`'s active forecast out of service. (ok, message, info).
+
+    Refused while the pipeline lock is held -- a training or forecast run for
+    any crop -- exactly like every other destructive action. `lock_token` lets
+    a caller that already holds the lock (the dataset cascade) run this inside
+    it instead of being refused by itself.
+    """
+    if not valid_track(track):
+        return False, 'Unknown forecast track.', None
+    try:
+        with pipeline_lock.held('forecast_remove', crop=dataset_key(track),
+                                owner=username, token=lock_token):
+            return _remove_active_unlocked(track, username)
+    except pipeline_lock.PipelineBusy as exc:
+        return False, str(exc), None
 
 
 # ── State machine ─────────────────────────────────────────────────────────────

@@ -433,3 +433,105 @@ def remove(key):
             return _remove_unlocked(key)
     except pipeline_lock.PipelineBusy as exc:
         return _busy_result(exc, 3)
+
+
+# -- Cascade: dataset + its active model + its active forecast -------------------
+#
+# Removing a crop's dataset also removes that crop's deployed model and its
+# active forecast, in one action under ONE pipeline lock, so nothing can start
+# between the three steps. Every refusal any of the three would make is checked
+# first, before anything is touched: if one of them would be refused, NOTHING
+# is removed. A part with nothing to remove (no deployed model, no active
+# forecast) is skipped, not refused.
+#
+# Each removal keeps its own recovery path -- the dataset snapshot, the model's
+# preremoval version, the forecast version row -- and its own audit row.
+# Deferred, not built: a record linking the three, and restoring them together.
+
+def _cascade_targets(key):
+    """(model_track, forecast_track) that belong to dataset `key`, or None."""
+    from app import forecast_ops, model_removal
+    model_track = key if key in model_removal.ui_tracks() else None
+    ftrack = 'forecast_%s' % key
+    forecast_track = ftrack if forecast_ops.valid_track(ftrack) else None
+    return model_track, forecast_track
+
+
+def _remove_cascade_locked(key, username, token):
+    from app import forecast_ops, model_removal
+    result = {'snapshot': None, 'model': None, 'forecast': None}
+    model_track, forecast_track = _cascade_targets(key)
+
+    # -- Preflight: nothing below this block runs unless all three may. --------
+    if not os.path.isfile(ds.DATASETS[key]['path']):
+        return False, 'That dataset file is already absent.', result
+    do_model = bool(model_track) and model_removal.artifacts_present(model_track)
+    if do_model:
+        reason = model_removal.remove_refusal(model_track)
+        if reason:
+            return False, ('The dataset was not removed, because its model '
+                           'cannot be removed with it: %s' % reason), result
+    do_forecast = (bool(forecast_track)
+                   and forecast_ops.active_version(forecast_track) is not None)
+    if do_forecast:
+        reason = forecast_ops.remove_refusal(forecast_track)
+        if reason:
+            return False, ('The dataset was not removed, because its active '
+                           'forecast cannot be removed with it: %s'
+                           % reason), result
+
+    # -- 1. Dataset ------------------------------------------------------------
+    ok, message, snapshot = _remove_unlocked(key)
+    if not ok:
+        return False, message, result
+    result['snapshot'] = snapshot
+    parts = [message]
+
+    # -- 2. Model --------------------------------------------------------------
+    if do_model:
+        m_ok, m_msg, m_info = model_removal.remove(model_track, username,
+                                                   lock_token=token)
+        result['model'] = {'track': model_track, 'ok': m_ok,
+                           'message': m_msg, 'info': m_info}
+        if not m_ok:
+            return False, ('%s But the model could not be removed: %s The '
+                           'active forecast was NOT removed.'
+                           % (message, m_msg)), result
+        parts.append(m_msg)
+    else:
+        parts.append('No deployed model to remove.')
+
+    # -- 3. Forecast -----------------------------------------------------------
+    if do_forecast:
+        f_ok, f_msg, f_info = forecast_ops.remove_active(forecast_track,
+                                                         username,
+                                                         lock_token=token)
+        result['forecast'] = {'track': forecast_track, 'ok': f_ok,
+                              'message': f_msg, 'info': f_info}
+        if not f_ok:
+            return False, ('%s But the active forecast could not be '
+                           'removed: %s' % (' '.join(parts), f_msg)), result
+        parts.append(f_msg)
+    else:
+        parts.append('No active forecast to remove.')
+
+    return True, ' '.join(parts), result
+
+
+def remove_with_dependents(key, username=None):
+    """Remove dataset `key` and, for a crop dataset, its deployed model and
+    active forecast. Returns (ok, message, result); result carries 'snapshot'
+    (None unless the dataset was removed) and per-part 'model' / 'forecast'
+    outcomes (None when that part was not attempted)."""
+    from app import pipeline_lock
+    if key not in pipeline_lock.LOCKED_DATASETS:
+        ok, message, snapshot = _remove_unlocked(key)
+        return ok, message, {'snapshot': snapshot, 'model': None,
+                             'forecast': None}
+    try:
+        with pipeline_lock.held('dataset_remove', crop=key,
+                                owner=username) as token:
+            return _remove_cascade_locked(key, username, token)
+    except pipeline_lock.PipelineBusy as exc:
+        return False, str(exc), {'snapshot': None, 'model': None,
+                                 'forecast': None}

@@ -394,6 +394,46 @@ def _snapshot(track):
     return label, version_id, copied
 
 
+def remove_refusal(track):
+    """Why `track` must not be removed now, or None when removal may proceed.
+
+    The checks _remove_unlocked makes before touching anything, on their own so
+    the dataset cascade (app/dataset_restore) can ask the SAME question before
+    it deletes the dataset. Does not check the pipeline lock -- remove() takes
+    it, and the cascade already holds it.
+    """
+    if track not in mlops.TRACK_FILES:
+        return 'Unknown model track.'
+
+    label = TRACK_LABELS.get(track, track)
+
+    if mlops.get_status().get('running'):
+        return ('A training run is in progress. Wait for it to finish '
+                'before removing a model — a removal must not delete '
+                'files while training is writing them.')
+
+    if track in mlops.LEGACY_TRACKS:
+        return ('%s is a legacy record kept only for version history. '
+                'It cannot be removed: its files share names with the '
+                'independent Mango and Eggplant models. Remove those '
+                'individually instead.' % label)
+
+    if served_by_legacy(track):
+        row, _is_legacy = mlops.resolve_active(track)
+        via = (' (%s)' % row['version_label']) if row else ''
+        crop = label.split()[0]
+        return ('%s are still served by the shared legacy Mango & '
+                'Eggplant model%s, so there is no independent %s version '
+                'to snapshot. Train %s first to give it its own version; '
+                'it can then be removed on its own. Nothing was changed.'
+                % (label, via, crop, crop))
+
+    if not artifacts_present(track):
+        return 'Those model artifacts are already absent.'
+
+    return None
+
+
 def _remove_unlocked(track, username=None):
     """Remove a track's deployed artifacts as a unit. ``(ok, message, info)``.
 
@@ -402,34 +442,11 @@ def _remove_unlocked(track, username=None):
     set goes or none of it does: a pest model without its label encoder is
     worse than no model, because it still answers.
     """
-    if track not in mlops.TRACK_FILES:
-        return False, 'Unknown model track.', None
+    reason = remove_refusal(track)
+    if reason:
+        return False, reason, None
 
     label = TRACK_LABELS.get(track, track)
-
-    if mlops.get_status().get('running'):
-        return False, ('A training run is in progress. Wait for it to finish '
-                       'before removing a model — a removal must not delete '
-                       'files while training is writing them.'), None
-
-    if track in mlops.LEGACY_TRACKS:
-        return False, ('%s is a legacy record kept only for version history. '
-                       'It cannot be removed: its files share names with the '
-                       'independent Mango and Eggplant models. Remove those '
-                       'individually instead.' % label), None
-
-    if served_by_legacy(track):
-        row, _is_legacy = mlops.resolve_active(track)
-        via = (' (%s)' % row['version_label']) if row else ''
-        crop = label.split()[0]
-        return False, ('%s are still served by the shared legacy Mango & '
-                       'Eggplant model%s, so there is no independent %s version '
-                       'to snapshot. Train %s first to give it its own version; '
-                       'it can then be removed on its own. Nothing was changed.'
-                       % (label, via, crop, crop)), None
-
-    if not artifacts_present(track):
-        return False, 'Those model artifacts are already absent.', None
 
     try:
         version_label, version_id, copied = _snapshot(track)
@@ -482,12 +499,16 @@ def _remove_unlocked(track, username=None):
 # Removing a model deletes files from models/, so it takes app.pipeline_lock
 # like every other write there. The body above is unchanged.
 
-def remove(track, username=None):
+def remove(track, username=None, lock_token=None):
     """Remove a track's deployed artifacts as a unit -- see _remove_unlocked.
-    Returns (ok, message, info)."""
+    Returns (ok, message, info).
+
+    `lock_token` runs the removal inside a pipeline lock the caller already
+    holds (the dataset cascade) instead of being refused by it."""
     from app import pipeline_lock
     try:
-        with pipeline_lock.held('model_remove', crop=track, owner=username):
+        with pipeline_lock.held('model_remove', crop=track, owner=username,
+                                token=lock_token):
             return _remove_unlocked(track, username)
     except pipeline_lock.PipelineBusy as exc:
         return False, str(exc), None

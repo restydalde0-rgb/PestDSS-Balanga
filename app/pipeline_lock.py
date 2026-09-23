@@ -67,6 +67,7 @@ PURPOSES = {
     'evaluate':        'evaluating a model',
     'model_restore':   'restoring a model version',
     'model_remove':    'removing a model',
+    'forecast_remove': 'removing a forecast',
 }
 
 #: Managed datasets that feed a model. Writes to anything else are unlocked.
