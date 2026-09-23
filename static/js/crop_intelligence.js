@@ -238,13 +238,58 @@
   }
 
   // ── Official government outbreak records (compact, primary evidence) ───────
+  //
+  // FILTERABLE BY YEAR AND SEASON. Every record carries a `year` and a `season`
+  // parsed SERVER-SIDE (app.routes.parse_outbreak_period): the periods are
+  // written four different ways ("WS-2021", "Jan–May 2022", "Oct 2022–Jan
+  // 2023", "Nov–Dec 2024 (A)") and guessing at those here would be exactly the
+  // kind of invention this page exists not to do.
+  //
+  // The filter never mutates GOV: the records are the page's own copy of data
+  // shared by every visitor, and each redraw filters into a NEW array.
+  var govCharts = {};
+  var govFilters = {};
+
+  function govRecordsFor(crop) {
+    var f = govFilters[crop.slug] || {};
+    return crop.govKeys.map(function (k) { return GOV[k]; }).filter(Boolean)
+      .map(function (s) {
+        var rows = (s.records || []).filter(function (r) {
+          if (f.from && (r.year === null || r.year < f.from)) { return false; }
+          if (f.to && (r.year === null || r.year > f.to)) { return false; }
+          if (f.season && r.season !== f.season) { return false; }
+          return true;
+        });
+        return { pest: s.pest, records: rows };
+      });
+  }
+
   function renderGovRecords(crop) {
     var canvas = $('ci-govchart-' + crop.slug);
     if (!canvas || !window.Chart) return;
-    var series = crop.govKeys.map(function (k) { return GOV[k]; }).filter(Boolean);
+    var series = govRecordsFor(crop);
     if (!series.length) return;
+    if (govCharts[crop.slug]) { govCharts[crop.slug].destroy(); delete govCharts[crop.slug]; }
 
     var labels = (series[0].records || []).map(function (r) { return r.period; });
+    // An empty selection says so. An empty chart looks like "no outbreaks
+    // happened", which is a different and much stronger claim.
+    var empty = canvas.parentNode.parentNode.querySelector('[data-ci-empty="' + crop.slug + '"]');
+    if (!labels.length) {
+      if (!empty) {
+        empty = document.createElement('div');
+        empty.className = 'alert alert-light border small mb-0';
+        empty.setAttribute('data-ci-empty', crop.slug);
+        canvas.parentNode.parentNode.insertBefore(empty, canvas.parentNode);
+      }
+      empty.textContent = 'No official records for the selected years or season. '
+        + 'The records themselves are unchanged — only this view is narrowed.';
+      empty.classList.remove('d-none');
+      canvas.parentNode.classList.add('d-none');
+      return;
+    }
+    if (empty) { empty.classList.add('d-none'); }
+    canvas.parentNode.classList.remove('d-none');
     var palette = ['#198754', '#dc3545', '#fd7e14', '#6f42c1'];
     var govColor = { rice: '#198754', mango: '#fd7e14', eggplant: '#6f42c1' }[crop.slug] || '#198754';
 
@@ -264,7 +309,7 @@
       };
     });
 
-    new Chart(canvas, {
+    govCharts[crop.slug] = new Chart(canvas, {
       type: crop.govType,
       data: { labels: labels, datasets: datasets },
       options: {
@@ -282,18 +327,37 @@
   }
 
   // ── PAGASA climate charts (real normals — shared environmental driver) ─────
+  //
+  // One month range drives BOTH charts: they are two views of the same twelve
+  // months, and filtering them apart would invite comparing a rainfall window
+  // against a different temperature one. Filters into new arrays; PAGASA is
+  // never modified.
+  var climateCharts = {};
+  var monthFilter = {};
+
+  function monthSlice(values) {
+    var from = monthFilter.from || 1;
+    var to = monthFilter.to || 12;
+    return (values || []).filter(function (_v, i) {
+      return (i + 1) >= from && (i + 1) <= to;
+    });
+  }
+
   function renderClimate() {
     if (!window.Chart || !PAGASA.labels) return;
+    Object.keys(climateCharts).forEach(function (k) {
+      climateCharts[k].destroy(); delete climateCharts[k];
+    });
     var rc = $('pagasaRainfallChart');
     if (rc) {
-      new Chart(rc, {
+      climateCharts.rain = new Chart(rc, {
         type: 'bar',
         data: {
-          labels: PAGASA.labels,
+          labels: monthSlice(PAGASA.labels),
           datasets: [{
-            label: 'Rainfall (mm)', data: PAGASA.rainfall, borderWidth: 1, borderRadius: 4,
+            label: 'Rainfall (mm)', data: monthSlice(PAGASA.rainfall), borderWidth: 1, borderRadius: 4,
             maxBarThickness: 34, borderColor: 'rgba(13,202,240,0.9)',
-            backgroundColor: PAGASA.rainfall.map(function (v) {
+            backgroundColor: monthSlice(PAGASA.rainfall).map(function (v) {
               return v >= 400 ? 'rgba(13,202,240,0.82)' : v >= 100 ? 'rgba(13,202,240,0.45)' : 'rgba(255,193,7,0.70)';
             })
           }]
@@ -307,13 +371,13 @@
     }
     var tc = $('pagasaTempChart');
     if (tc) {
-      new Chart(tc, {
+      climateCharts.temp = new Chart(tc, {
         type: 'line',
         data: {
-          labels: PAGASA.labels,
+          labels: monthSlice(PAGASA.labels),
           datasets: [
-            { label: 'Max °C', data: PAGASA.max_temp, borderColor: 'rgba(220,53,69,0.85)', tension: 0.4, fill: false, pointRadius: 3 },
-            { label: 'Min °C', data: PAGASA.min_temp, borderColor: 'rgba(13,202,240,0.85)', tension: 0.4, fill: false, pointRadius: 3 }
+            { label: 'Max °C', data: monthSlice(PAGASA.max_temp), borderColor: 'rgba(220,53,69,0.85)', tension: 0.4, fill: false, pointRadius: 3 },
+            { label: 'Min °C', data: monthSlice(PAGASA.min_temp), borderColor: 'rgba(13,202,240,0.85)', tension: 0.4, fill: false, pointRadius: 3 }
           ]
         },
         options: {
@@ -321,6 +385,95 @@
           plugins: { legend: { position: 'top', labels: { boxWidth: 12, font: { size: 11 } } } },
           scales: { x: { grid: { display: false } }, y: { title: { display: true, text: '°C' } } }
         }
+      });
+    }
+  }
+
+  // ── Filter controls ────────────────────────────────────────────────────────
+  //
+  // Both filters narrow the VIEW only. Nothing is refetched, nothing is
+  // recomputed on the server, and neither GOV nor PAGASA is modified -- a
+  // filter that edited those would hide records from every later visitor in
+  // this process, which is the bug app.routes avoids by copying them.
+  function num(value) {
+    var n = parseInt(value, 10);
+    return isFinite(n) ? n : null;
+  }
+
+  function setState(row, text) {
+    var el = row.querySelector('[data-ci-role="state"]');
+    if (!el) { return; }
+    if (text) { el.textContent = text; el.classList.remove('d-none'); }
+    else { el.textContent = ''; el.classList.add('d-none'); }
+  }
+
+  function wireGovFilters() {
+    document.querySelectorAll('[data-ci-gov-filter]').forEach(function (row) {
+      var slug = row.getAttribute('data-ci-gov-filter');
+      var crop = CROPS.filter(function (c) { return c.slug === slug; })[0];
+      if (!crop) { return; }
+
+      function apply() {
+        var from = num(row.querySelector('[data-ci-role="from"]').value);
+        var to = num(row.querySelector('[data-ci-role="to"]').value);
+        var season = row.querySelector('[data-ci-role="season"]').value || '';
+        // A backwards range is refused rather than silently swapped: the page
+        // says what it did instead of quietly answering a different question.
+        if (from && to && from > to) {
+          setState(row, 'From ' + from + ' is after To ' + to + ' — range not applied.');
+          govFilters[slug] = { season: season || null };
+        } else {
+          govFilters[slug] = { from: from, to: to, season: season || null };
+          var bits = [];
+          if (from || to) { bits.push((from || 'earliest') + '–' + (to || 'latest')); }
+          if (season) { bits.push(season.toLowerCase() + ' season'); }
+          setState(row, bits.length ? 'Showing ' + bits.join(', ') : '');
+        }
+        renderGovRecords(crop);
+      }
+
+      row.querySelectorAll('select').forEach(function (sel) {
+        sel.addEventListener('change', apply);
+      });
+      var reset = row.querySelector('[data-ci-role="reset"]');
+      if (reset) {
+        reset.addEventListener('click', function () {
+          row.querySelectorAll('select').forEach(function (s) { s.value = ''; });
+          apply();
+        });
+      }
+    });
+  }
+
+  function wireMonthFilter() {
+    var row = document.querySelector('[data-ci-month-filter]');
+    if (!row) { return; }
+
+    function apply() {
+      var from = num(row.querySelector('[data-ci-role="from"]').value);
+      var to = num(row.querySelector('[data-ci-role="to"]').value);
+      if (from && to && from > to) {
+        setState(row, 'From month is after To month — range not applied.');
+        monthFilter = {};
+      } else {
+        monthFilter = { from: from, to: to };
+        var names = PAGASA.labels || [];
+        setState(row, (from || to)
+          ? 'Showing ' + (names[(from || 1) - 1] || from || 'Jan') + '–' +
+            (names[(to || 12) - 1] || to || 'Dec')
+          : '');
+      }
+      renderClimate();
+    }
+
+    row.querySelectorAll('select').forEach(function (sel) {
+      sel.addEventListener('change', apply);
+    });
+    var reset = row.querySelector('[data-ci-role="reset"]');
+    if (reset) {
+      reset.addEventListener('click', function () {
+        row.querySelectorAll('select').forEach(function (s) { s.value = ''; });
+        apply();
       });
     }
   }
@@ -381,6 +534,11 @@
       renderProvenance(crop.name, crop.slug);
       renderGovRecords(crop);
     });
+
+    // Wired after the first draw, so a control can only ever redraw a chart
+    // that already exists.
+    wireGovFilters();
+    wireMonthFilter();
   }
 
   if (document.readyState === 'loading') {

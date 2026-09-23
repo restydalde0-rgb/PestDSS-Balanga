@@ -2,6 +2,7 @@
 {% block title %}Crop Intelligence — Pest DSS Balanga{% endblock %}
 
 {% block content %}
+{% from "_ci_filters.html" import gov_filter, month_filter %}
 <style>
   /* ── Shared visual language with Trends & Forecast (same tokens) ──────────── */
   .ci-page          { background:#f4f6f9; }
@@ -154,6 +155,10 @@
 
   <div class="card chart-card shadow-sm mb-4 border-start border-info border-4">
     <div class="card-body">
+      {# One month range for both climate charts: they are two views of the
+         same twelve months, so filtering them apart would invite comparing a
+         rainfall window against a different temperature window. #}
+      {{ month_filter(month_names) }}
       <div class="row g-3">
         <!-- Rainfall + temp charts side by side (no empty space) -->
         <div class="col-lg-7">
@@ -324,6 +329,7 @@
               <span class="ci-src ci-src-gov"><i class="bi bi-patch-check"></i>Official Government Records</span>
             </div>
             <div class="chart-sub">Area affected (ha) per wet season — Stem Borer &amp; Rice Bug, Balanga City Agriculture Office.</div>
+            {{ gov_filter('rice', outbreak_years.get('rice', []), outbreak_seasons) }}
             <div class="chart-box" style="height:200px"><canvas id="ci-govchart-rice"></canvas></div>
             <button class="btn btn-sm btn-link ci-records-btn text-success mt-1 collapsed p-0" type="button"
                     data-bs-toggle="collapse" data-bs-target="#riceRecords" aria-expanded="false">
@@ -466,6 +472,7 @@
               <span class="ci-src ci-src-gov"><i class="bi bi-patch-check"></i>Official Government Records</span>
             </div>
             <div class="chart-sub">Area affected (ha) during the flowering/early-fruiting window · threshold {{ outbreak_records.mango_hoppers.population_threshold }}.</div>
+            {{ gov_filter('mango', outbreak_years.get('mango', []), outbreak_seasons) }}
             <div class="chart-box" style="height:200px"><canvas id="ci-govchart-mango"></canvas></div>
             <button class="btn btn-sm btn-link ci-records-btn text-warning mt-1 collapsed p-0" type="button"
                     data-bs-toggle="collapse" data-bs-target="#mangoRecords" aria-expanded="false">
@@ -587,6 +594,7 @@
               <span class="ci-src ci-src-gov"><i class="bi bi-patch-check"></i>Official Government Records</span>
             </div>
             <div class="chart-sub">Area affected (ha) per dry-season window · threshold {{ outbreak_records.eggplant_fruit_borer.population_threshold }}.</div>
+            {{ gov_filter('eggplant', outbreak_years.get('eggplant', []), outbreak_seasons) }}
             <div class="chart-box" style="height:200px"><canvas id="ci-govchart-eggplant"></canvas></div>
             <button class="btn btn-sm btn-link ci-records-btn text-purple mt-1 collapsed p-0" type="button"
                     data-bs-toggle="collapse" data-bs-target="#eggplantRecords" aria-expanded="false">

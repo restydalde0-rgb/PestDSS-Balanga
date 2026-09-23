@@ -1,0 +1,68 @@
+{# ── Crop Intelligence filter controls ────────────────────────────────────────
+
+   Two small, self-contained control rows, imported by crop_intelligence.html
+   and wired by static/js/crop_intelligence.js. Both filter data that is ALREADY
+   in the page (the JSON islands), so nothing is re-fetched and no chart is
+   recomputed on the server.
+
+   The government-record filter is rendered once per crop, above that crop's own
+   chart: the three crops cover different years, so one shared control would
+   offer Rice's 2025 to a Mango chart that has no 2025 record. Each control
+   carries its crop's slug, and the script filters that crop's series only. #}
+
+{% macro gov_filter(slug, years, seasons) -%}
+<div class="ci-filter d-flex flex-wrap align-items-end gap-2 mb-2"
+     data-ci-gov-filter="{{ slug }}">
+  <div>
+    <label class="form-label small fw-semibold mb-0" for="ciGovFrom-{{ slug }}">From</label>
+    <select class="form-select form-select-sm" id="ciGovFrom-{{ slug }}" data-ci-role="from">
+      <option value="">Earliest</option>
+      {% for y in years %}<option value="{{ y }}">{{ y }}</option>{% endfor %}
+    </select>
+  </div>
+  <div>
+    <label class="form-label small fw-semibold mb-0" for="ciGovTo-{{ slug }}">To</label>
+    <select class="form-select form-select-sm" id="ciGovTo-{{ slug }}" data-ci-role="to">
+      <option value="">Latest</option>
+      {% for y in years %}<option value="{{ y }}">{{ y }}</option>{% endfor %}
+    </select>
+  </div>
+  <div>
+    <label class="form-label small fw-semibold mb-0" for="ciGovSeason-{{ slug }}">Season</label>
+    <select class="form-select form-select-sm" id="ciGovSeason-{{ slug }}" data-ci-role="season">
+      <option value="">All seasons</option>
+      {% for s in seasons %}<option value="{{ s }}">{{ s }} season</option>{% endfor %}
+    </select>
+  </div>
+  <button type="button" class="btn btn-outline-secondary btn-sm" data-ci-role="reset">
+    <i class="bi bi-x-circle me-1"></i>Reset
+  </button>
+  {# What the chart is currently showing, in words. Hidden until a filter is
+     applied, so an unfiltered chart carries no chrome. #}
+  <span class="small text-muted d-none" data-ci-role="state" role="status" aria-live="polite"></span>
+</div>
+{%- endmacro %}
+
+
+{% macro month_filter(month_names) -%}
+<div class="ci-filter d-flex flex-wrap align-items-end gap-2 mb-2" data-ci-month-filter>
+  <div>
+    <label class="form-label small fw-semibold mb-0" for="ciMonthFrom">From</label>
+    <select class="form-select form-select-sm" id="ciMonthFrom" data-ci-role="from">
+      <option value="">January</option>
+      {% for m in month_names %}<option value="{{ loop.index }}">{{ m }}</option>{% endfor %}
+    </select>
+  </div>
+  <div>
+    <label class="form-label small fw-semibold mb-0" for="ciMonthTo">To</label>
+    <select class="form-select form-select-sm" id="ciMonthTo" data-ci-role="to">
+      <option value="">December</option>
+      {% for m in month_names %}<option value="{{ loop.index }}">{{ m }}</option>{% endfor %}
+    </select>
+  </div>
+  <button type="button" class="btn btn-outline-secondary btn-sm" data-ci-role="reset">
+    <i class="bi bi-x-circle me-1"></i>Reset
+  </button>
+  <span class="small text-muted d-none" data-ci-role="state" role="status" aria-live="polite"></span>
+</div>
+{%- endmacro %}

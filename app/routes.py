@@ -159,6 +159,102 @@ OUTBREAK_RECORDS = {
 }
 
 
+#: Month names as the outbreak periods write them, including the abbreviations
+#: the records actually use.
+_MONTH_NUM = {m.lower()[:3]: i for i, m in enumerate(MONTH_NAMES) if m}
+
+#: "WS-2021" / "DS-2022" -- a whole season, named outright.
+_SEASON_CODE_RE = re.compile(r'^(WS|DS)-(\d{4})$', re.I)
+#: "Jan-May 2022" -- two months inside one year.
+_MONTH_RANGE_RE = re.compile(
+    r'^([A-Za-z]{3,9})\s*[-–]\s*([A-Za-z]{3,9})\s+(\d{4})$')
+#: "Oct 2022-Jan 2023" -- a range that crosses a year boundary.
+_CROSS_YEAR_RE = re.compile(
+    r'^([A-Za-z]{3,9})\s+(\d{4})\s*[-–]\s*([A-Za-z]{3,9})\s+(\d{4})$')
+#: A trailing "(A)" / "(B)" distinguishes two records of the same period.
+_SUFFIX_RE = re.compile(r'\s*\([A-Za-z0-9]+\)\s*$')
+
+#: Balanga's wet season, the same rule the observation records use
+#: (analytics.build_crop_records: 'Wet' if 6 <= month <= 11 else 'Dry').
+SEASON_WET, SEASON_DRY = 'Wet', 'Dry'
+
+
+def _season_of_month(month):
+    return SEASON_WET if 6 <= month <= 11 else SEASON_DRY
+
+
+def parse_outbreak_period(period):
+    """(year, season) for one official outbreak record's period string.
+
+    The records are written the way the Agriculture Office writes them, in four
+    shapes: "WS-2021", "Jan-May 2022", "Oct 2022-Jan 2023" and "Nov-Dec 2024
+    (A)". A filter cannot guess at those in the browser, so they are parsed
+    here, once, and each record carries its own year and season.
+
+    A RANGE THAT CROSSES A YEAR is filed under the year it STARTS -- "Oct
+    2022-Jan 2023" is 2022 -- which is also the order the chart already draws
+    them in. Its season likewise comes from the month it starts.
+
+    Returns (None, None) for anything unrecognised: an unparsed record stays
+    visible under "All years" rather than vanishing from the page.
+    """
+    text = _SUFFIX_RE.sub('', str(period or '').strip())
+
+    m = _SEASON_CODE_RE.match(text)
+    if m:
+        return int(m.group(2)), (SEASON_WET if m.group(1).upper() == 'WS'
+                                 else SEASON_DRY)
+
+    m = _CROSS_YEAR_RE.match(text)
+    if m:
+        start = _MONTH_NUM.get(m.group(1).lower()[:3])
+        if start:
+            return int(m.group(2)), _season_of_month(start)
+        return None, None
+
+    m = _MONTH_RANGE_RE.match(text)
+    if m:
+        start = _MONTH_NUM.get(m.group(1).lower()[:3])
+        if start:
+            return int(m.group(3)), _season_of_month(start)
+    return None, None
+
+
+def outbreak_records_with_periods(records):
+    """`records` with each record's year and season attached, as NEW objects.
+
+    A DEEP copy on purpose. OUTBREAK_RECORDS is a module global shared by every
+    request in the process; writing the parsed fields into it would be a
+    per-request mutation of state the next visitor also reads.
+    """
+    out = {}
+    for key, series in records.items():
+        rows = []
+        for row in series.get('records') or []:
+            year, season = parse_outbreak_period(row.get('period'))
+            fresh = dict(row)
+            fresh['year'] = year
+            fresh['season'] = season
+            rows.append(fresh)
+        fresh_series = dict(series)
+        fresh_series['records'] = rows
+        fresh_series['years'] = sorted({r['year'] for r in rows
+                                        if r['year'] is not None})
+        out[key] = fresh_series
+    return out
+
+
+def outbreak_years_by_crop(records):
+    """{crop slug: [years]} across every series that crop's chart draws."""
+    years = {}
+    for series in records.values():
+        slug = str(series.get('crop') or '').lower()
+        for row in series.get('records') or []:
+            if row.get('year') is not None:
+                years.setdefault(slug, set()).add(row['year'])
+    return {slug: sorted(found) for slug, found in years.items()}
+
+
 def _get_pagasa_advisory(month: int) -> str:
     """Return a short PAGASA-informed seasonal advisory for the given month."""
     d = PAGASA_MONTHLY.get(month, {})
@@ -1935,8 +2031,10 @@ def crop_intelligence():
     # from every later visitor until a restart.
     rendered = {c for c, v in gov_visibility.items()
                 if v['visible'] or v['toggle_allowed']}
-    outbreak_records = {k: v for k, v in OUTBREAK_RECORDS.items()
-                        if v['crop'] in rendered}
+    # Parsed year/season per record, on COPIES -- see
+    # outbreak_records_with_periods for why it may not be done in place.
+    outbreak_records = outbreak_records_with_periods(
+        {k: v for k, v in OUTBREAK_RECORDS.items() if v['crop'] in rendered})
     crop_records = [r for r in analytics.build_crop_records()
                     if r.get('crop') in present]
     crop_provenance = {c: v for c, v in analytics.crop_provenance().items()
@@ -1958,6 +2056,14 @@ def crop_intelligence():
         # Per-crop government-records visibility (gov_record_visibility).
         gov_visibility=gov_visibility,
         pagasa_chart_data=_build_pagasa_chart_data(),
+        # Every year and season the rendered records actually cover, so the
+        # filter offers what exists rather than a guessed range.
+        # Per CROP, not per series: Rice's chart draws Stem Borer and Rice Bug
+        # together, and the three crops cover different years -- one shared list
+        # would offer a Mango chart a year it has no record for.
+        outbreak_years=outbreak_years_by_crop(outbreak_records),
+        outbreak_seasons=[SEASON_DRY, SEASON_WET],
+        month_names=MONTH_NAMES[1:],
         # Which observation datasets still exist. Drives both the Jinja prose
         # and (via a JSON island) the client-side tiles, so the sentences and
         # the numbers can never disagree about what is on disk.

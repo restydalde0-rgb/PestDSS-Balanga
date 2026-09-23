@@ -64,7 +64,11 @@ def enrich_ids(slug):
 
 
 def gov_ids(slug):
-    return ['ci-govchart-' + slug, slug + 'Records']
+    # The year/season filter renders directly above the chart, inside the same
+    # government block, so its three controls belong to this list -- and to the
+    # gated panel's contents, which must hold the block WHOLE or not at all.
+    return ['ciGovFrom-' + slug, 'ciGovTo-' + slug, 'ciGovSeason-' + slug,
+            'ci-govchart-' + slug, slug + 'Records']
 
 
 def guide_ids(slug):
