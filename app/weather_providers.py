@@ -56,6 +56,12 @@ from calendar import monthrange
 from datetime import date, datetime, timezone
 
 _BASE_DIR    = os.path.dirname(os.path.dirname(__file__))
+#: NOT the managed "Weather Dataset" (data/raw/Weather Data.csv, with the
+#: space), which Dataset Management owns and which feeds analytics. This is the
+#: fixed monthly reference file the preprocessing pipeline also reads. The two
+#: are deliberately separate -- see AUTH_RBAC_DEVELOPER_AUDIT.md 6.4 -- and the
+#: near-identical names are the only thing about them that is alike: removing
+#: the managed dataset does not affect Historical Monthly Reference.
 WEATHER_CSV  = os.path.join(_BASE_DIR, 'data', 'raw', 'weather_data.csv')
 
 # City of Balanga, Bataan -- the same municipal anchor point used for the

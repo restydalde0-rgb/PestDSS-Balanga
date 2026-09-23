@@ -94,7 +94,14 @@ DATASETS = {
     },
     'weather': {
         'label': 'Weather Dataset',
-        'description': 'Daily weather observations used by analytics & seasonal context.',
+        # Says what it is NOT, because the two weather files look alike and
+        # are deliberately separate: this daily Visual Crossing export feeds
+        # analytics, while Predict's Historical Monthly Reference reads its own
+        # fixed monthly file (app/weather_providers.WEATHER_CSV), which this
+        # dataset's removal does not affect.
+        'description': ('Daily weather observations used by analytics & seasonal '
+                        'context. Not the source of Predict\'s Historical Monthly '
+                        'Reference, which reads its own fixed monthly file.'),
         'path': P.WEATHER_FILE_CSV,
         'icon': 'bi-cloud-sun',
         'accent': 'info',

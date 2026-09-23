@@ -78,6 +78,15 @@ S_VALIDATION_FAILED = 'Validation Failed'
 S_BACKTEST_FAILED = 'Backtest Failed'
 S_ACTIVATION_FAILED = 'Activation Failed'
 S_DATASET_UNVERIFIED = 'Dataset Unverified'
+#: The managed dataset this track forecasts from is no longer on disk.
+#:
+#: The classifier has said this since Phase 2 (mlops.model_status ->
+#: 'Dataset Removed'); the forecast said nothing at all, so a removed dataset
+#: left the public projection being served with no disclosure while the
+#: classifier beside it declared the same fact. Ranked above Needs Revalidation
+#: and Active for the same reason mlops ranks it there: a revalidation would
+#: answer a changed dataset, but there is nothing left to revalidate against.
+S_DATASET_REMOVED = 'Dataset Removed'
 S_NONE = 'No Approved Forecast'
 
 STATE_TONE = {
@@ -87,6 +96,10 @@ STATE_TONE = {
     S_CANDIDATE_READY: 'primary', S_AWAITING_APPROVAL: 'primary',
     S_VALIDATION_FAILED: 'danger', S_BACKTEST_FAILED: 'danger',
     S_ACTIVATION_FAILED: 'danger', S_NONE: 'secondary',
+    # Amber, not red: the dataset being gone is a fact about the data, not a
+    # failure of the forecast -- the same distinction Phase 4 drew between a
+    # forecast that was not produced and one that failed.
+    S_DATASET_REMOVED: 'warning',
 }
 
 
@@ -167,6 +180,22 @@ def latest_version(track):
         (track,)).fetchone()
     conn.close()
     return _row_to_dict(row)
+
+
+def _dataset_is_removed(track):
+    """Is this track's managed dataset absent from disk?
+
+    Delegated to mlops.dataset_state rather than probed here: the classifier
+    already answers this question, and two probes are two chances to disagree
+    about one crop's data.
+    """
+    try:
+        from app import mlops
+        return mlops.dataset_state(dataset_key(track)) == mlops.DATASET_STATE_MISSING
+    except Exception:                                           # noqa: BLE001
+        # A status page must render. Unknown is reported as "not removed",
+        # which is the state every other branch below already handles.
+        return False
 
 
 def current_dataset_fingerprint(track):
@@ -939,6 +968,29 @@ def forecast_status(track):
     active = active_version(track)
     latest = latest_version(track)
     current_fp = current_dataset_fingerprint(track)
+
+    # Is the dataset this track forecasts from still there? Asked through
+    # mlops.dataset_state, the same probe the classifier's status uses, so the
+    # two sides of one crop cannot disagree about whether its data exists.
+    # Below a running job (a run in flight describes itself) and above
+    # everything that describes the ACTIVE forecast, because a projection
+    # standing on a dataset that is gone must say so before it says anything
+    # else about itself.
+    if _dataset_is_removed(track):
+        detail = ('The %s dataset has been removed from the system. The '
+                  'forecast below is the last one approved from it and is '
+                  'still being served; it cannot be revalidated or rerun '
+                  'until the dataset is restored.' % track_crop(track))
+        if not active:
+            detail = ('The %s dataset has been removed from the system. No '
+                      'forecast can be validated or run until it is restored.'
+                      % track_crop(track))
+        out = {'state': S_DATASET_REMOVED, 'tone': STATE_TONE[S_DATASET_REMOVED],
+               'detail': detail, 'running': False, 'dataset_removed': True}
+        if active:
+            out.update(active_label=active['version_label'],
+                       active_method=active['champion_method'])
+        return out
 
     if last.get('track') == track and last.get('status') == 'Failed' and not active:
         return {'state': S_BACKTEST_FAILED, 'tone': STATE_TONE[S_BACKTEST_FAILED],

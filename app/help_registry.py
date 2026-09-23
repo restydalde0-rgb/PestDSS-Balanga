@@ -609,9 +609,11 @@ _AUTHORED = {
         'title': 'Weather Source',
         'eyebrow': 'Provenance',
         'icon': 'bi-cloud-arrow-down',
-        'description': ('Where the environmental values came from: typed in manually, '
-                        'retrieved from the online current-weather service, or loaded '
-                        'from the project\'s validated historical dataset.'),
+        'description': ('Where the environmental values came from: typed in '
+                        'manually, or loaded from the project\'s fixed file of '
+                        'validated monthly records. Older predictions may also '
+                        'name the online current-weather service, which the form '
+                        'no longer offers.'),
         'blocks': [
             {'label': 'Why it is recorded',
              'text': 'The source is stored with the prediction so a past result can be '
