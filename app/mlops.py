@@ -1425,6 +1425,35 @@ def _launch(task, username, python, start_ts, lock_token,
                username=username)
     started_label = datetime.now().strftime('%b %d, %Y %I:%M %p')
 
+    #: The run's outcome, held until every bit of cleanup is done.
+    #:
+    #: WHY THE SLOT IS FREED LAST
+    #: The worker used to publish `running=False` and then go on to discard the
+    #: candidate directory and release the pipeline lock. Anything watching the
+    #: slot -- the ML page, model_restore, model_removal, and the tests -- could
+    #: therefore see "idle" while an orphan directory still sat in versions/ and
+    #: the lock was still held. That is not a test artifact: it is the window in
+    #: which a restore could start against a half-cleaned run.
+    #:
+    #: So the result is parked here, and _run publishes it at the very end,
+    #: after the candidate is discarded, the forecast phase has finished and the
+    #: lock is released. "Not running" now means cleanup is genuinely done.
+    _outcome = {}
+
+    def _finish(result):
+        """Record the run's result. Published by _run once cleanup is done."""
+        _outcome['result'] = result
+
+    def _publish():
+        """Free the job slot. Called once, last, from _run's finally."""
+        with _lock:
+            if _job['running'] and _job['task'] == task:
+                _job.update(running=False, task=None, label=None,
+                            started_at=None, started_ts=None, phase=None,
+                            started_by=None, log_path=None,
+                            last_result=_outcome.get('result')
+                            or _job.get('last_result'))
+
     # Phase 4 Stage 3. One id per upload-triggered pipeline run, carried by
     # BOTH systems' pipeline_runs rows. Two rows, not one: the classifier and
     # the forecast succeed or fail independently, so a single row could not
@@ -1507,37 +1536,37 @@ def _launch(task, username, python, start_ts, lock_token,
             except Exception:                                  # noqa: BLE001
                 pass
             _record('failed', 'crash', detail)
-            with _lock:
-                if _job['running'] and _job['task'] == task:
-                    _job.update(running=False, task=None, label=None,
-                                started_at=None, started_ts=None, phase=None,
-                                started_by=None, log_path=None,
-                                last_result={
-                                    'task': task,
-                                    'label': TASKS[task]['label'],
-                                    'status': 'Failed', 'detail': detail,
-                                    'version': None, 'log_path': log_path,
-                                    'exit_code': None, 'verified': {},
-                                    'elapsed_seconds': round(
-                                        time.time() - start_ts, 1),
-                                    'backup_dir': None,
-                                    'finished_at': datetime.now()
-                                    .strftime('%b %d, %Y %I:%M %p'),
-                                })
-            # The half-written package goes too. _run_body discards it on every
-            # path it controls, but an exception escaping it would otherwise
-            # leave a directory that no version row points at -- invisible to
-            # every page, and indistinguishable from a real archive on disk.
+            # The half-written package goes BEFORE the slot is freed. _run_body
+            # discards it on every path it controls, but an exception escaping
+            # it would otherwise leave a directory that no version row points at
+            # -- invisible to every page, and indistinguishable from a real
+            # archive on disk.
             _discard_candidate(cand_dir)
+            _finish({
+                'task': task, 'label': TASKS[task]['label'],
+                'status': 'Failed', 'detail': detail,
+                'version': None, 'log_path': log_path,
+                'exit_code': None, 'verified': {},
+                'elapsed_seconds': round(time.time() - start_ts, 1),
+                'backup_dir': None,
+                'finished_at': datetime.now().strftime('%b %d, %Y %I:%M %p'),
+            })
         finally:
             # The forecast phase runs INSIDE the held lock, whatever the
             # classifier did -- candidate, blocked or crashed. Its own nested
             # finally guarantees the release still happens.
+            #
+            # ORDER MATTERS, and it is the point of this block: forecast, then
+            # release the lock, and only THEN free the job slot. Anything that
+            # sees the slot free can rely on the cleanup behind it being done.
             try:
                 _chain_forecast()
             finally:
-                if lock_token:
-                    pipeline_lock.release(lock_token)
+                try:
+                    if lock_token:
+                        pipeline_lock.release(lock_token)
+                finally:
+                    _publish()
 
     def _child_env():
         """Environment for the training subprocess.
@@ -1588,21 +1617,16 @@ def _launch(task, username, python, start_ts, lock_token,
         except Exception:                                       # noqa: BLE001
             pass
         _clear_prediction_caches()
-        with _lock:
-            _job.update(running=False, task=None, label=None, started_at=None,
-                        started_ts=None, phase=None, started_by=None,
-                        log_path=None,
-                        last_result={
-                            'task': task, 'label': TASKS[task]['label'],
-                            'status': STATUS_BLOCKED, 'detail': detail,
-                            'version': None, 'log_path': log_path,
-                            'exit_code': None, 'verified': {},
-                            'readiness': report or {},
-                            'elapsed_seconds': round(time.time() - start_ts, 1),
-                            'backup_dir': None,
-                            'finished_at': datetime.now()
-                            .strftime('%b %d, %Y %I:%M %p'),
-                        })
+        _finish({
+            'task': task, 'label': TASKS[task]['label'],
+            'status': STATUS_BLOCKED, 'detail': detail,
+            'version': None, 'log_path': log_path,
+            'exit_code': None, 'verified': {},
+            'readiness': report or {},
+            'elapsed_seconds': round(time.time() - start_ts, 1),
+            'backup_dir': None,
+            'finished_at': datetime.now().strftime('%b %d, %Y %I:%M %p'),
+        })
 
     def _preflight(readiness_holder):
         """Readiness gate, then the EDA snapshot. (ok, detail).
@@ -1767,22 +1791,17 @@ def _launch(task, username, python, start_ts, lock_token,
                    status=status, details=detail, username=username)
         _record('succeeded' if status == 'Success' else 'failed', stage,
                 detail, version_label=version_label, rc=rc)
-        with _lock:
-            _job.update(running=False, task=None, label=None,
-                        started_at=None, started_ts=None, phase=None,
-                        started_by=None, log_path=None,
-                        last_result={
-                            'task': task, 'label': TASKS[task]['label'],
-                            'status': status, 'detail': detail,
-                            'version': version_label, 'log_path': log_path,
-                            'exit_code': rc,
-                            'verified': verified,
-                            'elapsed_seconds': round(time.time() - start_ts, 1),
-                            'backup_dir': (os.path.relpath(pre_backup_dir, BASE_DIR)
-                                           if pre_backup_dir else None),
-                            'finished_at': datetime.now()
-                            .strftime('%b %d, %Y %I:%M %p'),
-                        })
+        _finish({
+            'task': task, 'label': TASKS[task]['label'],
+            'status': status, 'detail': detail,
+            'version': version_label, 'log_path': log_path,
+            'exit_code': rc,
+            'verified': verified,
+            'elapsed_seconds': round(time.time() - start_ts, 1),
+            'backup_dir': (os.path.relpath(pre_backup_dir, BASE_DIR)
+                           if pre_backup_dir else None),
+            'finished_at': datetime.now().strftime('%b %d, %Y %I:%M %p'),
+        })
 
     threading.Thread(target=_run, daemon=True).start()
     return True, f'{TASKS[task]["label"]} started.'
