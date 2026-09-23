@@ -482,6 +482,20 @@
             <input type="file" class="form-control" id="importFile" name="file" accept=".csv" required />
             <div class="form-text" id="importHint"></div>
           </div>
+
+          {# Check first, import second. The dry run writes nothing -- no
+             backup, no dataset, no state, no rejected-rows report -- so it can
+             be run as often as you like, and Import stays its own deliberate
+             click rather than something that happens because you looked. #}
+          <div class="mt-3">
+            <button type="button" class="btn btn-outline-secondary btn-sm"
+                    id="importCheckBtn" data-i18n="ds-import-check">
+              <i class="bi bi-search me-1"></i>Check file first
+            </button>
+            <span class="form-text ms-2" data-i18n="ds-import-check-note">Shows what would
+              be kept or rejected. Changes nothing.</span>
+          </div>
+          <div class="mt-2 d-none" id="importPreview" role="status" aria-live="polite"></div>
         </div>
         <div class="modal-footer border-top bg-light">
           <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal" data-i18n="btn-cancel">Cancel</button>

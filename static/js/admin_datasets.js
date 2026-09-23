@@ -53,6 +53,10 @@ function wireDatasetCards() {
       // would silently re-submit the previous file).
       const file = document.getElementById('importFile');
       if (file) file.value = '';
+      // ...and with it any verdict about the file that is no longer chosen.
+      clearImportPreview();
+      const checkBtn = document.getElementById('importCheckBtn');
+      if (checkBtn) checkBtn.dataset.key = key;
 
       new bootstrap.Modal(document.getElementById('importModal')).show();
     });
@@ -139,6 +143,96 @@ function wireDatasetCards() {
       if (!ok) ev.preventDefault();
     });
   });
+
+  wireImportPreview();
+}
+
+// ---- Check file first (dry run) ----
+//
+// Asks the server what an import WOULD do, and shows it. The endpoint writes
+// nothing: no backup, no dataset, no state file, no rejected-rows report, and
+// it takes no pipeline lock. So this can be pressed as often as you like, and
+// Import remains its own deliberate click -- nothing is imported because you
+// looked at it.
+function clearImportPreview() {
+  const box = document.getElementById('importPreview');
+  if (!box) return;
+  box.className = 'mt-2 d-none';
+  box.innerHTML = '';
+}
+
+function showImportPreview(tone, html) {
+  const box = document.getElementById('importPreview');
+  if (!box) return;
+  box.className = `mt-2 alert alert-${tone} py-2 px-3 small mb-0`;
+  box.innerHTML = html;
+}
+
+function wireImportPreview() {
+  const btn = document.getElementById('importCheckBtn');
+  if (!btn || btn.dataset.wired === '1') return;
+  btn.dataset.wired = '1';
+
+  btn.addEventListener('click', async () => {
+    const key = btn.dataset.key;
+    const input = document.getElementById('importFile');
+    const file = input && input.files && input.files[0];
+    if (!key || !file) {
+      showImportPreview('warning', 'Choose a CSV file first, then check it.');
+      return;
+    }
+
+    const body = new FormData();
+    body.append('file', file);
+    btn.disabled = true;
+    showImportPreview('light border', 'Checking the file…');
+    try {
+      const doFetch = window.PestCSRF ? window.PestCSRF.fetch : fetch;
+      const resp = await doFetch(`/admin/datasets/${key}/preview`, {
+        method: 'POST', body, credentials: 'same-origin',
+      });
+      const data = await resp.json();
+      renderImportPreview(data);
+    } catch (e) {
+      showImportPreview('warning',
+        'The file could not be checked just now. You can still import it — '
+        + 'the import runs the same validation and changes nothing until it passes.');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
+
+function renderImportPreview(data) {
+  const esc = (s) => String(s === null || s === undefined ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+  if (!data || data.ok !== true) {
+    // A structural refusal is the same one the import itself would give, so it
+    // is reported as a refusal, not as a hiccup.
+    showImportPreview('danger',
+      '<strong>This file would be rejected.</strong>'
+      + `<div class="mt-1">${esc((data && data.error) || 'The file could not be read.')}</div>`
+      + '<div class="text-muted mt-1">Nothing was changed — this was only a check.</div>');
+    return;
+  }
+
+  const n = (v) => Number(v || 0).toLocaleString();
+  const lines = [
+    `<div><strong>${n(data.uploaded_rows)}</strong> rows in the file.</div>`,
+    `<div><strong>${n(data.would_keep)}</strong> would be kept, `
+    + `<strong>${n(data.would_reject)}</strong> would be rejected.</div>`,
+  ];
+  if (data.rows_corrected) {
+    lines.push(`<div>${n(data.rows_corrected)} would be cleaned up `
+      + '(spacing, label spelling, number formats).</div>');
+  }
+  if (!data.would_commit) {
+    lines.unshift('<strong>This file would be rejected: no valid rows.</strong>');
+  }
+  lines.push('<div class="text-muted mt-1">Nothing has changed yet. '
+    + 'Press Import to apply it.</div>');
+  showImportPreview(data.would_commit ? 'success' : 'danger', lines.join(''));
 }
 
 // ---- Record table (dataset_view.html) --------------------------------------

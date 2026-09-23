@@ -427,6 +427,36 @@ def dataset_row_delete(key, rid):
                             page=request.args.get('page', 1)))
 
 
+@admin.route('/datasets/<key>/preview', methods=['POST'])
+def dataset_preview(key):
+    """Dry run: what an import of this file WOULD do. Writes nothing.
+
+    Deliberately separate from dataset_import, and deliberately harmless:
+    ds.preview_import takes no pipeline lock, writes no backup, no dataset, no
+    state file and no rejected-rows report. Checking a file is not a mutation,
+    so it neither waits for a running pipeline nor blocks one -- and the moment
+    someone most wants to check a file is while a run is in flight.
+
+    Answers JSON in every outcome, including a refusal, because the browser
+    asks for it with fetch().
+    """
+    _dataset_or_404(key)
+    file = request.files.get('file')
+    if file is None or file.filename == '':
+        return jsonify({'ok': False, 'stage': 'no_file',
+                        'error': 'Please choose a CSV file to check.'}), 400
+    try:
+        result = ds.preview_import(key, file)
+    except ds.DatasetError as exc:
+        return jsonify({'ok': False, 'stage': 'refused', 'error': str(exc)})
+    except Exception as exc:                                    # noqa: BLE001
+        return jsonify({'ok': False, 'stage': 'error',
+                        'error': 'The file could not be checked (%s).' % exc})
+    # A dry run is not an action on the dataset, so it writes no audit row --
+    # audit records what CHANGED, and nothing did.
+    return jsonify(result)
+
+
 @admin.route('/datasets/<key>/restore', methods=['POST'])
 def dataset_restore(key):
     """Restore one snapshot over the live dataset file.

@@ -1002,6 +1002,55 @@ def delete_row(key, row_id):
     return _locked('record_edit', key, _delete_row_unlocked, key, row_id)
 
 
+def preview_import(key, file_storage):
+    """Say what an import of this file WOULD do. Writes nothing, anywhere.
+
+    Same parse and the same dv.clean_and_validate the real import runs, so the
+    verdict is the real one rather than a second opinion. What it deliberately
+    does NOT do is every step that leaves a trace: no backup, no atomic write,
+    no verification of an output that was never produced, no cache
+    invalidation, no dataset-state file, no rejected-rows CSV.
+
+    IT TAKES NO PIPELINE LOCK, on purpose. A dry run changes nothing, so it can
+    neither corrupt a run in flight nor be worth blocking one for -- and
+    checking a file while a training run holds the lock is exactly when someone
+    wants to.
+
+    Returns {'ok': True, ...counts...} for a readable file, or
+    {'ok': False, 'error': ...} when the structure is wrong -- the same
+    structural refusal the real import raises DatasetError for.
+    """
+    expected = DATASETS[key]['expected_columns']
+    try:
+        raw = pd.read_csv(file_storage.stream, dtype=str,
+                          keep_default_na=False, encoding='utf-8-sig')
+    except (pd.errors.ParserError, pd.errors.EmptyDataError,
+            UnicodeDecodeError, ValueError) as exc:
+        return {'ok': False, 'stage': 'parse',
+                'error': f'The uploaded file is not a readable CSV ({exc}).'}
+
+    schema_err = _schema_error(key, list(raw.columns))
+    if schema_err:
+        return {'ok': False, 'stage': 'schema', 'error': schema_err,
+                'uploaded_rows': len(raw), 'expected_columns': list(expected)}
+
+    clean, rejected, summary = dv.clean_and_validate(key, raw)
+    would_keep = int(summary.get('final_row_count') or 0)
+    return {
+        'ok': True,
+        'stage': 'validated',
+        'uploaded_rows': int(summary.get('uploaded_rows') or len(raw)),
+        'would_keep': would_keep,
+        'would_reject': int(summary.get('rows_rejected') or len(rejected)),
+        'rows_corrected': int(summary.get('rows_corrected') or 0),
+        # A file with nothing left would be REFUSED by the real import; saying
+        # so here is the whole point of checking first.
+        'would_commit': would_keep > 0,
+        'dataset': key,
+        'filename': getattr(file_storage, 'filename', None),
+    }
+
+
 def prepare_import(key, file_storage, lock_token=None):
     """Import a CSV into a managed dataset -- see _prepare_import_unlocked for
     the full pipeline. Takes the cross-process lock for crop datasets, or runs
