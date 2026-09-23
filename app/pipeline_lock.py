@@ -60,6 +60,10 @@ PURPOSES = {
     'dataset_restore': 'restoring a dataset',
     'dataset_remove':  'removing a dataset',
     'train':           'training a model',
+    # Phase 4 Stage 3: the forecast phase of an upload-triggered pipeline. Its
+    # own purpose so a refusal during that phase says what is happening NOW
+    # rather than showing the 'import' or 'train' label the run started with.
+    'forecast':        'forecasting',
     'evaluate':        'evaluating a model',
     'model_restore':   'restoring a model version',
     'model_remove':    'removing a model',

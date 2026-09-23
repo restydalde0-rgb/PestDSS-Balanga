@@ -33,6 +33,7 @@ import time
 from datetime import datetime
 
 from app import DB_PATH
+from app import pipeline_lock
 from app.db import log_action
 from src import interpreter
 from src import paths as P
@@ -333,8 +334,14 @@ def get_status():
     return status
 
 
-def _ml_busy_conflict(track):
+def _ml_busy_conflict(track, lock_token=None):
     """One-way interlock with everything that writes this crop's dataset.
+
+    `lock_token` is a lock the CALLER already holds and is running this
+    forecast inside (Phase 4 Stage 3: the upload-triggered pipeline, after its
+    classifier step). That holder is not in conflict with itself -- without
+    this, a chained forecast would refuse itself, because the pipeline holds
+    this very crop's lock for the whole run.
 
     A forecast run reads the managed dataset CSV, so it must not start while
     that CSV is being imported, edited, restored or removed, or while a
@@ -348,8 +355,9 @@ def _ml_busy_conflict(track):
     CSV, were never covered. Reading the cross-process lock fixes both.
     """
     try:
-        from app import pipeline_lock
         holder = pipeline_lock.status()
+        if holder and lock_token and holder.get('token') == lock_token:
+            return None
         if holder and holder.get('crop') == dataset_key(track):
             return ('The %s dataset is in use: %s'
                     % (dataset_key(track), pipeline_lock.describe(holder)))
@@ -359,11 +367,22 @@ def _ml_busy_conflict(track):
 
 
 def start_backtest(track, username, cfg=None, composition='all',
-                   forecast_horizon=None):
+                   forecast_horizon=None, lock_token=None, run_group=None,
+                   trigger=None):
     """Launch a Fit & Backtest run in the background. Returns (ok, message).
 
     Never activates anything: on success the new version lands as
-    approval_status='draft', active=0.
+    approval_status='draft', active=0 -- chained runs included.
+
+    `lock_token` is a pipeline lock the caller holds and goes on holding. The
+    forecast NEVER acquires or releases that lock. It borrows the token only to
+    avoid refusing itself in _ml_busy_conflict, and to relabel the lock so a
+    refusal during this phase reads "Forecasting is in progress" instead of
+    naming the import or training that started the run. Releasing it belongs to
+    the classifier worker's own finally -- see app/mlops.py.
+
+    `run_group` ties this run's pipeline_runs row to the classifier row of the
+    same upload-triggered pipeline; `trigger` records how the run was started.
     """
     if not valid_track(track):
         return False, 'Unknown forecast track.'
@@ -383,7 +402,7 @@ def start_backtest(track, username, cfg=None, composition='all',
             return False, (f'Forecast horizon must be one of '
                            f'{", ".join(str(h) for h in F.HORIZONS)} months.')
 
-    conflict = _ml_busy_conflict(track)
+    conflict = _ml_busy_conflict(track, lock_token=lock_token)
     if conflict:
         return False, conflict
 
@@ -429,15 +448,26 @@ def start_backtest(track, username, cfg=None, composition='all',
     if forecast_horizon:
         args += ['--forecast-horizon', str(forecast_horizon)]
 
+    # The lock now describes the phase that is actually running. Only the
+    # token's own holder may relabel it, and only while it still holds it.
+    if lock_token:
+        try:
+            pipeline_lock.relabel(lock_token, 'forecast',
+                                  crop=dataset_key(track))
+        except Exception:                                       # noqa: BLE001
+            pass
+
     t = threading.Thread(target=_run, args=(track, label, out_dir, log_path,
                                             args, username, composition,
                                             clean_cfg),
+                         kwargs={'trigger': trigger, 'run_group': run_group},
                          daemon=True)
     t.start()
     return True, f'Fit & Backtest started for {track_crop(track)}.'
 
 
-def _run(track, label, out_dir, log_path, args, username, composition, cfg):
+def _run(track, label, out_dir, log_path, args, username, composition, cfg,
+         trigger=None, run_group=None):
     """Background worker: run the subprocess, verify, then register the version."""
     status, detail, version_id, rc = 'Success', '', None, None
     try:
@@ -487,7 +517,7 @@ def _run(track, label, out_dir, log_path, args, username, composition, cfg):
     # record_forecast_run_safely never raises: bookkeeping cannot strand the
     # job slot below.
     _record_run(track, label, out_dir, log_path, username, status, detail,
-                version_id, rc)
+                version_id, rc, trigger=trigger, run_group=run_group)
 
     with _lock:
         _job.update({
@@ -504,13 +534,86 @@ def _run(track, label, out_dir, log_path, args, username, composition, cfg):
 
 
 def _record_run(track, label, out_dir, log_path, username, status, detail,
-                version_id, rc):
+                version_id, rc, trigger=None, run_group=None):
     from app import pipeline_runs as pr
     pr.record_forecast_run_safely(
         DB_PATH, track=track, label=label, run_dir=out_dir, log_path=log_path,
         username=username, failed=(status == 'Failed'), detail=detail,
         version_id=version_id, rc=rc, started_at=_job.get('started_at'),
-        started_ts=_job.get('started_ts'))
+        started_ts=_job.get('started_ts'),
+        trigger=trigger or pr.TRIGGER_MANUAL, run_group=run_group)
+
+
+#: How long a chained forecast may run before the pipeline stops waiting for
+#: it. Generous on purpose: a real backtest of three candidates over a decade
+#: of monthly history takes minutes, not hours.
+CHAINED_TIMEOUT_SECONDS = 2 * 60 * 60
+
+
+def run_chained(track, username, lock_token, run_group, timeout=None,
+                poll=0.5):
+    """Run a forecast inside a lock the CALLER holds, and wait for it.
+
+    Phase 4 Stage 3. The classifier worker calls this after its own step, with
+    the pipeline lock still held, so both systems judge the same dataset in the
+    same window. Returns a summary dict and never raises.
+
+    NO QUEUE. There is one forecast slot. If it is taken when this run's turn
+    arrives -- a manual forecast for another crop, say -- this records
+    "not produced: another forecast was running" and returns. Nothing queues,
+    exactly as an upload itself never queues.
+
+    The lock is NEVER released here; the classifier worker's finally owns it.
+    """
+    from app import pipeline_runs as pr
+    deadline = time.time() + (timeout or CHAINED_TIMEOUT_SECONDS)
+
+    def _not_produced(reason):
+        pr.record_safely(DB_PATH, system=pr.SYSTEM_FORECAST, track=track,
+                         task='backtest', trigger=pr.TRIGGER_UPLOAD,
+                         run_group=run_group, outcome=pr.OUTCOME_NOT_PRODUCED,
+                         stage='slot', reason=reason, started_by=username)
+        return {'started': False, 'outcome': pr.OUTCOME_NOT_PRODUCED,
+                'reason': reason}
+
+    busy = get_status()
+    if busy.get('running'):
+        return _not_produced(
+            'No forecast was produced: another forecast was running (%s).'
+            % (busy.get('label') or 'another run'))
+
+    ok, msg = start_backtest(track, username, lock_token=lock_token,
+                             run_group=run_group, trigger=pr.TRIGGER_UPLOAD)
+    if not ok:
+        # Classified by the slot's actual state, never by matching the text of
+        # the refusal: a forecast that started between the check above and this
+        # call is the no-queue case; anything else is a genuine fault.
+        if get_status().get('running'):
+            return _not_produced(
+                'No forecast was produced: another forecast was running (%s).'
+                % msg)
+        pr.record_safely(DB_PATH, system=pr.SYSTEM_FORECAST, track=track,
+                         task='backtest', trigger=pr.TRIGGER_UPLOAD,
+                         run_group=run_group, outcome=pr.OUTCOME_FAILED,
+                         stage='launch', reason=msg, started_by=username)
+        return {'started': False, 'outcome': pr.OUTCOME_FAILED, 'reason': msg}
+
+    # Wait, keeping the borrowed lock's heartbeat fresh: this thread is what
+    # keeps the lock alive now, and a lock that stops beating goes stale and
+    # can be taken from under the run.
+    last_beat = time.time()
+    while get_status().get('running') and time.time() < deadline:
+        time.sleep(poll)
+        if lock_token and time.time() - last_beat >= pipeline_lock.HEARTBEAT_SECONDS:
+            last_beat = time.time()
+            try:
+                pipeline_lock.heartbeat(lock_token)
+            except Exception:                                   # noqa: BLE001
+                pass
+    result = get_status().get('last_result') or {}
+    return {'started': True, 'status': result.get('status'),
+            'label': result.get('label'), 'detail': result.get('detail'),
+            'version_id': result.get('version_id')}
 
 
 def _verify_run_outputs(out_dir):

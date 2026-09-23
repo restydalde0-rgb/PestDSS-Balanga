@@ -61,6 +61,7 @@ DDL = """
     CREATE TABLE IF NOT EXISTS pipeline_runs (
         id               INTEGER PRIMARY KEY AUTOINCREMENT,
         recorded_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        run_group        TEXT,
         system           TEXT,
         track            TEXT,
         task             TEXT,
@@ -82,17 +83,35 @@ DDL = """
 """
 INDEX_DDL = ("CREATE INDEX IF NOT EXISTS ix_pipeline_runs_system_track "
              "ON pipeline_runs(system, track, id)")
+GROUP_INDEX_DDL = ("CREATE INDEX IF NOT EXISTS ix_pipeline_runs_group "
+                   "ON pipeline_runs(run_group)")
+
+#: Columns added after the table first shipped. CREATE TABLE IF NOT EXISTS does
+#: nothing to a table that already exists -- and this one already exists in
+#: databases that ran Phase 4 Stage 2 -- so each later column is added here.
+#: Additive and idempotent: no rebuild, no data movement, nothing to roll back.
+_LATER_COLUMNS = (
+    # Phase 4 Stage 3: ties the classifier row and the forecast row of ONE
+    # upload-triggered pipeline run together. NULL for a manual run.
+    ('run_group', 'TEXT'),
+)
 
 
 def ensure_table(conn):
     conn.execute(DDL)
+    have = {r[1] for r in conn.execute('PRAGMA table_info(pipeline_runs)')}
+    for name, decl in _LATER_COLUMNS:
+        if name not in have:
+            conn.execute('ALTER TABLE pipeline_runs ADD COLUMN %s %s' % (name, decl))
     conn.execute(INDEX_DDL)
+    conn.execute(GROUP_INDEX_DDL)
 
 
 def record(db_path, *, system, track, outcome, reason=None, task=None,
            trigger=TRIGGER_MANUAL, stage=None, details=None, exit_code=None,
            run_label=None, version_ref=None, run_dir=None, log_path=None,
-           started_by=None, started_at=None, elapsed_seconds=None):
+           started_by=None, started_at=None, elapsed_seconds=None,
+           run_group=None):
     """Insert one run row. Raises on an invalid value or a database error.
 
     Run workers call record_safely() instead; this raising form exists so the
@@ -111,13 +130,13 @@ def record(db_path, *, system, track, outcome, reason=None, task=None,
             'INSERT INTO pipeline_runs (system, track, task, run_trigger, '
             'outcome, stage, reason, details_json, exit_code, run_label, '
             'version_ref, run_dir, log_path, started_by, started_at, '
-            'finished_at, elapsed_seconds) '
-            'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            'finished_at, elapsed_seconds, run_group) '
+            'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
             (system, track, task, trigger, outcome, stage, reason,
              json.dumps(details, default=str) if details is not None else None,
              exit_code, run_label, version_ref, run_dir, log_path, started_by,
              started_at, datetime.now().isoformat(timespec='seconds'),
-             elapsed_seconds))
+             elapsed_seconds, run_group))
         conn.commit()
         return cur.lastrowid
     finally:
@@ -146,7 +165,8 @@ def record_safely(db_path, **fields):
 
 def record_forecast_run_safely(db_path, *, track, label, run_dir, log_path,
                                username, failed, detail, version_id, rc,
-                               started_at=None, started_ts=None):
+                               started_at=None, started_ts=None,
+                               trigger=TRIGGER_MANUAL, run_group=None):
     """Record one finished forecast run. Never raises.
 
     THE GUARD for the forecast worker. The whole step -- reading the failure
@@ -161,7 +181,7 @@ def record_forecast_run_safely(db_path, *, track, label, run_dir, log_path,
             outcome, stage, reason, details = OUTCOME_SUCCEEDED, None, detail, None
         return record(
             db_path, system=SYSTEM_FORECAST, track=track, task='backtest',
-            trigger=TRIGGER_MANUAL, outcome=outcome, stage=stage,
+            trigger=trigger, run_group=run_group, outcome=outcome, stage=stage,
             reason=reason, details=details, exit_code=rc, run_label=label,
             version_ref=str(version_id) if version_id is not None else None,
             run_dir=run_dir, log_path=log_path, started_by=username,

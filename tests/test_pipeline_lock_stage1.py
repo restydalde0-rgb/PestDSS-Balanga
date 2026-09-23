@@ -37,6 +37,7 @@ import pytest
 from app import datasets as ds
 from app import dataset_restore as dr
 from app import mlops, model_removal, model_restore, pipeline_lock
+from app import forecast_ops as fops
 from app import schema_migrations as sm
 from src import paths as P
 
@@ -358,6 +359,21 @@ def ml_box(monkeypatch):
     monkeypatch.setattr(mlops, 'VERSIONS_DIR', os.path.join(models, 'versions'))
     monkeypatch.setattr(mlops, 'ML_LOG_DIR', os.path.join(root, 'logs'))
     monkeypatch.setattr(mlops, 'ML_RUN_BACKUP_DIR', os.path.join(root, 'bk'))
+
+    # Phase 4 Stage 3 extends this fixture to muzzle the FORECAST subprocess.
+    # The classifier worker now chains a forecast on upload-triggered runs, so
+    # a mutation of that chaining condition could launch a real forecast from
+    # any test here that runs the worker thread. Same lesson as Phase 3's two
+    # live-data incidents: a test must never rely on the logic under test.
+    def _refuse_forecast(*_a, **_k):
+        raise AssertionError(
+            'a test in this module tried to launch a real FORECAST subprocess. '
+            'Chaining is tested by observing the call, never by forecasting.')
+
+    monkeypatch.setattr(fops, 'subprocess',
+                        types.SimpleNamespace(Popen=_refuse_forecast,
+                                              STDOUT=subprocess.STDOUT,
+                                              TimeoutExpired=subprocess.TimeoutExpired))
     monkeypatch.setattr(mlops.interpreter, 'resolve',
                         lambda: types.SimpleNamespace(path=sys.executable, source='t'))
     try:
@@ -703,3 +719,9 @@ def test_the_eda_report_no_longer_calls_both_rice_models_decision_trees():
 def test_the_lock_file_is_git_ignored():
     text = io.open(os.path.join(REPO_ROOT, '.gitignore'), encoding='utf-8').read()
     assert 'models/_pipeline.lock' in text
+
+
+def test_the_module_sandbox_blocks_a_forecast_launch(ml_box):
+    """The forecast muzzle is load-bearing, so it is checked, not trusted."""
+    with pytest.raises(AssertionError, match='real FORECAST'):
+        fops.subprocess.Popen(['echo', 'hi'])

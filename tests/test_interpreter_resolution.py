@@ -290,6 +290,24 @@ def _wait(get_status, timeout=30):
 @pytest.fixture
 def mlops_isolated(app, monkeypatch, tmp_path):
     from app import mlops
+    import subprocess as _isp
+
+    from app import forecast_ops as fops
+
+    # Phase 4 Stage 3 extends this fixture to muzzle the FORECAST subprocess.
+    # The classifier worker now chains a forecast on upload-triggered runs, so
+    # a mutation of that chaining condition could launch a real forecast from
+    # any test here that runs the worker thread. Same lesson as Phase 3's two
+    # live-data incidents: a test must never rely on the logic under test.
+    def _refuse_forecast(*_a, **_k):
+        raise AssertionError(
+            'a test in this module tried to launch a real FORECAST subprocess. '
+            'Chaining is tested by observing the call, never by forecasting.')
+
+    monkeypatch.setattr(fops, 'subprocess',
+                        types.SimpleNamespace(Popen=_refuse_forecast,
+                                              STDOUT=_isp.STDOUT,
+                                              TimeoutExpired=_isp.TimeoutExpired))
     monkeypatch.setattr(mlops, 'ML_LOG_DIR', str(tmp_path / 'ml_logs'))
     monkeypatch.setattr(mlops, '_backup_outputs', lambda *_a, **_k: None)
     for key in ('last_result', 'running', 'task', 'label'):
@@ -361,3 +379,10 @@ def test_forecast_refuses_before_claiming_the_job_or_creating_dirs(app, monkeypa
     assert (ok, msg) == (False, I.UNRESOLVED_MESSAGE)
     assert ops._job == before_job
     assert listing() == before_dirs
+
+
+def test_the_mlops_fixture_blocks_a_forecast_launch(mlops_isolated, monkeypatch):
+    """Phase 4 Stage 3: a chained forecast must not escape this fixture."""
+    from app import forecast_ops as fops
+    with pytest.raises(AssertionError, match='real FORECAST'):
+        fops.subprocess.Popen(['echo', 'hi'])

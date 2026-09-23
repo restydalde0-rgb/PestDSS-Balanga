@@ -36,6 +36,7 @@ import pytest
 
 from app import datasets as ds
 from app import mlops, model_restore, pipeline_lock
+from app import forecast_ops as fops
 from app import schema_migrations as sm
 from src import paths as P
 
@@ -61,6 +62,21 @@ def _nothing_here_can_reach_a_live_path(tmp_path, monkeypatch):
 
     monkeypatch.setattr(mlops, 'subprocess',
                         types.SimpleNamespace(Popen=_refuse, STDOUT=_sp.STDOUT,
+                                              TimeoutExpired=_sp.TimeoutExpired))
+
+    # Phase 4 Stage 3 extends this muzzle to the FORECAST subprocess too. The
+    # classifier worker now chains a forecast on upload-triggered runs, so a
+    # mutation of that chaining condition could launch a real forecast from any
+    # test here that runs the worker thread. Same lesson as Phase 3's two
+    # live-data incidents: a test must never rely on the logic under test.
+    def _refuse_forecast(*_a, **_k):
+        raise AssertionError(
+            'a test in this module tried to launch a real FORECAST subprocess. '
+            'Chaining is tested by observing the call, never by forecasting.')
+
+    monkeypatch.setattr(fops, 'subprocess',
+                        types.SimpleNamespace(Popen=_refuse_forecast,
+                                              STDOUT=_sp.STDOUT,
                                               TimeoutExpired=_sp.TimeoutExpired))
     yield
 
@@ -565,3 +581,9 @@ def test_the_page_keys_the_button_off_the_lock_not_the_job_slot():
     body = admin_py[start:start + 2000]
     assert 'pipeline_lock.status()' in body
     assert 'mlops.get_status' not in body
+
+
+def test_the_module_sandbox_blocks_a_forecast_launch():
+    """The forecast muzzle is load-bearing, so it is checked, not trusted."""
+    with pytest.raises(AssertionError, match='real FORECAST'):
+        fops.subprocess.Popen(['echo', 'hi'])

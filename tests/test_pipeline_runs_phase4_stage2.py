@@ -449,6 +449,18 @@ def box(tmp_path, monkeypatch):
     monkeypatch.setattr(mlops.interpreter, 'resolve',
                         lambda: types.SimpleNamespace(path=sys.executable,
                                                       source='t'))
+
+    # Phase 4 Stage 3: no chained forecast may escape a classifier test. The
+    # module-level muzzle cannot do this -- the forecast tests here launch a
+    # sandboxed stub runner on purpose -- so it belongs to this fixture.
+    def _refuse_forecast(*_a, **_k):
+        raise AssertionError('a classifier test tried to launch a real '
+                             'FORECAST subprocess')
+
+    monkeypatch.setattr(ops, 'subprocess',
+                        types.SimpleNamespace(Popen=_refuse_forecast,
+                                              STDOUT=_sp.STDOUT,
+                                              TimeoutExpired=_sp.TimeoutExpired))
     job_before = dict(mlops._job)
     try:
         yield types.SimpleNamespace(root=root, models=models, versions=versions,
@@ -638,3 +650,9 @@ def test_panel_is_section_8_at_its_stable_anchor(admin_client):
 def test_the_panel_is_admin_only(staff_client, anon_client):
     assert staff_client.get('/admin/forecast/%s/data' % TRACK).status_code in (302, 403)
     assert anon_client.get('/admin/forecast/%s/data' % TRACK).status_code in (302, 401)
+
+
+def test_the_classifier_box_blocks_a_forecast_launch(box):
+    """The classifier sandbox's forecast muzzle is checked, not trusted."""
+    with pytest.raises(AssertionError, match='real FORECAST'):
+        ops.subprocess.Popen(['echo', 'hi'])

@@ -18,6 +18,7 @@ import threading
 # heartbeat loop must still recognise a timeout.
 from subprocess import TimeoutExpired as _TimeoutExpired
 import time
+import uuid
 from datetime import datetime
 
 from app import pipeline_lock
@@ -1424,6 +1425,13 @@ def _launch(task, username, python, start_ts, lock_token,
                username=username)
     started_label = datetime.now().strftime('%b %d, %Y %I:%M %p')
 
+    # Phase 4 Stage 3. One id per upload-triggered pipeline run, carried by
+    # BOTH systems' pipeline_runs rows. Two rows, not one: the classifier and
+    # the forecast succeed or fail independently, so a single row could not
+    # state both outcomes honestly. None for a manual run, which chains
+    # nothing and therefore has nothing to tie together.
+    run_group = uuid.uuid4().hex if upload_triggered else None
+
     def _record(outcome, stage, reason, version_label=None, rc=None,
                 details=None):
         """One pipeline_runs row for a TRAINING run (Evaluate and EDA are
@@ -1437,6 +1445,7 @@ def _launch(task, username, python, start_ts, lock_token,
             trigger=(pr.TRIGGER_UPLOAD if upload_triggered
                      else pr.TRIGGER_MANUAL),
             outcome=outcome, stage=stage, reason=reason, details=details,
+            run_group=run_group,
             exit_code=rc, run_label=cand_label, version_ref=version_label,
             # Only a staged candidate keeps its folder; every other outcome
             # discards it, so pointing at it would name a folder that is gone.
@@ -1444,6 +1453,42 @@ def _launch(task, username, python, start_ts, lock_token,
             log_path=log_path, started_by=username,
             started_at=started_label,
             elapsed_seconds=round(time.time() - start_ts, 1))
+
+    def _chain_forecast():
+        """Phase 4 Stage 3: the forecast phase of an upload-triggered run.
+
+        Runs after the classifier step and BEFORE the lock is released (see
+        _run's finally), so both systems judge the same dataset in the same
+        window. Manual training never gets here -- ML Management stays
+        classifier-only, and Forecast Model Management keeps its own button.
+
+        Each system's readiness gate decides independently, so a classifier
+        that was blocked, or that failed, does not stop the forecast from
+        trying: the two gates check unrelated things (rows per class versus
+        months of history). There is no "skipped" state.
+
+        Never raises: a fault here must not cost the run its lock.
+        """
+        if not (upload_triggered and track and lock_token):
+            return
+        try:
+            from app import forecast_ops as fops
+            ftrack = 'forecast_%s' % track
+            if not fops.valid_track(ftrack):
+                return                      # legacy 'crops': no forecast track
+            with open(log_path, 'a', encoding='utf-8') as logf:
+                logf.write('[Pipeline] Forecast phase: %s\n' % ftrack)
+            summary = fops.run_chained(ftrack, username, lock_token, run_group)
+            with open(log_path, 'a', encoding='utf-8') as logf:
+                logf.write('[Pipeline] Forecast phase finished: %s\n'
+                           % (summary.get('status') or summary.get('reason')))
+        except Exception as exc:                                # noqa: BLE001
+            try:
+                log_action('Pipeline Forecast Phase', target=task,
+                           status='Failed', details=str(exc)[:900],
+                           username=username)
+            except Exception:                                   # noqa: BLE001
+                pass
 
     def _run():
         try:
@@ -1485,8 +1530,14 @@ def _launch(task, username, python, start_ts, lock_token,
             # every page, and indistinguishable from a real archive on disk.
             _discard_candidate(cand_dir)
         finally:
-            if lock_token:
-                pipeline_lock.release(lock_token)
+            # The forecast phase runs INSIDE the held lock, whatever the
+            # classifier did -- candidate, blocked or crashed. Its own nested
+            # finally guarantees the release still happens.
+            try:
+                _chain_forecast()
+            finally:
+                if lock_token:
+                    pipeline_lock.release(lock_token)
 
     def _child_env():
         """Environment for the training subprocess.
