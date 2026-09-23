@@ -67,7 +67,8 @@ _CURRENT    = VisualCrossingProvider()
 
 
 def available_years() -> list:
-    """Years the Historical mode may offer -- exactly those in weather_data.csv.
+    """Years the Historical mode may offer -- exactly those FULLY covered by
+    the current training dataset.
 
     Strictly bounded by the file so the UI can never request a year for which
     no validated record exists.

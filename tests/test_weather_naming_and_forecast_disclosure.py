@@ -49,32 +49,48 @@ def test_the_two_weather_files_are_genuinely_different():
 
 
 def test_the_historical_option_does_not_read_the_managed_dataset():
-    """Proven by construction: the provider's path is its own constant, and the
-    managed registry is never consulted for it."""
+    """Still true, for a new reason. The option used to read a fixed file; it
+    now reads the RICE TRAINING dataset (see
+    tests/test_historical_reference_live.py). Either way, what it never reads
+    is the managed "Weather Dataset" -- which is the confusion this module
+    exists to pin."""
     from app import weather_service
     provider = weather_service._HISTORICAL
-    assert os.path.abspath(provider.csv_path) == os.path.abspath(wp.WEATHER_CSV)
-    assert os.path.abspath(provider.csv_path) != os.path.abspath(
+    assert provider.dataset_key == 'rice'
+    assert os.path.abspath(provider._path()) != os.path.abspath(
         ds.DATASETS['weather']['path'])
 
 
-def test_the_predict_note_says_they_are_unrelated(staff_client):
+def test_the_predict_note_names_its_real_source(staff_client):
+    """SUPERSEDED AND RE-POINTED. This first asserted the note said "not the
+    Weather Dataset in Dataset Management". The option then moved to the
+    training dataset, so the note names THAT instead -- which settles the same
+    confusion by saying what the source is rather than what it is not."""
     html = staff_client.get('/predict').get_data(as_text=True)
-    note = html[html.index('predict-wsrc-historical-note'):][:700]
-    assert 'Weather Dataset' in note
-    assert 'Dataset Management' in note
-    assert 'does not affect this option' in note
+    note = html[html.index('predict-wsrc-historical-note'):][:900]
+    assert 'currently uploaded training dataset' in note
+    # ...and it must not have gone back to claiming the fixed file.
+    assert '2014' not in note
 
 
-def test_both_languages_carry_the_corrected_note():
-    """main.js holds an English and a Filipino dictionary; a correction in one
-    would ship as a half-translated page."""
+def test_neither_language_names_the_managed_dataset_as_the_source():
+    """main.js holds an English and a Filipino dictionary, and the confusion
+    this module pins is the managed dataset being taken for the source.
+
+    SUPERSEDED AND RE-POINTED: this first required both languages to NAME the
+    Weather Dataset ("not this one"). The option then moved to the training
+    dataset and the note names that instead, so the property became the
+    reverse -- neither language may present the managed dataset as the source,
+    and neither may leave the source unnamed.
+    """
     js = open(os.path.join(REPO_ROOT, 'static', 'js', 'main.js'),
               encoding='utf-8').read()
     assert js.count("'predict-wsrc-historical-note':") == 2
     for chunk in js.split("'predict-wsrc-historical-note':")[1:]:
-        line = chunk.split('\n')[0]
-        assert 'Weather Dataset' in line, 'a language still implies a connection'
+        line = chunk.splitlines()[0]
+        assert 'Weather Dataset' not in line, 'a language still names it'
+        assert 'dataset' in line.lower(), 'a language names no source at all'
+
 
 
 def test_the_weather_card_says_what_it_is_not(admin_client):

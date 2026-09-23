@@ -309,7 +309,13 @@ WEATHER_SOURCE_LABELS = {
 #: How a stored row's rainfall figure was aggregated. 'month_to_date' belongs to
 #: the removed live-retrieval path and is never written again; it stays named
 #: here because saved rows carry it and the result card still reads it.
-_RAINFALL_AGG_TYPES = ('month_to_date', 'monthly_total')
+#: 'month_to_date' belongs to the removed live-retrieval path and is never
+#: written again; 'monthly_total' was the old fixed reference file's real
+#: monthly total, also no longer written. Historical now serves
+#: 'dataset_monthly_mean' -- the mean of the uploaded rows for that month --
+#: and is named separately rather than borrowing a label that would overclaim
+#: it. All three stay listed because saved rows carry them.
+_RAINFALL_AGG_TYPES = ('month_to_date', 'monthly_total', 'dataset_monthly_mean')
 
 # The five values a provider can pre-fill, used for the "was it edited?" diff.
 _WEATHER_VALUE_FIELDS = ('temp', 'tempmax', 'tempmin', 'humidity', 'rainfall')
@@ -416,8 +422,9 @@ def _build_weather_meta(form, submitted):
     meta.update({
         'weather_reference_year':    ref_year,
         'weather_reference_month':   ref_month,
-        # The historical file stores real monthly totals.
-        'rainfall_aggregation_type': 'monthly_total',
+        # The mean of that month's rows in the training dataset -- NOT a
+        # validated monthly total, which is what this field used to record.
+        'rainfall_aggregation_type': 'dataset_monthly_mean',
     })
     return meta
 

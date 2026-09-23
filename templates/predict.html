@@ -109,7 +109,7 @@
                            value="historical" {% if wmode == 'historical' %}checked{% endif %} />
                     <label class="form-check-label small" for="wsrcHistorical">
                       <span class="fw-semibold" data-i18n="predict-wsrc-historical">Historical Monthly Reference</span>
-                      <span class="text-muted" data-i18n="predict-wsrc-historical-desc">— load a validated month from the project dataset</span>
+                      <span class="text-muted" data-i18n="predict-wsrc-historical-desc">&mdash; load a month averaged from the uploaded training dataset</span>
                     </label>
                   </div>
 
@@ -131,7 +131,7 @@
                       </div>
                     </div>
                     <div class="form-text small" data-i18n="predict-wsrc-historical-note">
-                      Uses the <strong>Month</strong> selected above. Historical Reference reads a fixed reference file of validated monthly records (2014&ndash;2024) that ships with the system. It is NOT the &ldquo;Weather Dataset&rdquo; in Dataset Management &mdash; removing or replacing that dataset does not affect this option.
+                      Uses the <strong>Month</strong> selected above. The reference values are averaged from the <strong>currently uploaded training dataset</strong>, so the years offered change when you import new data. Only years with all twelve months present are listed. Every value stays editable &mdash; review the rainfall in particular, which is a monthly average of the uploaded records rather than a validated monthly total.
                     </div>
                   </div>
 
@@ -736,7 +736,15 @@
               {% elif wm.weather_mode == 'historical' %}
               <div class="text-muted mt-2 d-flex gap-2 align-items-start">
                 <i class="bi bi-shield-check flex-shrink-0 mt-1"></i>
+                {# Branches on how THIS row was actually made. Predictions
+                   saved before the reference moved to the training dataset
+                   carry 'monthly_total' and keep their true description;
+                   new ones carry 'dataset_monthly_mean' and get theirs. #}
+                {% if wm.rainfall_aggregation_type == 'dataset_monthly_mean' %}
+                <span data-i18n="result-wsrc-dataset-note">Averaged from the records in the uploaded training dataset for this month. Rainfall is a monthly average of those records, not a validated monthly total.</span>
+                {% else %}
                 <span data-i18n="result-wsrc-historical-note">Real NASA POWER observations aggregated to a monthly record and validated against the PAGASA Balanga normals. Rainfall is the true monthly total.</span>
+                {% endif %}
               </div>
               {% endif %}
 
