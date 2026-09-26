@@ -21,6 +21,7 @@ import time
 import uuid
 from datetime import datetime
 
+from app import job_state
 from app import pipeline_lock
 from app.db import DB_PATH, log_action
 
@@ -267,8 +268,49 @@ _job = {
     'log_path': None,
     'started_by': None,
     'last_result': None,   # {'task','label','status','finished_at','detail',
-                           #  'verified','elapsed_seconds','exit_code'}
+                           #  'verified','elapsed_seconds','exit_code','run_id'}
+    'run_id': None,        # identifies one run, so a page never shows another
+                           # run's outcome as its own
+    'updated_ts': None,    # when this copy last changed (see app/job_state)
+    'heartbeat_ts': None,  # refreshed while a run is live
 }
+
+#: The job slot's cross-process mirror. _job is per worker process under
+#: uWSGI; this file is what every OTHER worker reads -- see app/job_state.py
+#: for the bug that made it necessary. Module-level so tests redirect it
+#: (tests/conftest.py), exactly like pipeline_lock.LOCK_PATH.
+JOB_STATE_PATH = os.path.join(MODELS_DIR, '_ml_job.json')
+
+
+def _save_job_locked():
+    """Mirror _job to the shared file. The caller holds _lock.
+
+    Called after EVERY change to _job, so another worker never reports a state
+    this one has already left. job_state.write never raises: losing the mirror
+    costs other workers their view, it must not strand this slot.
+    """
+    now = time.time()
+    _job['updated_ts'] = now
+    if _job['running']:
+        _job['heartbeat_ts'] = now
+    job_state.write(JOB_STATE_PATH, dict(_job, pid=os.getpid()))
+
+
+def _job_view():
+    """The job slot as every process should report it: this process's copy
+    when it owns the run or knows better, otherwise the shared record."""
+    with _lock:
+        local = dict(_job)
+    return job_state.merged(local, job_state.read(JOB_STATE_PATH))
+
+
+def _heartbeat(run_id):
+    """One tick of the owner's heartbeat. False stops the thread."""
+    with _lock:
+        if not (_job['running'] and _job.get('run_id') == run_id):
+            return False
+        _save_job_locked()
+    return True
 
 
 # ------------------------------------------------------------------ metrics
@@ -923,9 +965,11 @@ def model_status(track):
     'missing' rather than 'unverified'.
     """
     from src import forecasting as F
-    with _lock:
-        running_task = _job['task'] if _job['running'] else None
-        last = _job['last_result']
+    # The cross-process view, not this worker's own dict: a tile that says
+    # "Training" on one reload and not the next is the per-worker bug again.
+    job = _job_view()
+    running_task = job.get('task') if job.get('running') else None
+    last = job.get('last_result')
     if running_task and TASKS.get(running_task, {}).get('train_track') == track:
         return 'Training'
     if (last and TASKS.get(last.get('task'), {}).get('train_track') == track
@@ -1234,20 +1278,29 @@ def _clear_prediction_caches():
 
 
 def get_status():
-    with _lock:
-        status = {
-            'running': _job['running'],
-            'task': _job['task'],
-            'label': _job['label'],
-            'started_at': _job['started_at'],
-            'started_ts': _job['started_ts'],
-            'phase': _job['phase'],
-            'started_by': _job['started_by'],
-            'last_result': _job['last_result'],
-            'log_tail': '',
-        }
-        log_path = _job['log_path'] if _job['running'] else (
-            (_job['last_result'] or {}).get('log_path'))
+    """The job slot for the ML page's poller -- the same answer on every worker.
+
+    Read through _job_view(), never _job alone. The poll that follows a click on
+    "Train" can be answered by a different uWSGI worker than the one running
+    the job, and that worker's own _job says "idle, no result": the page used
+    to report the run as failed, with an empty console, while it was still
+    training correctly on the other worker. See app/job_state.py.
+    """
+    job = _job_view()
+    status = {
+        'running': bool(job.get('running')),
+        'task': job.get('task'),
+        'label': job.get('label'),
+        'started_at': job.get('started_at'),
+        'started_ts': job.get('started_ts'),
+        'phase': job.get('phase'),
+        'started_by': job.get('started_by'),
+        'last_result': job.get('last_result'),
+        'run_id': job.get('run_id'),
+        'log_tail': '',
+    }
+    log_path = job.get('log_path') if job.get('running') else (
+        (job.get('last_result') or {}).get('log_path'))
     if log_path and os.path.exists(log_path):
         try:
             with open(log_path, 'r', encoding='utf-8', errors='replace') as f:
@@ -1258,8 +1311,13 @@ def get_status():
     return status
 
 
-def start_task(task, username, candidate=True, lock_token=None):
+def start_task(task, username, candidate=True, lock_token=None, run_id=None):
     """Launch a task in a background subprocess. Returns (ok, message).
+
+    `run_id` names this run. The ML page generates one, passes it in, and only
+    accepts a finished result carrying the same id -- so it can never report a
+    previous run's outcome as the outcome of the click it just made. Generated
+    here when the caller has no use for it (the dataset-import path).
 
     `lock_token` runs this task inside a pipeline lock the CALLER already
     holds, instead of acquiring one. A dataset import hands its own lock
@@ -1341,19 +1399,27 @@ def start_task(task, username, candidate=True, lock_token=None):
         pipeline_lock.relabel(lock_token, purpose, crop=crop)
 
     start_ts = time.time()
+    run_id = run_id or job_state.new_run_id()
     with _lock:
-        if _job['running']:
+        # Busy on ANY worker, not just this one. The pipeline lock already
+        # refuses a second training run across processes; this is what refuses
+        # the tasks that take no lock (EDA), and what names the run that is in
+        # the way. A run whose worker died stops counting once its heartbeat
+        # goes stale (job_state.STALE_AFTER).
+        busy = job_state.merged(dict(_job), job_state.read(JOB_STATE_PATH))
+        if busy.get('running'):
             if lock_token and not borrowed:
                 pipeline_lock.release(lock_token)
-            return False, (f"Another operation ({_job['label']}) is still "
+            return False, (f"Another operation ({busy.get('label')}) is still "
                            "running. Please wait for it to finish.")
         _job.update(running=True, task=task, label=TASKS[task]['label'],
                     started_at=datetime.now().strftime('%b %d, %Y %I:%M %p'),
                     started_ts=start_ts, phase='running',
-                    started_by=username)
+                    started_by=username, run_id=run_id, log_path=None)
+        _save_job_locked()
     try:
         return _launch(task, username, python, start_ts, lock_token,
-                       upload_triggered=borrowed)
+                       upload_triggered=borrowed, run_id=run_id)
     except BaseException:
         # Anything that fails before the worker thread owns the lock must give
         # it back, or every write in the app is refused until it goes stale. A
@@ -1364,15 +1430,18 @@ def start_task(task, username, candidate=True, lock_token=None):
             _job.update(running=False, task=None, label=None, started_at=None,
                         started_ts=None, phase=None, started_by=None,
                         log_path=None)
+            _save_job_locked()
         raise
 
 
 def _launch(task, username, python, start_ts, lock_token,
-            upload_triggered=False):
+            upload_triggered=False, run_id=None):
     """The body of start_task after the job slot and lock are claimed.
 
     `upload_triggered` is True when a dataset import handed its own lock over
     (start_task's `lock_token`), which is exactly the upload-triggered path.
+    `run_id` is the id start_task claimed the slot with; the finished result
+    carries it so the page can match it to the click that started it.
     """
 
     os.makedirs(ML_LOG_DIR, exist_ok=True)
@@ -1380,6 +1449,9 @@ def _launch(task, username, python, start_ts, lock_token,
     log_path = os.path.join(ML_LOG_DIR, f'{task}_{stamp}.log')
     with _lock:
         _job['log_path'] = log_path
+        # Mirrored, so a poll answered by another worker can stream this log.
+        # Before, that worker had no log path at all: the console stayed blank.
+        _save_job_locked()
 
     track = TASKS[task]['train_track']
 
@@ -1446,13 +1518,19 @@ def _launch(task, username, python, start_ts, lock_token,
 
     def _publish():
         """Free the job slot. Called once, last, from _run's finally."""
+        result = _outcome.get('result')
+        if result is not None:
+            result = dict(result, run_id=run_id)
         with _lock:
             if _job['running'] and _job['task'] == task:
                 _job.update(running=False, task=None, label=None,
                             started_at=None, started_ts=None, phase=None,
                             started_by=None, log_path=None,
-                            last_result=_outcome.get('result')
-                            or _job.get('last_result'))
+                            last_result=result or _job.get('last_result'))
+                # The finished state reaches every worker in the same step
+                # that frees the slot here -- including the result and its
+                # run_id, which is what the page is waiting to match.
+                _save_job_locked()
 
     # Phase 4 Stage 3. One id per upload-triggered pipeline run, carried by
     # BOTH systems' pipeline_runs rows. Two rows, not one: the classifier and
@@ -1588,7 +1666,7 @@ def _launch(task, username, python, start_ts, lock_token,
         """Record a run the readiness gate refused to start.
 
         STATUS_BLOCKED, not 'Failed', and the distinction is load-bearing.
-        model_status() reads _job['last_result'] and reports "Training Failed"
+        model_status() reads the job slot's last_result and reports "Training Failed"
         for the track when it sees a failed run -- which would be a lie here:
         nothing was trained, nothing was touched, and the deployed model is
         exactly as healthy as it was a second ago. The run was correctly
@@ -1745,6 +1823,7 @@ def _launch(task, username, python, start_ts, lock_token,
         if status == 'Success':
             with _lock:
                 _job['phase'] = 'verifying'
+                _save_job_locked()
             if cand_dir:
                 ok, problem, verified = _verify_candidate(
                     track, cand_dir, start_ts)
@@ -1803,6 +1882,14 @@ def _launch(task, username, python, start_ts, lock_token,
             'finished_at': datetime.now().strftime('%b %d, %Y %I:%M %p'),
         })
 
+    # Keeps the shared record's heartbeat fresh for as long as THIS process
+    # holds the run. If the process dies, the heartbeat stops with it, and
+    # every other worker reports the run as interrupted instead of running
+    # forever (job_state.STALE_AFTER). Stops itself once the slot is freed.
+    # Started BEFORE the worker: if it cannot start, start_task's cleanup
+    # frees the slot and nothing has run -- the reverse order could leave a
+    # live worker behind a slot that cleanup had just marked idle.
+    job_state.start_heartbeat(lambda: _heartbeat(run_id))
     threading.Thread(target=_run, daemon=True).start()
     return True, f'{TASKS[task]["label"]} started.'
 
@@ -1842,7 +1929,9 @@ def task_results(task):
     if task not in TASKS:
         return None
 
-    last = _job['last_result']
+    # Cross-process: the results panel asks right after a run finishes, and
+    # that request can land on a worker that did not run it.
+    last = _job_view().get('last_result')
     out = {
         'task': task,
         'label': TASKS[task]['label'],

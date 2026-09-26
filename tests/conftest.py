@@ -211,6 +211,23 @@ def _sandbox_pipeline_lock(monkeypatch):
     yield
 
 
+@pytest.fixture(autouse=True)
+def _sandbox_job_state(monkeypatch):
+    """Point both job slots' cross-process mirrors (app/job_state.py) at
+    per-test files, never models/_ml_job.json or models/_forecast_job.json.
+    Every start/finish writes the mirror; without this the suite would write
+    into the live models/ tree (which the live-file guard would then flag),
+    and one test's finished run would be read back by the next test as
+    another worker's."""
+    from app import forecast_ops, mlops
+    base = _TMP_DIR / 'job_state' / uuid.uuid4().hex
+    base.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(mlops, 'JOB_STATE_PATH', str(base / 'ml_job.json'))
+    monkeypatch.setattr(forecast_ops, 'JOB_STATE_PATH',
+                        str(base / 'forecast_job.json'))
+    yield
+
+
 # ── Live-file guard ───────────────────────────────────────────────────────────
 #
 # WHY THIS EXISTS, AND WHY IT IS SEPARATE FROM EVERYTHING ELSE

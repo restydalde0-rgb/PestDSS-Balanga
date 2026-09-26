@@ -1403,8 +1403,21 @@ def ml_page():
 
 @admin.route('/ml/run/<task>', methods=['POST'])
 def ml_run(task):
-    from app import mlops
-    ok, msg = mlops.start_task(task, g.user['username'])
+    """Start an ML task.
+
+    The page's own button asks for JSON (X-Requested-With: fetch) and gets the
+    outcome of THIS click back: whether the run started, the refusal message if
+    not, and the run's id. It used to get a redirect it ignored, then poll and
+    trust whatever finished result it found -- so a refused click showed the
+    PREVIOUS run's outcome, and the refusal message was consumed by a page no
+    one saw. A plain form post (no JavaScript) still gets flash + redirect.
+    """
+    from app import job_state, mlops
+    run_id = job_state.new_run_id()
+    ok, msg = mlops.start_task(task, g.user['username'], run_id=run_id)
+    if request.headers.get('X-Requested-With') == 'fetch':
+        return jsonify({'ok': bool(ok), 'message': msg,
+                        'run_id': run_id if ok else None})
     flash(msg, 'success' if ok else 'warning')
     return redirect(url_for('admin.ml_page'))
 

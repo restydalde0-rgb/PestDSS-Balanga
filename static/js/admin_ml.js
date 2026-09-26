@@ -6,6 +6,46 @@
 // timestamps are the actual arrival time of each log line, and every value in
 // the results panel comes from /admin/ml/results/<task>, which reads the
 // artifacts the pipeline scripts themselves wrote (PNGs, CSVs, metrics JSON).
+
+// How many consecutive polls may report "not running" without a result for
+// this run before the page stops waiting and says it cannot tell.
+const ML_UNKNOWN_POLL_LIMIT = 5;
+
+/**
+ * What one /admin/ml/status poll means for the run this page is watching.
+ *
+ * Pure, and outside the DOMContentLoaded listener on purpose: it holds the
+ * rule this page got wrong, so it is tested directly under node
+ * (tests/test_ml_job_status_cross_process.py) instead of through a browser.
+ *
+ * THE RULE: "not running" is NOT the same as "finished". The page used to end
+ * the run the moment a poll said not running, with whatever result it found --
+ * and an empty one fell through to "Operation failed". Under several uWSGI
+ * workers a poll could reach one that was not running the job and knew
+ * nothing about it, so a run that was training correctly was announced as
+ * failed. A run is finished only when a result FOR THIS RUN (same run_id) is
+ * in hand; anything else is "wait", and after ML_UNKNOWN_POLL_LIMIT polls,
+ * "unknown" -- said as such, never guessed as success or failure.
+ *
+ * @param {{running: boolean, runId: ?string, unknownPolls: number}} watch
+ * @param {object} data  the status payload
+ * @returns {{action: string, result?: object}}
+ *   'running' | 'idle' (not watching anything) | 'finish' | 'wait' | 'unknown'
+ */
+function mlPollDecision(watch, data) {
+  if (data && data.running) return { action: 'running' };
+  if (!watch.running) return { action: 'idle' };
+  const lr = data ? data.last_result : null;
+  // A result with no id for this run is only trusted when the page has no id
+  // to compare (it reattached from a server render without one).
+  if (lr && lr.status && (!watch.runId || lr.run_id === watch.runId)) {
+    return { action: 'finish', result: lr };
+  }
+  return {
+    action: (watch.unknownPolls + 1 >= ML_UNKNOWN_POLL_LIMIT) ? 'unknown' : 'wait',
+  };
+}
+
 document.addEventListener('DOMContentLoaded', () => {
   'use strict';
 
@@ -185,6 +225,8 @@ document.addEventListener('DOMContentLoaded', () => {
     clientStart: null,
     timerId: null,
     pollId: null,
+    runId: null,        // the run this page started or reattached to
+    unknownPolls: 0,    // consecutive "not running, no result for this run"
   };
 
   // ------------------------------------------------------------ console UI
@@ -328,6 +370,7 @@ document.addEventListener('DOMContentLoaded', () => {
     state.task = task;
     state.label = label;
     state.running = true;
+    state.unknownPolls = 0;
     state.renderedLines = 0;
     state.clientStart = Date.now();
     consoleCard.classList.remove('d-none');
@@ -454,11 +497,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
     renderReadiness(data.readiness);
 
-    if (data.running) {
+    const decision = mlPollDecision(state, data);
+    if (decision.action === 'running') {
+      state.unknownPolls = 0;
       if (!state.running || state.task !== data.task) {
         showConsole(data.task, data.label);
         setButtonsDisabled(true);
       }
+      if (data.run_id) state.runId = data.run_id;
       state.startedTs = data.started_ts || state.startedTs;
       $('rcMeta').textContent =
         `started ${data.started_at || ''} by ${data.started_by || ''}`;
@@ -468,9 +514,13 @@ document.addEventListener('DOMContentLoaded', () => {
         const v = state.steps.find((s) => s.server === 'verify');
         if (v && v.status === 'pending') { v.status = 'active'; renderSteps(); }
       }
-    } else if (state.running) {
+    } else if (decision.action === 'finish') {
       feedLog(data.log_tail);
-      finishRun(data.last_result || {});
+      finishRun(decision.result);
+    } else if (decision.action === 'wait') {
+      state.unknownPolls += 1;
+    } else if (decision.action === 'unknown') {
+      showStatusUnknown();
     }
   }
 
@@ -486,10 +536,24 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // ------------------------------------------------------------- finishing
 
+  // One last repaint of the Model Training cards once the page stops polling.
+  // Without it the clicked card's button kept its "Running…" spinner after the
+  // run ended: the final poll repainted the cards while the run still counted
+  // as running here, and then polling stopped for good.
+  async function refreshReadiness() {
+    try {
+      const res = await fetch('/admin/ml/status', { credentials: 'same-origin' });
+      if (!res.ok) return;
+      const data = await res.json();
+      renderReadiness(data.readiness);
+    } catch (e) { /* the next page load repaints them */ }
+  }
+
   function finishRun(lr) {
     state.running = false;
     stopPolling();
     stopTimer();
+    refreshReadiness();
     if (lr.elapsed_seconds !== undefined && lr.elapsed_seconds !== null) {
       $('rcTimer').replaceChildren(
         h('i', 'bi bi-stopwatch me-1'),
@@ -537,8 +601,13 @@ document.addEventListener('DOMContentLoaded', () => {
       renderSteps();
       bar.classList.remove('bg-success');
       bar.classList.add('bg-danger');
-      $('rcStepLabel').textContent = 'Operation failed.';
-      setBadge('Failed ✗', 'bg-danger');
+      // 'Interrupted' comes from app/job_state.py: the worker running the job
+      // stopped mid-run (a reload, a restart). Named as that, not as a failure
+      // of the training itself.
+      const interrupted = lr.status === 'Interrupted';
+      $('rcStepLabel').textContent = interrupted
+        ? 'Interrupted before it finished.' : 'Operation failed.';
+      setBadge(interrupted ? 'Interrupted' : 'Failed ✗', 'bg-danger');
       const err = $('rcError');
       err.replaceChildren(
         h('i', 'bi bi-x-circle-fill me-2'),
@@ -548,6 +617,53 @@ document.addEventListener('DOMContentLoaded', () => {
       const wrap = $('rcLogWrap');
       if (wrap && !wrap.classList.contains('show')) wrap.classList.add('show');
     }
+    setButtonsDisabled(false);
+  }
+
+  // The page lost track of the run: polls kept saying "not running" without a
+  // result for it. Said as exactly that. Guessing "failed" here is the bug this
+  // replaced -- the run was usually fine and still going on another worker.
+  function showStatusUnknown() {
+    state.running = false;
+    stopPolling();
+    stopTimer();
+    refreshReadiness();
+    const bar = $('rcProgressBar');
+    bar.classList.remove('progress-bar-animated', 'bg-success', 'bg-danger');
+    bar.classList.add('bg-secondary');
+    $('rcStepLabel').textContent =
+      'Status unavailable — this page could not confirm how the run ended.';
+    setBadge('Status unknown', 'bg-secondary');
+    const err = $('rcError');
+    err.replaceChildren(
+      h('i', 'bi bi-question-circle-fill me-2'),
+      h('strong', null, 'Not a failure report. '),
+      h('span', null, 'The run itself is not affected. Reload the page in a '
+        + 'moment to see its result — a finished candidate appears under '
+        + 'Awaiting Approval.'));
+    err.classList.remove('d-none');
+    setButtonsDisabled(false);
+  }
+
+  // A click the server refused (another run in progress, dataset not ready).
+  // Shown from the server's own message for THIS click; nothing ran, so there
+  // is no result to wait for.
+  function showNotStarted(message) {
+    state.running = false;
+    stopPolling();
+    stopTimer();
+    refreshReadiness();
+    const bar = $('rcProgressBar');
+    bar.classList.remove('progress-bar-animated', 'bg-success', 'bg-danger');
+    bar.classList.add('bg-warning');
+    bar.style.width = '100%';
+    $('rcStepLabel').textContent = 'Not started. The deployed model is unchanged.';
+    setBadge('Not started', 'bg-warning text-dark');
+    const err = $('rcError');
+    err.replaceChildren(
+      h('i', 'bi bi-exclamation-triangle-fill me-2'),
+      h('span', null, message || 'The run was not started.'));
+    err.classList.remove('d-none');
     setButtonsDisabled(false);
   }
 
@@ -1128,20 +1244,35 @@ document.addEventListener('DOMContentLoaded', () => {
       setButtonsDisabled(true);
       markRunningButton(form);
       showConsole(form.dataset.task, form.dataset.label);
+      // No id until the server names this run: a result left over from an
+      // earlier run must not be accepted as this click's outcome.
+      state.runId = null;
       try {
         // CSRFProtect is enabled app-wide. This POST previously sent no body at
         // all, so the form's hidden csrf_token field was never transmitted —
         // send the form data (which carries it) AND the X-CSRFToken header, so
         // the request succeeds even if one path is unavailable. The route reads
         // its task from the URL, so the added body changes no behaviour.
+        //
+        // X-Requested-With asks the route for JSON: did THIS click start a
+        // run, and under which id (app/admin.py ml_run).
         const doFetch = window.PestCSRF ? window.PestCSRF.fetch : fetch;
-        await doFetch(form.action, {
+        const res = await doFetch(form.action, {
           method: 'POST',
           credentials: 'same-origin',
+          headers: { 'X-Requested-With': 'fetch' },
           body: new FormData(form)
         });
+        const out = await res.json();
+        if (out && out.ok === false) {
+          showNotStarted(out.message);
+          return;
+        }
+        if (out && out.run_id) state.runId = out.run_id;
       } catch (e) {
-        // fall through — polling will surface the true state
+        // No usable answer (network error, an older server returning HTML):
+        // fall through — polling will surface the true state, and without an
+        // id the poll rule still refuses to read "not running" as "failed".
       }
       startPolling();
     });
@@ -1167,6 +1298,7 @@ document.addEventListener('DOMContentLoaded', () => {
   } catch (e) { /* ignore */ }
   if (init.running) {
     showConsole(init.task, init.label);
+    state.runId = init.run_id || null;
     state.startedTs = init.started_ts || null;
     setButtonsDisabled(true);
     startPolling();

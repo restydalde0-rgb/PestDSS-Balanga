@@ -33,6 +33,7 @@ import time
 from datetime import datetime
 
 from app import DB_PATH
+from app import job_state
 from app import pipeline_lock
 from app.db import log_action
 from src import interpreter
@@ -339,7 +340,51 @@ _job = {
     'log_path': None,
     'version_dir': None,
     'last_result': None,
+    'run_id': None,
+    'updated_ts': None,
+    'heartbeat_ts': None,
 }
+
+#: The slot's cross-process mirror, for the same reason as
+#: app.mlops.JOB_STATE_PATH: under uWSGI each worker has its own _job, and the
+#: Forecast page's poller flipped between "Running" and "Idle" -- and reloaded
+#: its sections early -- whenever a poll landed on a worker that was not the
+#: one running the backtest. See app/job_state.py. Redirected by tests.
+JOB_STATE_PATH = os.path.join(BASE_DIR, 'models', '_forecast_job.json')
+
+
+def _save_job_locked():
+    """Mirror _job to the shared file. The caller holds _lock."""
+    now = time.time()
+    _job['updated_ts'] = now
+    if _job['running']:
+        _job['heartbeat_ts'] = now
+    job_state.write(JOB_STATE_PATH, dict(_job, pid=os.getpid()))
+
+
+def _job_view():
+    """This process's slot when it owns the run or knows better, otherwise
+    the shared record (app/job_state.merged)."""
+    with _lock:
+        local = dict(_job)
+    return job_state.merged(local, job_state.read(JOB_STATE_PATH))
+
+
+def _local_status():
+    """THIS process's slot only. For run_chained, which waits on a run it
+    started itself: the shared record could by then describe a different
+    crop's forecast started on another worker, and waiting on that one would
+    report its result as this run's."""
+    with _lock:
+        return dict(_job)
+
+
+def _heartbeat(run_id):
+    with _lock:
+        if not (_job['running'] and _job.get('run_id') == run_id):
+            return False
+        _save_job_locked()
+    return True
 
 
 def _read_log_tail(path, n=400):
@@ -353,9 +398,10 @@ def _read_log_tail(path, n=400):
 
 
 def get_status():
-    """Live job snapshot for the admin poller (same contract as mlops)."""
-    with _lock:
-        status = dict(_job)
+    """Live job snapshot for the admin poller (same contract as mlops).
+
+    The same answer on every uWSGI worker -- see _job_view()."""
+    status = _job_view()
     status['log_tail'] = _read_log_tail(status.get('log_path'))
     status['elapsed_seconds'] = (round(time.time() - status['started_ts'], 1)
                                  if status.get('running') and status.get('started_ts')
@@ -442,9 +488,12 @@ def start_backtest(track, username, cfg=None, composition='all',
     if python.path is None:
         return False, interpreter.UNRESOLVED_MESSAGE
 
+    run_id = job_state.new_run_id()
     with _lock:
-        if _job['running']:
-            return False, (f'A forecast run for {_job["label"]} is still in '
+        # One forecast job at a time across EVERY worker, not per worker.
+        busy = job_state.merged(dict(_job), job_state.read(JOB_STATE_PATH))
+        if busy.get('running'):
+            return False, (f'A forecast run for {busy.get("label")} is still in '
                            f'progress. Only one forecast job runs at a time.')
         stamp = datetime.now().strftime('%Y%m%d_%H%M%S')
         label = f'{track}_v{stamp}'
@@ -457,7 +506,9 @@ def start_backtest(track, username, cfg=None, composition='all',
             'phase': 'running', 'started_at': datetime.now().strftime('%b %d, %Y %I:%M:%S %p'),
             'started_ts': time.time(), 'started_by': username,
             'log_path': log_path, 'version_dir': out_dir, 'last_result': _job['last_result'],
+            'run_id': run_id,
         })
+        _save_job_locked()
 
     log_action('Forecast Backtest Start', target=label,
                details=(f'{track}: min_train={clean_cfg["min_train"]}, '
@@ -492,6 +543,7 @@ def start_backtest(track, username, cfg=None, composition='all',
                          kwargs={'trigger': trigger, 'run_group': run_group},
                          daemon=True)
     t.start()
+    job_state.start_heartbeat(lambda: _heartbeat(run_id))
     return True, f'Fit & Backtest started for {track_crop(track)}.'
 
 
@@ -518,6 +570,7 @@ def _run(track, label, out_dir, log_path, args, username, composition, cfg,
         else:
             with _lock:
                 _job['phase'] = 'verifying'
+                _save_job_locked()
             ok, problems = _verify_run_outputs(out_dir)
             if not ok:
                 status = 'Failed'
@@ -558,8 +611,10 @@ def _run(track, label, out_dir, log_path, args, username, composition, cfg,
                 'finished_at': datetime.now().strftime('%b %d, %Y %I:%M:%S %p'),
                 'elapsed_seconds': (round(time.time() - _job['started_ts'], 1)
                                     if _job.get('started_ts') else None),
+                'run_id': _job.get('run_id'),
             },
         })
+        _save_job_locked()
 
 
 def _record_run(track, label, out_dir, log_path, username, status, detail,
@@ -631,7 +686,9 @@ def run_chained(track, username, lock_token, run_group, timeout=None,
     # keeps the lock alive now, and a lock that stops beating goes stale and
     # can be taken from under the run.
     last_beat = time.time()
-    while get_status().get('running') and time.time() < deadline:
+    # This process's own slot: the run being waited on was started just above,
+    # in this process (see _local_status for why not the shared view).
+    while _local_status().get('running') and time.time() < deadline:
         time.sleep(poll)
         if lock_token and time.time() - last_beat >= pipeline_lock.HEARTBEAT_SECONDS:
             last_beat = time.time()
@@ -639,7 +696,7 @@ def run_chained(track, username, lock_token, run_group, timeout=None,
                 pipeline_lock.heartbeat(lock_token)
             except Exception:                                   # noqa: BLE001
                 pass
-    result = get_status().get('last_result') or {}
+    result = _local_status().get('last_result') or {}
     return {'started': True, 'status': result.get('status'),
             'label': result.get('label'), 'detail': result.get('detail'),
             'version_id': result.get('version_id')}
