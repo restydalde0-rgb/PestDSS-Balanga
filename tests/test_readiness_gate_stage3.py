@@ -755,7 +755,12 @@ def test_the_log_markers_the_console_keys_on_are_the_ones_mlops_writes():
 
 
 def test_the_approval_panel_shows_warnings_and_the_profile_link():
-    tpl = io.open(os.path.join(REPO_ROOT, 'templates', 'admin_ml.html'),
+    # The panel lives in its own template since the page learned to repaint it
+    # when a run finishes (templates/_ml_pending.html); the page includes it.
+    page = io.open(os.path.join(REPO_ROOT, 'templates', 'admin_ml.html'),
+                   encoding='utf-8').read()
+    assert "{% include '_ml_pending.html' %}" in page
+    tpl = io.open(os.path.join(REPO_ROOT, 'templates', '_ml_pending.html'),
                   encoding='utf-8').read()
     assert 'c.warnings' in tpl
     assert 'ml_version_eda' in tpl

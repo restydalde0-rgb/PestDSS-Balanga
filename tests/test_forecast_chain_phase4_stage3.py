@@ -407,16 +407,20 @@ def test_run_chained_classifies_a_race_by_the_slot_not_by_the_message(
 
 
 def test_run_chained_waits_for_the_forecast_to_finish(box, monkeypatch):
-    """The pipeline must not release its lock while the forecast still runs."""
+    """The pipeline must not release its lock while the forecast still runs.
+
+    The slot check before starting is cross-process (get_status); the wait is
+    on THIS process's slot (_local_status), because the run being waited on
+    was started here -- see forecast_ops._local_status."""
     ticks = {'n': 0}
 
     def _status():
-        # 1st call: the slot is free, so the run starts. Then it is busy for
-        # three polls, then done.
+        # Busy for three polls, then done.
         ticks['n'] += 1
-        return {'running': 2 <= ticks['n'] <= 4,
+        return {'running': 1 <= ticks['n'] <= 3,
                 'last_result': {'status': 'Success', 'label': 'L'}}
-    monkeypatch.setattr(fops, 'get_status', _status)
+    monkeypatch.setattr(fops, 'get_status', lambda: {'running': False})
+    monkeypatch.setattr(fops, '_local_status', _status)
     monkeypatch.setattr(fops, 'start_backtest', lambda *a, **k: (True, 'started'))
 
     out = fops.run_chained('forecast_mango', 'pytest', 'TOKEN', 'G5', poll=0.01)
@@ -435,8 +439,9 @@ def test_run_chained_keeps_the_borrowed_locks_heartbeat_fresh(box, monkeypatch):
 
     def _status():
         ticks['n'] += 1
-        return {'running': 2 <= ticks['n'] <= 5, 'last_result': {}}
-    monkeypatch.setattr(fops, 'get_status', _status)
+        return {'running': 1 <= ticks['n'] <= 4, 'last_result': {}}
+    monkeypatch.setattr(fops, 'get_status', lambda: {'running': False})
+    monkeypatch.setattr(fops, '_local_status', _status)
     monkeypatch.setattr(fops, 'start_backtest', lambda *a, **k: (True, 'started'))
 
     fops.run_chained('forecast_mango', 'pytest', 'TOKEN-HB', 'G8', poll=0.01)

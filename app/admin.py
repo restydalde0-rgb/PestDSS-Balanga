@@ -1336,6 +1336,46 @@ _STATUS_BADGE = {
 }
 
 
+def _pending_for_page():
+    """The Awaiting Approval queue, fully annotated for _ml_pending.html.
+
+    Shared by ml_page (first paint) and ml_pending_panel (the repaint the page
+    fetches when a run finishes), so the two can never build the panel
+    differently.
+    """
+    from app import mlops, model_restore
+    pending = model_restore.annotate_versions(
+        [dict(c) for c in mlops.pending_candidates()])
+    for cand in pending:
+        vdir = model_restore.version_dir(cand)
+        # The readiness record stored WITH the candidate, not recomputed: it
+        # describes the table as it was when the run happened, which is what the
+        # approver is being asked about. Its comparison is preferred over a live
+        # one for the same reason, with a live one as the fallback for
+        # candidates from before the record existed.
+        readiness = mlops.read_readiness(vdir)
+        cand['readiness'] = readiness
+        cand['warnings'] = (readiness or {}).get('warnings') or []
+        cand['comparison'] = ((readiness or {}).get('comparison')
+                              or mlops.candidate_comparison(cand))
+        cand['has_eda'] = bool(mlops.read_eda_snapshot(vdir))
+        cand['missing'] = model_restore.missing_artifacts(cand)
+    return pending
+
+
+@admin.route('/ml/pending')
+def ml_pending_panel():
+    """Just the Awaiting Approval panel, rendered from the same template the
+    page includes. Fetched by admin_ml.js when a training run finishes, so a
+    new candidate appears -- with its Approve button -- without a reload.
+    Empty body when nothing is waiting."""
+    from app import mlops
+    return render_template('_ml_pending.html',
+                           pending=_pending_for_page(),
+                           status_badge=_STATUS_BADGE, ds_badge=_DS_BADGE,
+                           job=mlops.get_status())
+
+
 @admin.route('/ml')
 def ml_page():
     from app import mlops, model_metadata, model_restore
@@ -1362,22 +1402,7 @@ def ml_page():
     # state (the approve dialog warns when the data has moved on since the
     # candidate was trained) and the review labels, and a second hand-rolled copy
     # of that logic is how the two surfaces start disagreeing about the same row.
-    pending = model_restore.annotate_versions(
-        [dict(c) for c in mlops.pending_candidates()])
-    for cand in pending:
-        vdir = model_restore.version_dir(cand)
-        # The readiness record stored WITH the candidate, not recomputed: it
-        # describes the table as it was when the run happened, which is what the
-        # approver is being asked about. Its comparison is preferred over a live
-        # one for the same reason, with a live one as the fallback for
-        # candidates from before the record existed.
-        readiness = mlops.read_readiness(vdir)
-        cand['readiness'] = readiness
-        cand['warnings'] = (readiness or {}).get('warnings') or []
-        cand['comparison'] = ((readiness or {}).get('comparison')
-                              or mlops.candidate_comparison(cand))
-        cand['has_eda'] = bool(mlops.read_eda_snapshot(vdir))
-        cand['missing'] = model_restore.missing_artifacts(cand)
+    pending = _pending_for_page()
     return render_template(
         'admin_ml.html',
         tasks=mlops.TASKS,
@@ -1410,8 +1435,21 @@ def ml_page():
 
 @admin.route('/ml/run/<task>', methods=['POST'])
 def ml_run(task):
-    from app import mlops
-    ok, msg = mlops.start_task(task, g.user['username'])
+    """Start an ML task.
+
+    The page's own button asks for JSON (X-Requested-With: fetch) and gets the
+    outcome of THIS click back: whether the run started, the refusal message if
+    not, and the run's id. It used to get a redirect it ignored, then poll and
+    trust whatever finished result it found -- so a refused click showed the
+    PREVIOUS run's outcome, and the refusal message was consumed by a page no
+    one saw. A plain form post (no JavaScript) still gets flash + redirect.
+    """
+    from app import job_state, mlops
+    run_id = job_state.new_run_id()
+    ok, msg = mlops.start_task(task, g.user['username'], run_id=run_id)
+    if request.headers.get('X-Requested-With') == 'fetch':
+        return jsonify({'ok': bool(ok), 'message': msg,
+                        'run_id': run_id if ok else None})
     flash(msg, 'success' if ok else 'warning')
     return redirect(url_for('admin.ml_page'))
 

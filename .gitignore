@@ -187,3 +187,10 @@ $RECYCLE.BIN/
 models/_pipeline.lock
 models/_pipeline.lock.stale-*
 models/_pipeline.lock.*.tmp
+
+# Cross-process job-slot mirrors (app/job_state.py). Runtime state written by
+# whichever worker runs a training or forecast job, never committed.
+models/_ml_job.json
+models/_ml_job.json.*.tmp
+models/_forecast_job.json
+models/_forecast_job.json.*.tmp
