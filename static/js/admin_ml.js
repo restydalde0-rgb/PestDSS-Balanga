@@ -471,7 +471,63 @@ document.addEventListener('DOMContentLoaded', () => {
             document.createTextNode(label));
         }
       }
+      renderPendingNote(el, rd.pending_candidate);
     });
+  }
+
+  // The tile's "Candidate awaiting approval" note, kept in step with the
+  // readiness payload. Server-rendered only, it appeared after a reload and
+  // not when the run that created the candidate finished. Same markup as the
+  // template (admin_ml.html, data-pending-candidate).
+  function renderPendingNote(tile, label) {
+    let note = tile.querySelector('[data-pending-candidate]');
+    if (!label) {
+      if (note) note.remove();
+      return;
+    }
+    if (!note) {
+      note = h('div', 'alert alert-info py-2 px-3 small mb-0 mt-2');
+      note.setAttribute('data-pending-candidate', '');
+      const anchor = tile.querySelector('[data-legacy-version]')
+        || tile.querySelector(':scope > p.text-muted.small:last-child')
+        || null;
+      const parent = anchor ? anchor.parentNode : tile;
+      parent.insertBefore(note, anchor);
+    }
+    const link = h('a', 'd-block mt-1 fw-semibold', 'Review it →');
+    link.href = '#pendingCard';
+    note.replaceChildren(
+      h('i', 'bi bi-hourglass-split me-1'),
+      document.createTextNode('Candidate awaiting approval: '),
+      h('code', null, label),
+      document.createTextNode('. The deployed model is unchanged until it is approved.'),
+      link);
+  }
+
+  // Repaint the Awaiting Approval panel from the server's own template
+  // (GET /admin/ml/pending renders _ml_pending.html, the file the page
+  // includes). Called when a run ends, so a new candidate -- and its Approve
+  // button -- appears without a reload.
+  async function refreshPending() {
+    const slot = $('pendingSlot');
+    if (!slot) return;
+    try {
+      const res = await fetch('/admin/ml/pending', { credentials: 'same-origin' });
+      // A redirect means the session ended (the login page): never paste
+      // that into the panel.
+      if (!res.ok || res.redirected) return;
+      slot.innerHTML = await res.text();
+    } catch (e) {
+      return;   // the next page load draws it
+    }
+    bindReviewButtons();
+    // The swapped-in panel arrives in the template's language; re-apply the
+    // one the administrator picked (static/js/main.js).
+    try {
+      if (typeof applyLanguage === 'function') {
+        applyLanguage(localStorage.getItem('pestdss-lang') || 'en');
+      }
+    } catch (e) { /* storage unavailable: English stays */ }
   }
 
   function markRunningButton(form) {
@@ -547,6 +603,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const data = await res.json();
       renderReadiness(data.readiness);
     } catch (e) { /* the next page load repaints them */ }
+    refreshPending();
   }
 
   function finishRun(lr) {
