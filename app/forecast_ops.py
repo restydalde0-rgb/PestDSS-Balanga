@@ -621,9 +621,11 @@ def _run(track, label, out_dir, log_path, args, username, composition, cfg,
 
 
 #: Forecasts produced by the automated pipeline -- a dataset import, restore
-#: or "Retrain now" -- go live on their own; the approval step was removed for
-#: them at the administrator's request. A backtest started by hand on Forecast
-#: Model Management is not in this set and still waits for Approve and Activate.
+#: or "Retrain now" -- go live on their own; the approval step was removed at
+#: the administrator's request. Those are now the ONLY forecast runs: Forecast
+#: Model Management and its manual Fit & Backtest button were removed. A run
+#: started any other way (the engine still accepts trigger='manual') is not in
+#: this set and is left as a draft for the version history.
 AUTO_ACTIVATE_TRIGGERS = frozenset(('upload', 'restore', 'retrain'))
 
 AUTO_ACTOR = '%s (automatic)'
@@ -651,8 +653,9 @@ def _activate_automatically(version_id, label, username, detail):
         return ('%s registered and activated automatically -- it is now the '
                 'live forecast.' % label)
     return ('%s registered, but it could not be activated automatically: %s '
-            'The previous forecast is still live; the new version waits on '
-            'Forecast Model Management.' % (label, msg))
+            'The previous forecast is still live; the new version is in the '
+            'forecast version history on Dataset Management, where Restore '
+            'puts it live.' % (label, msg))
 
 
 def _record_run(track, label, out_dir, log_path, username, status, detail,
@@ -1028,6 +1031,49 @@ def activate(version_id, username, is_restore=False):
                   f'{track_crop(track)} ({verb}).'
                   + (f' Previous version {prev_label} was archived.'
                      if prev_label else ''))
+
+
+def restorable(version):
+    """Can this version be put live from the forecast version history?
+
+    Any completed backtest that passed validation, is not live and still has its
+    package on disk -- approved or not. Forecast Model Management (with its
+    Approve button) was removed; a version that never went live automatically
+    can only be put live from the history now, and restore_any() records the
+    decision when it does.
+    """
+    if not version or version.get('active'):
+        return False
+    if version.get('run_status') != 'backtested':
+        return False
+    if version.get('validation_status') not in (None, '', 'passed'):
+        return False
+    vdir = version_dir(version)
+    return bool(vdir and os.path.isdir(vdir))
+
+
+def restore_any(version_id, username):
+    """Put a version live from the forecast version history. (ok, message).
+
+    An approved version goes through restore() unchanged. One that was never
+    approved (a draft whose automatic activation did not happen, or one from
+    before approval was removed) is approved first, recorded against the
+    administrator who restored it, then activated -- the same two calls the
+    old page made by hand, so the decision is never missing from the record.
+    """
+    version = get_version(version_id)
+    if not version:
+        return False, 'Unknown forecast version.'
+    if not restorable(version):
+        return False, ('This forecast version cannot be restored (it is live, '
+                       'did not complete a backtest, failed validation, or its '
+                       'files are missing). Nothing was changed.')
+    if version['approval_status'] != 'approved':
+        ok, msg = approve(version_id, username,
+                          note='Activated from the forecast version history.')
+        if not ok:
+            return False, msg
+    return activate(version_id, username, is_restore=True)
 
 
 def restore(version_id, username):

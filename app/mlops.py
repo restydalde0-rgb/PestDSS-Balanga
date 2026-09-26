@@ -1620,8 +1620,8 @@ def _launch(task, username, python, start_ts, lock_token,
         Runs after the classifier step and BEFORE the lock is released (see
         _run's finally), so both systems judge the same dataset in the same
         window. Only runs handed a lock by the pipeline get here -- an import,
-        a restore or "Retrain now"; Forecast Model Management keeps its own
-        button for forecasts started by hand.
+        a restore or "Retrain now". (Forecast Model Management, with its manual
+        forecast button, was removed: these are the only forecast runs now.)
 
         Each system's readiness gate decides independently, so a classifier
         that was blocked, or that failed, does not stop the forecast from

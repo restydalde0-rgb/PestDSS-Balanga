@@ -91,8 +91,9 @@
    A blocked or failed CLASSIFIER keeps its reasons on the row, behind a Why?
    toggle (the same delegated toggle the status line's "Show all N reasons"
    uses, so no second piece of JavaScript learns this markup). A forecast that
-   produced nothing links OUT instead, to the panel that holds its full reason:
-   /admin/forecast?track=<track>#fm-last_not_produced. #}
+   produced nothing does the same -- its reason is on the row -- and the
+   Forecasts section lower on this page repeats it beside the crop's live
+   forecast (the Forecast Model Management page was folded in there). #}
 {% macro pipe_outcomes(key, p) -%}
 {%- set rows = p.outcomes if p else [] -%}
 <div data-pipe-outcomes="{{ key }}" class="ds-outcomes mb-3{% if not rows %} d-none{% endif %}">

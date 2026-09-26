@@ -634,26 +634,27 @@ def test_panel_ignores_successes_and_notes_a_later_success(panel_db):
     assert s['later_success']['run_label'] == 'Lsucceeded'
 
 
-def test_panel_is_section_8_at_its_stable_anchor(admin_client):
-    """Through the real routes, against the session's throw-away database (the
-    other sections need its registry tables). The seeded row is the newest for
-    its track, so it is the one the panel must show."""
+def test_the_reason_reaches_the_forecasts_section(admin_client):
+    """Through the real route, against the session's throw-away database. The
+    "Latest Run Not Produced" panel lived on Forecast Model Management; that
+    page was folded into Dataset Management, whose Forecasts section now shows
+    the newest run's reason beside the crop."""
     track = 'forecast_eggplant'
     reason = 'none qualified [%s]' % uuid.uuid4().hex
     pr.record(ops.DB_PATH, system=pr.SYSTEM_FORECAST, track=track,
               outcome=pr.OUTCOME_NOT_PRODUCED, stage='champion', reason=reason)
-    data = admin_client.get('/admin/forecast/%s/data' % track).get_json()
-    assert data['sections']['last_not_produced']['run']['reason'] == reason
-    html = admin_client.get('/admin/forecast?track=%s' % track).get_data(as_text=True)
-    assert 'id="fm-last_not_produced"' in html
-    assert '8. Latest Run Not Produced' in html
-    assert ('last_not_produced', 8) == next(
-        (a, n) for a, n, _i, _t in fsec.ORDER if a == fsec.LAST_NOT_PRODUCED_ANCHOR)
+    # The section builder still carries it...
+    assert fsec.build(track)['sections']['last_not_produced']['run'][
+        'reason'] == reason
+    # ...and the page shows it in the crop's row.
+    html = admin_client.get('/admin/datasets').get_data(as_text=True)
+    row = html[html.index('data-fc-why="%s"' % track):]
+    assert reason in row[:row.index('</tr>')]
 
 
-def test_the_panel_is_admin_only(staff_client, anon_client):
-    assert staff_client.get('/admin/forecast/%s/data' % TRACK).status_code in (302, 403)
-    assert anon_client.get('/admin/forecast/%s/data' % TRACK).status_code in (302, 401)
+def test_the_section_is_admin_only(staff_client, anon_client):
+    assert staff_client.get('/admin/datasets').status_code in (302, 403)
+    assert anon_client.get('/admin/datasets').status_code in (302, 401)
 
 
 def test_the_classifier_box_blocks_a_forecast_launch(box):

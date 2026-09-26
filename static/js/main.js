@@ -38,7 +38,7 @@ var TRANSLATIONS = {
     'nav-dataprep':    'Data Preparation',
     'nav-users':       'User Management',
     'nav-ml':          'ML Management',
-    'nav-forecast':    'Forecast Model Management',
+    'nav-forecast':    'Forecasts',
     'nav-model':       'Model Understanding',
     'nav-predint':     'Prediction Intelligence',
     'nav-research':    'Research Validation &amp; Reporting',
@@ -111,6 +111,9 @@ var TRANSLATIONS = {
     'ds-next-train-sub':'Retrain now runs the full pipeline — the new model and forecast go live on their own.',
     'ds-retrain-btn':  'Retrain now',
     'ds-models-title': 'Models',
+    'ds-forecasts-title': 'Forecasts',
+    'ds-fc-live-title': 'Live Forecast per Crop',
+    'ds-fc-history-title': 'Forecast Version History',
     'ds-next-failed':  '<strong>Next:</strong> download the rejected rows, fix them in your CSV, and import the file again. Nothing was changed.',
     // ── Shared workflow map (Dataset Management + ML Management) ───────────
     'wf-s-import':     'Import Dataset',
@@ -828,6 +831,9 @@ var TRANSLATIONS = {
     'ds-next-train-sub':'Pinapatakbo ng "Sanayin muli ngayon" ang buong pipeline — kusang nagiging live ang bagong modelo at forecast.',
     'ds-retrain-btn':  'Sanayin muli ngayon',
     'ds-models-title': 'Mga Modelo',
+    'ds-forecasts-title': 'Mga Forecast',
+    'ds-fc-live-title': 'Live na Forecast sa Bawat Pananim',
+    'ds-fc-history-title': 'Kasaysayan ng mga Bersyon ng Forecast',
     'ds-next-failed':  '<strong>Susunod:</strong> i-download ang mga tinanggihang hilera, ayusin ang mga ito sa iyong CSV, at i-import muli ang file. Walang binago.',
     // ── Magkabahaging mapa ng daloy (Dataset + ML Management) ──
     'wf-s-import':     'Mag-import ng Dataset',

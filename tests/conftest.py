@@ -355,7 +355,9 @@ def admin_client(app):
     with app.test_client() as c:
         resp = _login(c, 'admin', TEST_ADMIN_PASSWORD)
         assert resp.status_code == 302, 'admin login failed'
-        c.csrf = csrf_token(c, '/admin/forecast')
+        # A page with forms. (This was /admin/forecast, which now redirects
+        # to Dataset Management's Forecasts section.)
+        c.csrf = csrf_token(c, '/admin/datasets')
         yield c
 
 

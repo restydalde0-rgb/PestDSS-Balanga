@@ -546,6 +546,35 @@ document.addEventListener('DOMContentLoaded', () => {
       const data = await res.json();
       renderReadiness(data.readiness);
     } catch (e) { /* the next page load repaints them */ }
+    refreshForecasts();
+  }
+
+  // Repaint the Forecasts section from the server's own template
+  // (GET /admin/datasets/forecasts-panel renders _forecast_models.html, the
+  // file the page includes). The forecast phase runs inside the pipeline run
+  // that just ended, so its result -- a new live forecast, or the reason none
+  // was produced -- is ready now. Without this it appeared only after a reload.
+  async function refreshForecasts() {
+    const section = $('forecasts');
+    if (!section) return;
+    try {
+      const res = await fetch('/admin/datasets/forecasts-panel',
+        { credentials: 'same-origin' });
+      // A redirect means the session ended (the login page): never paste
+      // that into the page.
+      if (!res.ok || res.redirected) return;
+      const tpl = document.createElement('template');
+      tpl.innerHTML = (await res.text()).trim();
+      const fresh = tpl.content.querySelector('#forecasts');
+      if (fresh) section.replaceWith(fresh);
+    } catch (e) {
+      return;   // the next page load draws it
+    }
+    try {
+      if (typeof applyLanguage === 'function') {
+        applyLanguage(localStorage.getItem('pestdss-lang') || 'en');
+      }
+    } catch (e) { /* storage unavailable: English stays */ }
   }
 
   function finishRun(lr) {
@@ -1271,6 +1300,19 @@ document.addEventListener('DOMContentLoaded', () => {
 // own listener so no unrelated early return can reach them.
 document.addEventListener('DOMContentLoaded', () => {
   'use strict';
+
+  // -- Forecast version history: the same ten-then-Show-all -----------------
+  // Delegated from the document, not bound to the button: the Forecasts
+  // section is replaced wholesale when a run ends (refreshForecasts), and a
+  // handler bound to the old button would be lost with it.
+  document.addEventListener('click', (ev) => {
+    const fcMore = ev.target.closest && ev.target.closest('#fcVersionsMore');
+    if (!fcMore) return;
+    const extra = document.querySelectorAll('.fc-version-extra');
+    const hidden = extra.length && extra[0].classList.contains('d-none');
+    extra.forEach((row) => row.classList.toggle('d-none', !hidden));
+    fcMore.textContent = hidden ? fcMore.dataset.less : fcMore.dataset.more;
+  });
 
   // -- Version history: ten rows, then Show all ------------------------------
   const more = document.getElementById('mlVersionsMore');

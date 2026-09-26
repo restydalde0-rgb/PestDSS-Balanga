@@ -154,17 +154,15 @@ def test_a_failed_forecast_is_red(runs_db):
     assert _rows()['forecast']['tone'] == 'danger'
 
 
-def test_the_forecast_row_links_to_the_panel_at_its_stable_anchor(runs_db):
+def test_the_forecast_row_carries_its_reason_and_points_down_the_page(runs_db):
+    # The panel it used to link out to (Forecast Model Management) was folded
+    # into Dataset Management: the reason is now on the row's own Why? toggle,
+    # and the link goes to the Forecasts section of the same page.
     _seed(runs_db.db, pr.SYSTEM_FORECAST, FTRACK, pr.OUTCOME_NOT_PRODUCED,
           reason='too short')
-    link = _rows()['forecast']['link']
-    assert link['label'] == 'Why?'
-    assert link['href'] == ('/admin/forecast?track=forecast_rice'
-                            '#fm-last_not_produced')
-
-    from app import forecast_sections as fsec
-    assert fsec.LAST_NOT_PRODUCED_ANCHOR == 'last_not_produced', \
-        'the strip links at an anchor the forecast page no longer reserves'
+    row = _rows()['forecast']
+    assert row['why'] == ['too short']
+    assert row['link'] == {'label': 'Forecasts', 'href': '#forecasts'}
 
 
 def test_a_successful_forecast_needs_no_why_link(runs_db):
@@ -298,14 +296,13 @@ def test_the_card_renders_the_strip_and_the_why_link(app, admin_client,
     assert 'Training was blocked by the readiness gate.' in html
     assert 'No forecast was produced from this data.' in html
     assert 'Rice Blast has 1 row' in html
-    assert ('/admin/forecast?track=forecast_rice#fm-last_not_produced' in html
-            or '/admin/forecast?track=forecast_rice#fm-last_not_produced'
-            in html.replace('&amp;', '&'))
+    assert '36 months' in html          # the forecast's reason, on its row
+    assert '/admin/forecast?' not in html
     # The Why? toggle reuses the status line's delegated handler, so its button
-    # and its list must agree on one key.
+    # and its list must agree on one key -- now for both rows.
     keys = set(re.findall(r'data-pipe-more="([^"]+)"', html))
     lists = set(re.findall(r'data-pipe-reasons="([^"]+)"', html))
-    assert 'rice-classifier' in keys and keys <= lists
+    assert {'rice-classifier', 'rice-forecast'} <= keys and keys <= lists
 
 
 def test_the_status_endpoint_ships_the_strip_for_the_repaint(app, admin_client,

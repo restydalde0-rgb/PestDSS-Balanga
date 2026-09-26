@@ -408,27 +408,30 @@ def test_the_gate_does_not_suppress_the_approved_crop_level_version(
 # ── 11-12. RBAC on Manage Forecast Model ─────────────────────────────────────
 
 def test_staff_cannot_reach_forecast_model_management(staff_client):
-    """CASE 11."""
+    """CASE 11. The forecast controls now live on Dataset Management, which
+    staff cannot open; the old page address is refused to them too."""
     assert staff_client.get('/admin/forecast').status_code == 403
-    assert staff_client.get('/admin/forecast/forecast_rice/data').status_code == 403
+    assert staff_client.get('/admin/datasets').status_code == 403
 
 
 def test_staff_never_receive_the_manage_forecast_markup(staff_client):
     """CASE 11: including inside the new empty-state card."""
     html = staff_client.get('/analytics').get_data(as_text=True)
     assert staff_client.get('/analytics').status_code == 200
-    assert 'Manage Forecast Model' not in html
-    assert 'href="/admin/forecast"' not in html
+    assert 'Manage Forecasts' not in html
+    assert '/admin/datasets#forecasts' not in html
     # The alternative action is still offered.
     assert 'View Exploratory Projection' in html
 
 
 def test_administrators_can_reach_forecast_model_management(admin_client):
-    """CASE 12."""
-    assert admin_client.get('/admin/forecast').status_code == 200
-    assert admin_client.get('/admin/forecast/forecast_rice/data').status_code == 200
+    """CASE 12. Forecast management is the Forecasts section of Dataset
+    Management now (the page was folded in); the old address lands there."""
+    assert admin_client.get('/admin/forecast').status_code in (301, 302, 303)
+    page = admin_client.get('/admin/datasets').get_data(as_text=True)
+    assert 'id="forecasts"' in page
     html = admin_client.get('/analytics').get_data(as_text=True)
-    assert 'Manage Forecast Model' in html
+    assert 'Manage Forecasts' in html
 
 
 # ── 13. Existing functionality intact ───────────────────────────────────────

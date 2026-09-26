@@ -1,4 +1,7 @@
-"""Forecast Model Management — read-only page-section builder.
+"""Forecast facts — read-only section builder.
+
+The Forecast Model Management page this was written for was folded into
+Dataset Management; dataset_page() below is what that page renders now.
 
 Mirrors app/model_analysis.py: one _sNN_*() function per numbered section of the
 admin page, each returning a JSON-serialisable dict, assembled by build(track).
@@ -27,8 +30,8 @@ ORDER = [
     ('candidates',  5,  'bi-sliders',           'Candidate Model Configuration'),
     ('backtest_cfg', 6, 'bi-arrow-repeat',      'Rolling Backtest Configuration'),
     ('console',     7,  'bi-terminal',          'Live Run Console'),
-    # Anchor is a stable link target (Dataset Management's "Why?" link, Phase 4
-    # Stage 4): /admin/forecast?track=<track>#fm-last_not_produced. Keep it.
+    # Its content now reaches Dataset Management through dataset_page()
+    # (the Forecast Model Management page was folded in there).
     ('last_not_produced', 8, 'bi-exclamation-octagon', 'Latest Run Not Produced'),
     ('comparison',  9,  'bi-bar-chart-line',    'Candidate Comparison'),
     ('diagnostics', 10, 'bi-activity',          'Forecast Diagnostics'),
@@ -595,6 +598,74 @@ def build(track):
         'sections': sections,
         'generated_at': datetime.now().strftime('%b %d, %Y %I:%M:%S %p'),
     }
+
+
+# ── Dataset Management's Forecasts section ────────────────────────────────────
+#
+# Forecast Model Management was removed at the administrator's request and the
+# three things kept from it moved into Dataset Management: each crop's live
+# forecast, the reason when a crop's data produced none, and the version
+# history with rollback. Built from the same builders the page used
+# (_s12_active, _last_not_produced), so the numbers cannot drift from them.
+
+def _why_none(track):
+    """The newest run's reason for producing no forecast, or None.
+
+    Only when the NEWEST run did not produce one: an older refusal followed by
+    a success is history, not the current state of the crop.
+    """
+    from app import pipeline_runs as pr
+    newest = pr.latest(ops.DB_PATH, pr.SYSTEM_FORECAST, track)
+    if not newest or newest.get('outcome') == pr.OUTCOME_SUCCEEDED:
+        return None
+    run = (_last_not_produced(track) or {}).get('run')
+    if not run:
+        return None
+    checks = [c.get('detail') or c.get('label')
+              for c in run.get('failed_checks') or []]
+    return {'outcome_label': run['outcome_label'], 'tone': run['tone'],
+            'text': run.get('reason') or run['stage_text'],
+            'checks': [c for c in checks if c],
+            'finished_at': run.get('finished_at')}
+
+
+def dataset_page():
+    """{'crops': [...], 'history': [...]} for the Forecasts section.
+
+    Never raises: a crop whose forecast facts cannot be read says so, and the
+    rest of Dataset Management still renders.
+    """
+    crops, history = [], []
+    order = ('forecast_rice', 'forecast_mango', 'forecast_eggplant')
+    tracks = [t for t in order if t in ops.TRACKS] + sorted(
+        t for t in ops.TRACKS if t not in order)
+    for track in tracks:
+        crop = ops.track_crop(track)
+        try:
+            active = _s12_active(track, ops.active_version(track))
+            why = _why_none(track)
+            error = None
+        except Exception as exc:                                # noqa: BLE001
+            active, why, error = {'available': False}, None, str(exc)
+        crops.append({'track': track, 'crop': crop, 'active': active,
+                      'why': why, 'error': error})
+        try:
+            for v in ops.list_versions(track, limit=50):
+                history.append({
+                    'id': v['id'], 'track': track, 'crop': crop,
+                    'version_label': v['version_label'],
+                    'created_at': v['created_at'],
+                    'method': v['champion_method'],
+                    'mase': v['primary_metric_value'],
+                    'active': bool(v['active']),
+                    'approval_status': v['approval_status'],
+                    'activation_status': v['activation_status'],
+                    'can_restore': ops.restorable(v),
+                })
+        except Exception:                                       # noqa: BLE001
+            pass
+    history.sort(key=lambda r: (r['created_at'] or '', r['id']), reverse=True)
+    return {'crops': crops, 'history': history}
 
 
 # ── Exports ───────────────────────────────────────────────────────────────────

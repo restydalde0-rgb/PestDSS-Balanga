@@ -4,21 +4,29 @@ Covers required cases 15, 16, 20, plus the project-wide CSRF rollout.
 """
 import pytest
 
+# Forecast Model Management was folded into Dataset Management. What is left
+# of its routes: the old page address (a redirect) and Restore, used by the
+# forecast version history there. Everything else was removed with the page.
 FORECAST_GET = [
     '/admin/forecast',
-    '/admin/forecast/forecast_rice/data',
-    '/admin/forecast/forecast_mango/data',
-    '/admin/forecast/forecast_eggplant/data',
-    '/admin/forecast/forecast_rice/export/readiness',
 ]
 
 FORECAST_POST = [
-    '/admin/forecast/forecast_rice/validate',
-    '/admin/forecast/forecast_rice/run',
-    '/admin/forecast/version/1/approve',
-    '/admin/forecast/version/1/reject',
-    '/admin/forecast/version/1/activate',
     '/admin/forecast/version/1/restore',
+]
+
+#: Removed with the page: manual runs, the approval steps, the detailed
+#: analysis data, exports and artifact downloads.
+REMOVED_FORECAST_ROUTES = [
+    ('get', '/admin/forecast/forecast_rice/data'),
+    ('get', '/admin/forecast/status'),
+    ('get', '/admin/forecast/forecast_rice/export/readiness'),
+    ('get', '/admin/forecast/version/1/artifact/forecast_output.json'),
+    ('post', '/admin/forecast/forecast_rice/validate'),
+    ('post', '/admin/forecast/forecast_rice/run'),
+    ('post', '/admin/forecast/version/1/approve'),
+    ('post', '/admin/forecast/version/1/reject'),
+    ('post', '/admin/forecast/version/1/activate'),
 ]
 
 # Every state-changing endpoint that existed before this feature.
@@ -49,7 +57,8 @@ ALL_PAGES = [
     '/admin/users', '/admin/datasets', '/admin/dataset-intelligence', '/admin/eda',
     # /admin/ml is gone: ML Management was folded into /admin/datasets, and the
     # old address redirects (tests/test_models_on_dataset_page.py).
-    '/admin/data-preparation', '/admin/forecast',
+    # /admin/forecast is gone too: folded into /admin/datasets (redirects).
+    '/admin/data-preparation',
     '/admin/model-understanding', '/admin/prediction-intelligence',
     '/admin/research-validation', '/admin/system-excellence', '/admin/backups',
     '/admin/audit',
@@ -83,8 +92,9 @@ def test_staff_cannot_mutate_forecast_versions(staff_client, path):
 
 
 def test_staff_status_endpoint_returns_json_not_html(staff_client):
-    """The 1 Hz poller must never receive an HTML error page."""
-    resp = staff_client.get('/admin/forecast/status')
+    """The 1 Hz poller must never receive an HTML error page. (The forecast
+    poller went with its page; the training console's poller remains.)"""
+    resp = staff_client.get('/admin/ml/status')
     assert resp.status_code == 403
     assert resp.is_json
     assert resp.get_json()['status'] == 'error'
@@ -100,12 +110,13 @@ def test_staff_can_view_the_approved_forecast(staff_client):
 
 def test_admin_only_link_is_not_rendered_for_staff(staff_client):
     html = staff_client.get('/analytics').get_data(as_text=True)
-    assert 'Manage Forecast Model' not in html
+    assert 'Manage Forecasts' not in html
 
 
 def test_admin_sees_the_manage_link(admin_client):
     html = admin_client.get('/analytics').get_data(as_text=True)
-    assert 'Manage Forecast Model' in html
+    assert 'Manage Forecasts' in html
+    assert '/admin/datasets#forecasts' in html
 
 
 # ── 16. Anonymous users are redirected or rejected consistently ──────────────
@@ -120,7 +131,7 @@ def test_anonymous_is_redirected_from_forecast_pages(anon_client, path):
 
 def test_anonymous_polling_endpoint_gets_json_401(anon_client):
     """CASE 16: JSON for JSON callers, redirect for page callers."""
-    resp = anon_client.get('/admin/forecast/status')
+    resp = anon_client.get('/admin/ml/status')
     assert resp.status_code == 401
     assert resp.is_json
     assert resp.get_json()['status'] == 'error'
@@ -135,22 +146,22 @@ def test_anonymous_cannot_mutate(anon_client, path):
 
 # ── Server-side validation of user-supplied identifiers ──────────────────────
 
-@pytest.mark.parametrize('track', ['forecast_bogus', 'rice', 'FORECAST_RICE',
-                                   'forecast_rice%00', '..'])
-def test_invalid_track_names_are_rejected_server_side(admin_client, track):
-    assert admin_client.get(f'/admin/forecast/{track}/data').status_code in (404, 308)
+@pytest.mark.parametrize('method,path', REMOVED_FORECAST_ROUTES)
+def test_the_removed_forecast_routes_are_gone(admin_client, method, path):
+    """Removed with Forecast Model Management: no manual run, no approval
+    step, no detailed-analysis data. (Track and filename validation lived in
+    these routes and went with them.)"""
+    if method == 'post':
+        resp = admin_client.post(path, data={'csrf_token': admin_client.csrf})
+    else:
+        resp = admin_client.get(path)
+    assert resp.status_code in (404, 405), path
 
 
-@pytest.mark.parametrize('kind', ['bogus', '../secret', 'package;rm'])
-def test_invalid_export_kinds_are_rejected(admin_client, kind):
-    assert admin_client.get(
-        f'/admin/forecast/forecast_rice/export/{kind}').status_code in (404, 308)
-
-
-def test_artifact_download_blocks_traversal(admin_client):
-    for name in ['../../predictions.db', '..%2f..%2fpredictions.db', 'secret.txt']:
-        resp = admin_client.get(f'/admin/forecast/version/1/artifact/{name}')
-        assert resp.status_code in (404, 308)
+def test_the_old_forecast_page_lands_on_the_forecasts_section(admin_client):
+    resp = admin_client.get('/admin/forecast')
+    assert resp.status_code in (301, 302, 303)
+    assert resp.headers['Location'].endswith('/admin/datasets#forecasts')
 
 
 # ── Project-wide CSRF ─────────────────────────────────────────────────────────
@@ -195,8 +206,7 @@ def test_login_page_carries_a_token(anon_client):
 
 
 def test_every_admin_form_page_carries_a_token(admin_client):
-    for path in ('/predict', '/admin/users', '/admin/datasets', '/admin/backups',
-                 '/admin/forecast'):
+    for path in ('/predict', '/admin/users', '/admin/datasets', '/admin/backups'):
         html = admin_client.get(path).get_data(as_text=True)
         assert 'csrf' in html.lower(), f'no CSRF token on {path}'
 
@@ -222,7 +232,6 @@ def test_all_pages_still_load_for_an_administrator(admin_client, path):
     '/api/analytics/crop-modules?crop=Rice&pest=Brown%20Planthopper&confirm_broaden=1',
     '/api/help',
     '/admin/ml/status',
-    '/admin/forecast/status',
 ])
 def test_read_only_apis_still_respond(admin_client, path):
     """CASE 20: filters, the broaden gate and the ML poller are unaffected."""

@@ -1,0 +1,170 @@
+{# Forecasts -- moved here from the former Forecast Model Management page.
+
+   Kept at the administrator's request: each crop's live forecast, the reason
+   when a crop's data produced none, and the version history with rollback.
+   The page's detailed analysis, manual Validate / Fit & Backtest runs and the
+   Approve / Reject / Activate steps were removed: forecasts now come only from
+   the automated pipeline (import, restore, Retrain now) and go live on their
+   own. Context: forecasts = forecast_sections.dataset_page(), job. #}
+<div id="forecasts" class="pt-2">
+<h4 class="fw-bold mb-3 mt-4"><i class="bi bi-graph-up-arrow text-success me-2"></i><span data-i18n="ds-forecasts-title">Forecasts</span></h4>
+
+<div class="card border-0 shadow-sm mb-4 fade-rise-2" id="forecastStatusCard">
+  <div class="card-header bg-white py-3">
+    <h5 class="mb-0 fw-bold"><i class="bi bi-broadcast text-success me-2"></i><span data-i18n="ds-fc-live-title">Live Forecast per Crop</span></h5>
+  </div>
+  <div class="card-body p-0">
+    {% if forecasts.unavailable %}
+    <div class="text-center text-muted py-4 small">
+      The forecast registry could not be read, so forecast status is not shown.
+      The rest of this page is unaffected.
+    </div>
+    {% else %}
+    <div class="table-responsive">
+      <table class="table align-middle mb-0 small">
+        <thead class="table-light">
+          <tr>
+            <th class="ps-3">Crop</th>
+            <th>Live forecast</th>
+            <th>Method</th>
+            <th title="Backtest accuracy: below 1.0 beats a seasonal-naive baseline">MASE (backtest)</th>
+            <th class="pe-3">Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for c in forecasts.crops %}
+          {% set a = c.active %}
+          <tr data-fc-crop="{{ c.track }}">
+            <td class="ps-3 fw-semibold">{{ c.crop }}</td>
+            {% if a and a.available %}
+            <td><code class="small">{{ a.version_label }}</code></td>
+            <td>{{ a.method_label or a.method or '—' }}</td>
+            <td>{{ '%.3f'|format(a.primary_metric_value) if a.primary_metric_value is not none else '—' }}</td>
+            <td class="pe-3">
+              <span class="badge bg-success-subtle text-success border border-success">Live</span>
+              {% if a.stale %}
+              <span class="badge bg-warning-subtle text-warning border border-warning ms-1"
+                    title="Fitted on an earlier version of this crop's dataset.">Dataset changed since</span>
+              {% endif %}
+            </td>
+            {% else %}
+            <td class="text-muted">None</td>
+            <td class="text-muted">—</td>
+            <td class="text-muted">—</td>
+            <td class="pe-3">
+              <span class="badge bg-secondary-subtle text-secondary border border-secondary">No live forecast</span>
+            </td>
+            {% endif %}
+          </tr>
+          {# Why the newest run produced nothing. Stated here rather than on a
+             separate page: it is the answer to "where is this crop's forecast". #}
+          {% if c.why or c.error %}
+          <tr class="fc-why" data-fc-why="{{ c.track }}">
+            <td colspan="5" class="ps-3 pe-3 pt-0">
+              <div class="small text-{{ c.why.tone if c.why else 'danger' }}">
+                <i class="bi bi-info-circle me-1"></i>
+                {% if c.why %}
+                <strong>{{ c.why.outcome_label }}:</strong> {{ c.why.text }}
+                {% if c.why.checks %}
+                <ul class="mb-0 mt-1 ps-4">{% for t in c.why.checks %}<li>{{ t }}</li>{% endfor %}</ul>
+                {% endif %}
+                {% if a and a.available %}
+                <span class="text-muted d-block">The live forecast above was kept.</span>
+                {% endif %}
+                {% else %}
+                Forecast facts for {{ c.crop }} could not be read ({{ c.error }}).
+                {% endif %}
+              </div>
+            </td>
+          </tr>
+          {% endif %}
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+  </div>
+  <div class="card-footer bg-white small text-muted py-3">
+    <i class="bi bi-info-circle me-1"></i>
+    A forecast is fitted automatically whenever a crop's dataset is imported,
+    restored or retrained, and goes live on its own. It projects monthly
+    observation volume, not outbreaks. The public view is on Trends &amp; Forecast.
+  </div>
+</div>
+
+<div class="card border-0 shadow-sm mb-4 fade-rise-3" id="forecastVersionsCard">
+  <div class="card-header bg-white py-3">
+    <h5 class="mb-0 fw-bold"><i class="bi bi-clock-history text-success me-2"></i><span data-i18n="ds-fc-history-title">Forecast Version History</span></h5>
+  </div>
+  <div class="card-body p-0">
+    {% if forecasts.history %}
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0 small">
+        <thead class="table-light">
+          <tr>
+            <th class="ps-3">Version</th>
+            <th>Crop</th>
+            <th>Created</th>
+            <th>Method</th>
+            <th>MASE</th>
+            <th>Status</th>
+            <th class="pe-3 text-end">Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for v in forecasts.history %}
+          <tr{% if loop.index > 10 %} class="fc-version-extra d-none"{% endif %} data-fc-version="{{ v.id }}">
+            <td class="ps-3"><code class="small">{{ v.version_label }}</code></td>
+            <td>{{ v.crop }}</td>
+            <td class="text-nowrap">{{ v.created_at or '—' }}</td>
+            <td>{{ v.method or '—' }}</td>
+            <td>{{ '%.3f'|format(v.mase) if v.mase is not none else '—' }}</td>
+            <td>
+              {% if v.active %}
+              <span class="badge bg-success">Live</span>
+              {% elif v.activation_status == 'removed' %}
+              <span class="badge bg-secondary-subtle text-secondary border border-secondary">Removed with dataset</span>
+              {% else %}
+              <span class="badge bg-secondary-subtle text-secondary border border-secondary">Archived</span>
+              {% endif %}
+            </td>
+            <td class="pe-3 text-end">
+              {% if v.active %}
+              <span class="text-muted small">Live</span>
+              {% elif v.can_restore %}
+              <form method="POST" action="{{ url_for('admin.forecast_restore', vid=v.id) }}" class="d-inline m-0">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="btn btn-outline-success btn-sm fw-semibold fc-restore-btn"
+                        {% if job.running %}disabled{% endif %}>
+                  <i class="bi bi-arrow-counterclockwise me-1"></i>Restore
+                </button>
+              </form>
+              {% else %}
+              <span class="text-muted small" title="Did not complete a backtest, failed validation, or its files are missing.">Not restorable</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if forecasts.history | length > 10 %}
+    <div class="px-3 py-2 border-top">
+      <button type="button" class="btn btn-link btn-sm px-0" id="fcVersionsMore"
+              data-more="Show all {{ forecasts.history | length }}" data-less="Show fewer">Show all {{ forecasts.history | length }}</button>
+    </div>
+    {% endif %}
+    {% else %}
+    <div class="text-center text-muted py-5">
+      <i class="bi bi-clock-history display-4 opacity-25 d-block mb-2"></i>
+      No forecast versions yet. One is recorded each time the pipeline fits a forecast.
+    </div>
+    {% endif %}
+  </div>
+  <div class="card-footer bg-white small text-muted py-3">
+    <i class="bi bi-info-circle me-1"></i>
+    Restore puts an earlier forecast live again. Its files are re-verified first,
+    and the forecast it replaces stays in this list. Nothing is refitted.
+  </div>
+</div>
+</div>

@@ -222,19 +222,17 @@ def _outcome_row(system, track, run, running):
                 row['text'] = 'The new forecast is live.'
             else:
                 row['text'] = 'A forecast was produced but is not live.'
-                row['link'] = {'label': 'Details',
-                               'href': '/admin/forecast?track=%s' % track}
+                row['link'] = {'label': 'Details', 'href': '#forecasts'}
         elif outcome == pr.OUTCOME_NOT_PRODUCED:
             row['text'] = 'No forecast was produced from this data.'
         else:
             row['text'] = 'The forecast run failed.'
         if outcome != pr.OUTCOME_SUCCEEDED:
-            # Out to the panel Stage 2 built, which shows the full reason.
-            # The anchor is the stable link target that section reserves.
-            row['link'] = {
-                'label': 'Why?',
-                'href': '/admin/forecast?track=%s#fm-last_not_produced' % track,
-            }
+            # The reason, on the row's own Why? toggle, plus a link to the
+            # Forecasts section of this same page (the Forecast Model
+            # Management page it used to open was folded in here).
+            row['why'] = [reason] if reason else []
+            row['link'] = {'label': 'Forecasts', 'href': '#forecasts'}
     return row
 
 

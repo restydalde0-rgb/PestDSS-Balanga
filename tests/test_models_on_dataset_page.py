@@ -319,7 +319,7 @@ def test_the_forecast_row_says_whether_the_new_forecast_is_live(runs,
     monkeypatch.setattr(fops, 'active_version', lambda t: {'id': 9})
     row = pipeline_view.outcomes('mango')[1]
     assert row['text'] == 'A forecast was produced but is not live.'
-    assert row['link']['href'].startswith('/admin/forecast')
+    assert row['link']['href'] == '#forecasts'
 
 
 def test_the_stepper_keeps_its_facts_after_a_run_goes_live(runs):

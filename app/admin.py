@@ -27,7 +27,7 @@ admin = Blueprint('admin', __name__, url_prefix='/admin')
 #: outcome, because an HTML login page or error page fed to JSON.parse throws in
 #: the poller once per second. str.startswith accepts a tuple, so adding a path
 #: here costs nothing.
-_JSON_POLL_PREFIXES = ('/admin/ml/status', '/admin/forecast/status',
+_JSON_POLL_PREFIXES = ('/admin/ml/status',
                        '/admin/datasets/pipeline-status')
 
 
@@ -281,7 +281,10 @@ def datasets_page():
                             if lock_holder else None),
         # The model section (formerly ML Management): live console, scores,
         # version history and rollback.
-        **_ml_context())
+        **_ml_context(),
+        # The forecast section (formerly Forecast Model Management): each
+        # crop's live forecast, why none was produced, and version history.
+        forecasts=_forecasts_context())
 
 
 @admin.route('/dataset-intelligence')
@@ -1452,6 +1455,30 @@ def _ml_context():
     }
 
 
+def _forecasts_context():
+    from app import forecast_sections as fsec
+    try:
+        return fsec.dataset_page()
+    except Exception:                                           # noqa: BLE001
+        # The dataset page must render even if the forecast registry cannot
+        # be read; the section then says so instead of taking the page down.
+        return {'crops': [], 'history': [], 'unavailable': True}
+
+
+@admin.route('/datasets/forecasts-panel')
+def datasets_forecasts_panel():
+    """Just the Forecasts section, from the same template the page includes.
+
+    Fetched by admin_ml.js when a pipeline run ends: the forecast phase runs
+    inside that run, so a new forecast (or the reason none was produced)
+    appears without a reload -- the page used to need one to show it.
+    """
+    from app import mlops
+    return render_template('_forecast_models.html',
+                           forecasts=_forecasts_context(),
+                           job=mlops.get_status())
+
+
 @admin.route('/ml')
 def ml_page():
     """ML Management now lives inside Dataset Management. Old links and
@@ -1692,173 +1719,29 @@ def ml_eda_report():
 #   4. /forecast/version/<id>/approve  then  /activate
 # Fitting never activates; activation refuses anything unapproved.
 
-def _forecast_track_or_404(track):
-    from app import forecast_ops as fops
-    if not fops.valid_track(track):
-        abort(404)
-    return track
-
-
 @admin.route('/forecast')
 def forecast_page():
-    """Forecast Model Management shell. Sections load via JSON."""
-    from app import forecast_ops as fops
-    from app import forecast_sections as fsec
-    from src import forecasting as F
-    return render_template(
-        'admin_forecast.html',
-        tracks=F.FORECAST_TRACKS,
-        summaries=fops.all_track_summaries(),
-        sections=fsec.ORDER,
-        open_sections=list(fsec.DEFAULT_OPEN),
-        candidates=F.list_candidates(),
-        bt_defaults=F.DEFAULT_BACKTEST,
-        bt_bounds=F.BACKTEST_BOUNDS,
-        horizons=F.HORIZONS,
-        compositions=[(c, F.COMPOSITION_LABEL[c]) for c in F.COMPOSITIONS],
-        job=fops.get_status(),
-    )
-
-
-@admin.route('/forecast/<track>/data')
-def forecast_data(track):
-    """All 15 sections for one track (read-only — no audit write)."""
-    _forecast_track_or_404(track)
-    from app import forecast_sections as fsec
-    data = fsec.build(track)
-    if data is None:
-        abort(404)
-    return jsonify(data)
-
-
-@admin.route('/forecast/status')
-def forecast_status():
-    """1 Hz poll for the live run console.
-
-    Listed in _JSON_POLL_PREFIXES so it answers JSON for anonymous (401) and
-    non-admin (403) callers instead of an HTML redirect/error page.
-    """
-    from app import forecast_ops as fops
-    status = fops.get_status()
-    status['tracks'] = {t: fops.forecast_status(t) for t in sorted(fops.TRACKS)}
-    return jsonify(status)
-
-
-@admin.route('/forecast/<track>/validate', methods=['POST'])
-def forecast_validate(track):
-    """Stage 1 — Validate Forecast Dataset. Read-only; creates no version."""
-    _forecast_track_or_404(track)
-    from app import forecast_ops as fops
-    composition = request.form.get('composition', 'all')
-    result = fops.validate_dataset(track, username=g.user['username'],
-                                   composition=composition)
-    flash(f'Forecast readiness for {fops.track_crop(track)}: '
-          f'{result.get("status")} — {result.get("reason")}',
-          'success' if result.get('can_backtest') else 'warning')
-    return redirect(url_for('admin.forecast_page', track=track))
-
-
-@admin.route('/forecast/<track>/run', methods=['POST'])
-def forecast_run(track):
-    """Stage 2 — Fit & Backtest Candidates (background). Never activates."""
-    _forecast_track_or_404(track)
-    from app import forecast_ops as fops
-    cfg = {k: request.form.get(k) for k in
-           ('min_train', 'horizon', 'step', 'max_folds', 'min_folds')
-           if request.form.get(k) not in (None, '')}
-    ok, msg = fops.start_backtest(
-        track, g.user['username'], cfg=cfg or None,
-        composition=request.form.get('composition', 'all'),
-        forecast_horizon=request.form.get('forecast_horizon') or None)
-    flash(msg, 'success' if ok else 'warning')
-    return redirect(url_for('admin.forecast_page', track=track))
-
-
-@admin.route('/forecast/version/<int:vid>/approve', methods=['POST'])
-def forecast_approve(vid):
-    """Stage 4a — Approve Recommended Model. Does NOT activate."""
-    from app import forecast_ops as fops
-    ok, msg = fops.approve(vid, g.user['username'],
-                           note=request.form.get('note', ''))
-    flash(msg, 'success' if ok else 'warning')
-    return redirect(url_for('admin.forecast_page',
-                            track=request.form.get('track') or ''))
-
-
-@admin.route('/forecast/version/<int:vid>/reject', methods=['POST'])
-def forecast_reject(vid):
-    from app import forecast_ops as fops
-    ok, msg = fops.reject(vid, g.user['username'],
-                          note=request.form.get('note', ''))
-    flash(msg, 'success' if ok else 'warning')
-    return redirect(url_for('admin.forecast_page',
-                            track=request.form.get('track') or ''))
-
-
-@admin.route('/forecast/version/<int:vid>/activate', methods=['POST'])
-def forecast_activate(vid):
-    """Stage 4b — Activate Selected Model. Refuses anything unapproved."""
-    from app import forecast_ops as fops
-    ok, msg = fops.activate(vid, g.user['username'])
-    flash(msg, 'success' if ok else 'danger')
-    return redirect(url_for('admin.forecast_page',
-                            track=request.form.get('track') or ''))
+    """Forecast Model Management was folded into Dataset Management (the live
+    forecast per crop, why none was produced, and version history with
+    rollback). Old links and bookmarks land on that section."""
+    return redirect(url_for('admin.datasets_page') + '#forecasts')
 
 
 @admin.route('/forecast/version/<int:vid>/restore', methods=['POST'])
 def forecast_restore(vid):
-    """Restore Previous Version — same verification path as activation."""
-    from app import forecast_ops as fops
-    ok, msg = fops.restore(vid, g.user['username'])
-    flash(msg, 'success' if ok else 'danger')
-    return redirect(url_for('admin.forecast_page',
-                            track=request.form.get('track') or ''))
+    """Put a forecast version live from the version history on Dataset
+    Management. Same verification path as activation; a version that was
+    never approved is approved first, recorded against this administrator
+    (forecast_ops.restore_any) -- there is no separate approval step any more.
 
-
-@admin.route('/forecast/version/<int:vid>/artifact/<filename>')
-def forecast_artifact(vid, filename):
-    """Download one whitelisted artifact from a version package.
-
-    Both the version (a database row, not a path) and the filename (checked
-    against forecast_ops.DOWNLOADABLE) are validated before any filesystem
-    access, and the resolved path is confined to the versions directory — so
-    no user-supplied string can escape the tree.
+    The manual Validate / Fit & Backtest / Approve / Reject / Activate routes
+    were removed with the page: forecasts now come only from the automated
+    pipeline (import, restore, Retrain now) and go live on their own.
     """
     from app import forecast_ops as fops
-    version = fops.get_version(vid)
-    if not version:
-        abort(404)
-    path = fops.artifact_path(version, filename)
-    if not path:
-        abort(404)
-    log_action('Forecast Artifact Download', target=version['version_label'],
-               details=filename)
-    mimetype = ('application/json' if filename.endswith('.json')
-                else 'text/csv' if filename.endswith('.csv')
-                else 'text/plain' if filename.endswith('.log')
-                else 'application/octet-stream')
-    return send_file(path, mimetype=mimetype, as_attachment=True,
-                     download_name=f'{version["version_label"]}_{filename}',
-                     max_age=0)
-
-
-@admin.route('/forecast/<track>/export/<kind>')
-def forecast_export(track, kind):
-    """Administrator exports. Same pattern as the other analysis modules."""
-    _forecast_track_or_404(track)
-    from app import forecast_sections as fsec
-    if kind not in fsec.EXPORT_KINDS:
-        abort(404)
-    result = fsec.export_report(track, kind)
-    if result is None:
-        abort(404)
-    filename, mimetype, text = result
-    log_action('Forecast Report Export', target=f'{track}/{kind}')
-    tmp = os.path.join(tempfile.gettempdir(), filename)
-    with open(tmp, 'w', encoding='utf-8') as f:
-        f.write(text)
-    return send_file(tmp, mimetype=mimetype, as_attachment=True,
-                     download_name=filename, max_age=0)
+    ok, msg = fops.restore_any(vid, g.user['username'])
+    flash(msg, 'success' if ok else 'danger')
+    return redirect(url_for('admin.datasets_page') + '#forecasts')
 
 
 # ================================================================= Audit Log

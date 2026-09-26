@@ -15,7 +15,8 @@
       validated, cleaned and prepared automatically, and the previous version is
       backed up before anything is replaced.
     </p>
-    {# The former ML Management page lives in the Models section below. #}
+    {# The former ML Management and Forecast Model Management pages live in
+       the Models and Forecasts sections below. #}
   </div>
 
   {{ workflow_map('all') }}
@@ -442,6 +443,10 @@
 
   {# Model scores, version history and rollback (formerly ML Management). #}
   {% include '_ml_history.html' %}
+
+  {# Each crop's live forecast, why none was produced, and forecast version
+     history with rollback (formerly Forecast Model Management). #}
+  {% include '_forecast_models.html' %}
 </div>
 
 <!-- ── Remove Dataset modal (shared; context filled in by JS) ─────────────

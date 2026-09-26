@@ -244,7 +244,10 @@ def test_a_broken_probe_leaves_the_page_renderable(monkeypatch):
 
 
 def test_the_admin_page_renders_the_new_state(admin_client, removable_datasets):
+    # The section builder behind the former Forecast Model Management page
+    # (folded into Dataset Management); its JSON route went with the page.
+    from app import forecast_sections as fsec
     removable_datasets()
-    data = admin_client.get('/admin/forecast/%s/data' % TRACK).get_json()
+    data = fsec.build(TRACK)
     assert data['state'] == fops.S_DATASET_REMOVED
     assert data['state_tone'] == 'warning'
