@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% block title %}Reports — Pest DSS Balanga{% endblock %}
+
+{% block content %}
+<div class="container py-4" style="max-width: 860px;">
+
+  <div class="d-flex align-items-center gap-2 mb-3">
+    <i class="bi bi-file-earmark-text text-success fs-3"></i>
+    <div>
+      <h3 class="fw-bold mb-0" data-i18n="rep-title">Reports</h3>
+      <p class="text-muted mb-0 small" data-i18n="rep-subtitle">Printable pest and disease outlook for Balanga City</p>
+    </div>
+  </div>
+
+  <div class="card border-0 shadow-sm mb-3">
+    <div class="card-body p-4">
+      <h5 class="fw-bold mb-1" data-i18n="rep-outlook-title">Balanga City Pest &amp; Disease Outlook</h5>
+      <p class="text-muted small mb-3" data-i18n="rep-outlook-desc">For one month or a whole year: the pests usually seen, the Agriculture Office's official records, the forecast, the usual weather, the predictions saved per barangay, and recommended actions.</p>
+
+      <form method="GET" action="{{ url_for('main.outlook_report_view') }}" id="reportForm"
+            class="row g-3 align-items-end">
+        <div class="col-12 col-sm-6 col-md-3">
+          <label class="form-label fw-semibold small mb-1" for="repPeriod" data-i18n="rep-period">Report for</label>
+          <select name="period" id="repPeriod" class="form-select">
+            <option value="month" data-i18n="rep-period-month">One month</option>
+            <option value="year" data-i18n="rep-period-year">A whole year</option>
+          </select>
+        </div>
+        <div class="col-12 col-sm-6 col-md-3" id="repMonthCol">
+          <label class="form-label fw-semibold small mb-1" for="repMonth" data-i18n="rep-month">Month</label>
+          <select name="month" id="repMonth" class="form-select">
+            {% for name in months %}
+            <option value="{{ loop.index }}" {% if loop.index == default_month %}selected{% endif %}
+                    data-i18n="rep-month-{{ loop.index }}">{{ name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-12 col-sm-6 col-md-3">
+          <label class="form-label fw-semibold small mb-1" for="repYear" data-i18n="rep-year">Year</label>
+          <select name="year" id="repYear" class="form-select">
+            {% for y in years %}
+            <option value="{{ y }}" {% if y == default_year %}selected{% endif %}>{{ y }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-12 col-sm-6 col-md-3">
+          <label class="form-label fw-semibold small mb-1" for="repLang" data-i18n="rep-lang">Language</label>
+          <select name="lang" id="repLang" class="form-select">
+            <option value="en">English</option>
+            <option value="fil">Filipino</option>
+          </select>
+        </div>
+        <div class="col-12 d-flex flex-wrap gap-2">
+          <button type="submit" class="btn btn-success px-4">
+            <i class="bi bi-eye me-1"></i><span data-i18n="rep-open">Open report</span>
+          </button>
+          <button type="submit" class="btn btn-outline-success px-4"
+                  formaction="{{ url_for('main.outlook_report_pdf') }}">
+            <i class="bi bi-file-earmark-pdf me-1"></i><span data-i18n="rep-pdf">Download PDF</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <p class="text-muted small mb-0">
+    <i class="bi bi-info-circle me-1"></i><span data-i18n="rep-note">Years listed cover the data and the live forecast. A year with no forecast or no saved predictions still produces a report; the empty sections say so.</span>
+  </p>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  var period = document.getElementById('repPeriod');
+  var monthCol = document.getElementById('repMonthCol');
+  var month = document.getElementById('repMonth');
+  function sync() {
+    var isMonth = period.value === 'month';
+    monthCol.classList.toggle('d-none', !isMonth);
+    month.disabled = !isMonth;   // a yearly report sends no month
+  }
+  period.addEventListener('change', sync);
+  sync();
+  // Start the report language on the language the site is shown in.
+  try {
+    var siteLang = localStorage.getItem('pestdss-lang');
+    if (siteLang === 'fil') document.getElementById('repLang').value = 'fil';
+  } catch (e) { /* storage unavailable: English stays selected */ }
+})();
+</script>
+{% endblock %}

@@ -1532,3 +1532,22 @@ a.ds-next:hover { filter: brightness(0.97); }
 .crop-pill-success { background: #e6f6ec; color: #0f7a3d; border-color: #bfe6cd; }
 .crop-pill-warning { background: #fff4e2; color: #b5560a; border-color: #ffe2bd; }
 .crop-pill-purple  { background: #f1eafd; color: #6d28d9; border-color: #ddd0f7; }
+
+/* ── Top menu on mid-size screens ──────────────────────────────────────────────
+   The expanded menu (Bootstrap lg, 992px+) holds nine links, Help, the account
+   menu and the language toggle. Below ~1400px that is wider than the screen, so
+   the toggle was pushed off the right edge. Tighten the spacing there, and on
+   the narrowest desktop widths drop the small link icons (the words stay). */
+@media (min-width: 992px) and (max-width: 1399.98px) {
+  .navbar-brand { margin-right: .5rem; }
+  .navbar-nav.gap-1 { gap: 0 !important; }
+  .navbar-expand-lg .navbar-nav .nav-link { padding-left: .4rem; padding-right: .4rem; font-size: .88rem; }
+  .navbar-expand-lg .navbar-nav .nav-link .bi { margin-right: .15rem !important; }
+}
+@media (min-width: 992px) and (max-width: 1199.98px) {
+  .navbar-expand-lg .navbar-nav .nav-link > .bi:first-child { display: none; }
+  .navbar-brand { font-size: 1.05rem; }
+}
+@media (min-width: 992px) and (max-width: 1099.98px) {
+  .navbar-expand-lg .navbar-nav .nav-link { padding-left: .3rem; padding-right: .3rem; font-size: .82rem; }
+}

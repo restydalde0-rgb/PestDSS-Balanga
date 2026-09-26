@@ -5,6 +5,7 @@ numpy>=1.24.0
 scikit-learn==1.8.0
 joblib>=1.3.0
 openpyxl>=3.1.0
+reportlab>=4.0      # PDF download of the Balanga Pest & Disease Outlook report
 statsmodels==0.15.0
 matplotlib>=3.7.0   # EDA plots (eda.py) — standalone, not used by the web app
 seaborn>=0.12.0     # EDA heatmaps (eda.py) — optional, degrades gracefully

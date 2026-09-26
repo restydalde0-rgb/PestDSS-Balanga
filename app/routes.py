@@ -20,8 +20,8 @@ from datetime import datetime
 
 import joblib
 import pandas as pd
-from flask import (Blueprint, g, jsonify, redirect, render_template,
-                   request, session, url_for)
+from flask import (Blueprint, flash, g, jsonify, redirect, render_template,
+                   request, send_file, session, url_for)
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src'))
 
@@ -34,7 +34,7 @@ from src import paths as P  # single source of truth for managed data locations
 # PESTDSS_DB_PATH (see the note there on why it is read at import time); this
 # module used to declare its own path literal instead, so every page below read
 # the real predictions.db even when the process had been redirected elsewhere.
-from app.db import get_db
+from app.db import get_db, log_action
 # Optional weather PRE-FILL for the Predict form. Convenience + provenance only —
 # it fills editable inputs and never participates in the ML pipeline.
 from app import weather_service
@@ -2081,6 +2081,64 @@ def crop_intelligence():
         obs_removed=[c for c, v in observation.items()
                      if v['state'] == 'removed'],
     )
+
+
+@main.route('/reports')
+def reports_view():
+    """Pick a month or year and a language for the localized outlook report.
+
+    Open to every signed-in account -- administrators and staff alike --
+    through the blueprint's login gate; the report only reads data.
+    """
+    from app import outlook_report as orp
+    now = datetime.now()
+    return render_template('reports.html',
+                           years=orp.year_choices(),
+                           months=orp.MONTHS['en'],
+                           default_year=now.year, default_month=now.month)
+
+
+def _outlook_or_redirect():
+    """(report, None) for the request's period, or (None, redirect response)."""
+    from app import outlook_report as orp
+    try:
+        period, year, month, lang = orp.parse_request(request.args)
+    except orp.ReportRequestError as exc:
+        flash(str(exc), 'warning')
+        return None, redirect(url_for('main.reports_view'))
+    user = g.get('user')
+    by = None
+    if user is not None:
+        try:
+            by = user['fullname'] or user['username']
+        except (KeyError, IndexError, TypeError):
+            by = None
+    return orp.build(period, year, month, lang, generated_by=by), None
+
+
+@main.route('/reports/outlook')
+def outlook_report_view():
+    """The printable Balanga City Pest & Disease Outlook."""
+    report, bounce = _outlook_or_redirect()
+    if bounce is not None:
+        return bounce
+    return render_template('outlook_report.html', r=report,
+                           pdf_args=request.args.to_dict())
+
+
+@main.route('/reports/outlook.pdf')
+def outlook_report_pdf():
+    """The same outlook as a downloadable PDF file."""
+    from io import BytesIO
+    from app import outlook_pdf
+    report, bounce = _outlook_or_redirect()
+    if bounce is not None:
+        return bounce
+    data = outlook_pdf.render(report)
+    log_action('Download Outlook Report', target=report['period_label'],
+               details='language=%s' % report['lang'])
+    return send_file(BytesIO(data), mimetype='application/pdf',
+                     as_attachment=True, download_name=report['filename'])
 
 
 @main.route('/about')

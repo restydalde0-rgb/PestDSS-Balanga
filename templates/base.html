@@ -78,6 +78,12 @@
           </a>
         </li>
         <li class="nav-item">
+          <a class="nav-link {% if request.endpoint and request.endpoint.startswith('main.') and 'report' in request.endpoint %}active{% endif %}"
+             href="{{ url_for('main.reports_view') }}">
+            <i class="bi bi-file-earmark-text me-1"></i><span data-i18n="nav-reports">Reports</span>
+          </a>
+        </li>
+        <li class="nav-item">
           <a class="nav-link {% if request.endpoint == 'main.about' %}active{% endif %}"
              href="{{ url_for('main.about') }}">
             <i class="bi bi-info-circle me-1"></i><span data-i18n="nav-about">About</span>

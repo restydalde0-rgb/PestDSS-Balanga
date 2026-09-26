@@ -1,0 +1,141 @@
+{% extends "base.html" %}
+{#- The report's own language (r.lang) is chosen on the Reports page, so the
+    report body carries NO data-i18n attributes: the site-wide language switch
+    must not rewrite a Filipino report into English or the other way round.
+    Every sentence here comes from outlook_report.TEXT via r.t. -#}
+{% set t = r.t %}
+{% block title %}{{ t.title }} — {{ r.period_label }}{% endblock %}
+
+{% block content %}
+<style>
+  .outlook { max-width: 900px; background: #fff; color: #1d2723; }
+  .outlook h1 { color: #1f7a3a; font-size: 1.6rem; }
+  .outlook h2 { color: #1f7a3a; font-size: 1.25rem; border-bottom: 2px solid #cfd8d3;
+                padding-bottom: .25rem; margin-top: 1.75rem; }
+  .outlook h3 { font-size: 1rem; font-weight: 700; margin: 1rem 0 .35rem; }
+  .outlook .muted { color: #5f6b66; font-size: .85rem; }
+  .outlook .glance { background: #eef5f0; border: 1px solid #cfd8d3; border-radius: .5rem; }
+  .outlook table { font-size: .9rem; }
+  .outlook .crop { break-inside: auto; }
+  .outlook .crop h2 { break-after: avoid; }
+  .outlook .advice { white-space: pre-line; }
+  @media print {
+    @page { size: A4; margin: 14mm 14mm 16mm; }
+    nav.navbar, footer.footer, .no-print, .alert { display: none !important; }
+    body, .main-content { background: #fff !important; }
+    .outlook { max-width: none; padding: 0 !important; font-size: 10.5pt; }
+    .outlook .glance { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .outlook a { color: inherit; text-decoration: none; }
+  }
+</style>
+
+<div class="container py-4">
+  <div class="no-print d-flex flex-wrap gap-2 mb-3 mx-auto" style="max-width:900px;">
+    <a href="{{ url_for('main.reports_view') }}" class="btn btn-outline-secondary btn-sm">
+      <i class="bi bi-arrow-left me-1"></i>{{ t.back }}
+    </a>
+    <button type="button" class="btn btn-success btn-sm ms-auto" onclick="window.print()">
+      <i class="bi bi-printer me-1"></i>{{ t.print }}
+    </button>
+    <a href="{{ url_for('main.outlook_report_pdf', **pdf_args) }}" class="btn btn-outline-success btn-sm"
+       id="outlookPdf">
+      <i class="bi bi-file-earmark-pdf me-1"></i>{{ t.download_pdf }}
+    </a>
+  </div>
+
+  <article class="outlook mx-auto p-4 shadow-sm rounded" lang="{{ 'fil' if r.lang == 'fil' else 'en' }}">
+    <header class="text-center mb-3">
+      <h1 class="fw-bold mb-1">{{ t.title }}</h1>
+      <div class="muted">{{ t.subtitle }} · {{ t.prepared_for }}</div>
+      <div class="muted mt-1">
+        <strong>{{ t.period }}:</strong> {{ r.period_label }}
+        &nbsp;·&nbsp; {{ t.generated }}: {{ r.generated_at }}{% if r.generated_by %} {{ t.by }} {{ r.generated_by }}{% endif %}
+      </div>
+    </header>
+
+    <section class="glance p-3 mb-2">
+      <h3 class="mt-0">{{ t.glance }}</h3>
+      <ul class="mb-2">
+        {% for line in r.glance %}<li>{{ line }}</li>{% endfor %}
+      </ul>
+      {% if r.weather.text %}
+      <h3>{{ t.weather }}</h3>
+      <p class="mb-0">{{ r.weather.text }}</p>
+      {% endif %}
+    </section>
+
+    {% for c in r.crops %}
+    <section class="crop" data-crop="{{ c.key }}">
+      <h2>{{ c.display }}</h2>
+
+      <h3>{{ t.usual.format(when=r.month_name) if r.month else t.usual_year }}</h3>
+      {% if c.usual.available %}
+        <ul class="mb-1">
+          {% for x in c.usual.top %}<li>{{ x.text }}</li>{% endfor %}
+          <li>{{ c.usual.severity_text }}</li>
+          {% for line in c.usual.seasons or [] %}<li>{{ line }}</li>{% endfor %}
+        </ul>
+        <div class="muted">{{ c.usual.model_ref }}</div>
+      {% else %}
+        <p>{{ t.unavailable.format(why=c.usual.why) }}</p>
+      {% endif %}
+
+      <h3>{{ t.official }}</h3>
+      {% if c.official.scope %}<div class="muted mb-1">{{ c.official.scope }}</div>{% endif %}
+      {% if c.official.pests %}
+        {% for p in c.official.pests %}
+        <p class="mb-1"><strong>{{ p.pest }}</strong>{% if p.threshold %} — {{ t.threshold }}: {{ p.threshold }}{% endif %}</p>
+        <ul class="mb-2">
+          {% for row in p.rows %}<li>{{ row.period }}: {{ row.text }}</li>{% endfor %}
+          {% if p.trend %}<li>{{ p.trend }}</li>{% endif %}
+        </ul>
+        {% endfor %}
+      {% else %}
+        <p>{{ c.official.empty or c.official.text }}</p>
+      {% endif %}
+
+      <h3>{{ t.forecast }}</h3>
+      <p class="mb-1">{{ c.forecast.text }}</p>
+      {% if c.forecast.note %}<div class="muted">{{ c.forecast.note }}</div>{% endif %}
+
+      <h3>{{ t.predictions }}</h3>
+      {% if c.predictions.scope %}<div class="muted mb-1">{{ c.predictions.scope }}</div>{% endif %}
+      {% if c.predictions.rows %}
+        <div class="table-responsive">
+          <table class="table table-sm align-middle mb-1">
+            <thead class="table-light">
+              <tr><th>{{ t.col_barangay }}</th><th class="text-end">{{ t.col_count }}</th>
+                  <th>{{ t.col_top_pest }}</th><th class="text-end">{{ t.col_high }}</th></tr>
+            </thead>
+            <tbody>
+              {% for row in c.predictions.rows %}
+              <tr><td>{{ row.barangay }}</td><td class="text-end">{{ row.count }}</td>
+                  <td>{{ row.top_pest }}</td><td class="text-end">{{ row.high }}</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <p>{{ c.predictions.empty or c.predictions.text }}</p>
+      {% endif %}
+
+      <h3>{{ t.actions }}</h3>
+      {% for item in c.actions['items'] or [] %}
+        <p class="mb-1"><strong>{{ item.pest }}</strong>
+          ({{ t.sev_label }}: {{ t['sev_' ~ item.severity] }}) — {{ item.basis }}</p>
+        {% if item.advice %}<p class="advice mb-1">{{ item.advice }}</p>
+          {% if item.advice_lang %}<div class="muted">{{ item.advice_lang }}</div>{% endif %}
+        {% endif %}
+        {% if item.threshold %}<div class="muted">{{ t.threshold }}: {{ item.threshold }}</div>{% endif %}
+      {% endfor %}
+      {% if c.actions.general %}<p class="mt-2">{{ c.actions.general }}</p>{% endif %}
+    </section>
+    {% endfor %}
+
+    <h2>{{ t.notes }}</h2>
+    <ul class="muted mb-0">
+      {% for note in r.notes %}<li>{{ note }}</li>{% endfor %}
+    </ul>
+  </article>
+</div>
+{% endblock %}
