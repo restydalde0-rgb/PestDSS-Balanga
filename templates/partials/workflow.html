@@ -1,15 +1,17 @@
 {# ==========================================================================
-   Shared end-to-end workflow map: Dataset Management → ML Management.
+   End-to-end workflow map shown on Dataset Management, which now holds the
+   whole pipeline (the former ML Management page was folded into it).
    Presentation only — it renders a fixed, documented sequence and highlights
    where the current page sits. It reads no state and triggers nothing.
 
    Usage:
      {% from "partials/workflow.html" import workflow_map %}
-     {{ workflow_map('data') }}      {# 'data' | 'train' #}
+     {{ workflow_map('all') }}       {# 'data' | 'train' | 'all' #}
 
    The two phases mirror the real pipeline:
      data  → datasets.prepare_import()  (validate → clean → re-derive)
-     train → mlops train_rice / train_mango / train_eggplant (train → evaluate → archive)
+     train → mlops train_rice / train_mango / train_eggplant (train → evaluate →
+             go live automatically; no approval step)
    ========================================================================== #}
 
 {# Each step carries its i18n keys so the map translates with the rest of the
@@ -22,9 +24,9 @@
      ('data',  'bi-eraser',        'Data Cleaning',       'wf-s-cleaning',  'Automatic',         'wf-k-auto'),
      ('data',  'bi-magic',         'Feature Engineering', 'wf-s-features',  'Automatic',         'wf-k-auto'),
      ('data',  'bi-arrow-repeat',  'Ready to Retrain',    '',               'Status',            'wf-k-status'),
-     ('train', 'bi-cpu',           'Train Models',        'wf-s-train',     'You click once',    'wf-k-click'),
+     ('train', 'bi-cpu',           'Train Models',        'wf-s-train',     'Automatic',         'wf-k-auto'),
      ('train', 'bi-clipboard-data','Evaluation',          'wf-s-eval',      'Automatic',         'wf-k-auto'),
-     ('train', 'bi-layers',        'Version Recorded',    'wf-s-version',   'Automatic',         'wf-k-auto'),
+     ('train', 'bi-broadcast',     'Goes Live',           'wf-s-version',   'Automatic',         'wf-k-auto'),
      ('train', 'bi-check2-circle', 'Ready for Prediction','wf-s-predict',   'Result',            'wf-k-result')
    ] %}
 <div class="card border-0 shadow-sm mb-4 fade-rise-2 wf-card">
@@ -32,12 +34,12 @@
     <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
       <span class="eyebrow mb-0" data-i18n="wf-title">How a dataset becomes a prediction</span>
       <span class="text-muted wf-note ms-auto" data-i18n="wf-note">
-        You act at two points only — everything between them is automatic.
+        You act once — import or restore a dataset. Everything after that is automatic.
       </span>
     </div>
     <ol class="wf-map mb-0">
       {% for phase, icon, label, label_i18n, kind, kind_i18n in steps %}
-      <li class="wf-step {{ 'is-active' if phase == active else 'is-dim' }} {{ 'is-auto' if kind == 'Automatic' else '' }}">
+      <li class="wf-step {{ 'is-active' if phase == active or active == 'all' else 'is-dim' }} {{ 'is-auto' if kind == 'Automatic' else '' }}">
         <span class="wf-icon"><i class="bi {{ icon }}"></i></span>
         <span class="wf-label"{% if label_i18n %} data-i18n="{{ label_i18n }}"{% endif %}>{{ label }}</span>
         <span class="wf-kind" data-i18n="{{ kind_i18n }}">{{ kind }}</span>

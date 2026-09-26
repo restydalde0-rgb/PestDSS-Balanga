@@ -258,7 +258,7 @@
          else ('moderate risk' if insights.recommendation_level == 'warning'
                else 'no elevated risk') }}, but that is history, not a live
       assessment — the prediction model that produced it is not deployed. Restore
-      it from ML Management to resume live risk guidance before acting in the
+      it from Dataset Management to resume live risk guidance before acting in the
       field.
     </div>
   </div>
@@ -660,7 +660,7 @@
               {%- else %}Accuracy, precision, recall, F1 and cross-validation scores are
               read from each track's stored metric report, which is removed together with
               its models. Nothing below is hidden — there is no longer a report to read.
-              Restore a version from ML Management to bring these figures back.
+              Restore a version from Dataset Management to bring these figures back.
               {%- endif %}
             </div>
           </div>

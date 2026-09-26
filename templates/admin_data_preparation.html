@@ -27,7 +27,7 @@
 {% block content %}
 <div class="container py-4" id="prepRoot"
      data-prep-datasets-url="{{ url_for('admin.datasets_page') }}"
-     data-prep-ml-url="{{ url_for('admin.ml_page') }}">
+     data-prep-ml-url="{{ url_for('admin.datasets_page') + '#models' }}">
 
   <!-- Header -->
   <div class="mb-3 fade-rise">
@@ -63,8 +63,8 @@
     <a class="btn btn-sm btn-success" href="{{ url_for('admin.datasets_page') }}">
       <i class="bi bi-upload me-1"></i>Import Dataset
     </a>
-    <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('admin.ml_page') }}">
-      <i class="bi bi-cpu me-1"></i>Retrain in ML Management
+    <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('admin.datasets_page') + '#models' }}">
+      <i class="bi bi-cpu me-1"></i>Retrain in Dataset Management
     </a>
   </div>
 

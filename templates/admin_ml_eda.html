@@ -2,7 +2,7 @@
 {% block title %}Candidate Data Profile — {{ version.version_label }} — Pest DSS{% endblock %}
 
 {# The exploratory profile of the table ONE candidate was trained on.
-   Deliberately a separate page rather than a panel on ML Management:
+   Deliberately a separate page rather than a panel on Dataset Management:
    static/js/eda_dashboard.js is an IIFE with no public entry point, which
    drives itself from #edaLoading / #edaError / #edaSections plus the first
    #edaSwitch [data-eda-url] button and fetches on load. Given that shape, a
@@ -13,8 +13,8 @@
 <div class="container py-4" id="edaRoot">
 
   <div class="mb-3 fade-rise">
-    <a href="{{ url_for('admin.ml_page') }}" class="btn btn-sm btn-outline-secondary mb-3">
-      <i class="bi bi-arrow-left me-1"></i>Back to ML Management
+    <a href="{{ url_for('admin.datasets_page') + '#models' }}" class="btn btn-sm btn-outline-secondary mb-3">
+      <i class="bi bi-arrow-left me-1"></i>Back to Dataset Management
     </a>
     <h3 class="fw-bold mb-1">
       <i class="bi bi-clipboard-data text-success me-2"></i>Candidate Data Profile

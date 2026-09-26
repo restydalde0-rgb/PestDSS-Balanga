@@ -354,16 +354,15 @@ def annotate_versions(rows):
     ML console re-renders from stay in lockstep by construction. Purely additive
     keys — existing consumers of list_versions() are unaffected.
 
-    THE RESTORE BUTTON AND THE APPROVE BUTTON ARE NOT THE SAME ACTION.
-    Restore means "put this previously-deployed version back". Approve means
-    "deploy this proposal for the first time". They end in the same place, and
-    approval literally runs the restore path to get there, but offering Restore
-    on an unreviewed candidate would let an administrator deploy it without the
-    review ever being recorded -- the decision would happen and leave no trace
-    of who made it. So a candidate is NOT restorable; it is approvable. A
-    rejected version is not restorable either: somebody looked at it and said
-    no, and the way back from that is to approve it deliberately, not to find
-    it in a history list.
+    CANDIDATES ARE RESTORABLE (since approval was removed).
+    A training run now activates its own result automatically (app/mlops.py,
+    _activate_automatically), so the Awaiting Approval panel is gone. A version
+    left as a candidate is one whose automatic activation did not happen -- it
+    failed, or the version predates the change -- and the version history is
+    the only place left to put it live. Restoring one still RECORDS the
+    decision: _restore_unlocked writes it as approved by whoever restored it,
+    in the same transaction as the active pointer. A rejected version (from
+    when rejection existed) is treated the same way.
     """
     for row in rows or []:
         state = version_dataset_state(row)
@@ -392,16 +391,6 @@ def annotate_versions(rows):
             row['restore_blocked_reason'] = (
                 'Archive is incomplete — cannot be restored (missing or empty: '
                 + ', '.join(missing) + ').')
-        elif status == 'candidate':
-            row['restorable'] = False
-            row['restore_blocked_reason'] = (
-                'This version is awaiting approval. Use Approve & Activate to '
-                'deploy it, so the decision is recorded against your name.')
-        elif status == 'rejected':
-            row['restorable'] = False
-            row['restore_blocked_reason'] = (
-                'This version was rejected. Approve it first if it should be '
-                'deployed after all.')
         else:
             row['restorable'] = True
             row['restore_blocked_reason'] = None
@@ -666,7 +655,7 @@ def _settle_rice_label_map(archived_map):
 
 # ── Restore ───────────────────────────────────────────────────────────────────
 
-def _restore_unlocked(version_id, username, review=None):
+def _restore_unlocked(version_id, username, review=None, pipeline_run=False):
     """Restore an archived classifier version into production. (ok, message).
 
     Phase A  read-only pre-flight — a refusal writes nothing.
@@ -719,16 +708,15 @@ def _restore_unlocked(version_id, username, review=None):
                      'This version is already active — it is the deployed '
                      'classifier.')
 
-    # A candidate or a rejected version may be deployed only through the review
-    # path, so the decision is recorded with the deployment. See
-    # annotate_versions for why these are two different actions.
+    # A candidate or a rejected version restored from the version history is
+    # recorded as approved by whoever restored it, in Phase C's transaction
+    # beside the active pointer -- so the deployment never happens without the
+    # decision being written down. (It used to be refused here in favour of the
+    # Awaiting Approval panel, which no longer exists: see annotate_versions.)
     status = version.get('status')
     if review is None and status in ('candidate', 'rejected'):
-        return _fail(
-            f'{status} version refused on the plain restore path',
-            'This version has not been approved. Use Approve & Activate on the '
-            'Awaiting Approval panel, so the decision is recorded against your '
-            'name. Nothing was changed.')
+        review = {'status': 'approved',
+                  'note': 'Activated from the model version history.'}
     if review is not None:
         if review.get('status') != 'approved':
             return _fail(
@@ -740,7 +728,11 @@ def _restore_unlocked(version_id, username, review=None):
                          'Internal error: invalid review decision. Nothing was '
                          'changed.')
     job = mlops.get_status()
-    if job.get('running'):
+    # `pipeline_run`: the training run that produced this version is activating
+    # it from inside its own worker, while it still holds the job slot and the
+    # pipeline lock -- the "running job" here IS the caller, and it has finished
+    # writing. Anyone else is refused.
+    if job.get('running') and not pipeline_run:
         return _fail('a training job is running',
                      'A training run is in progress. Wait for it to finish '
                      'before restoring a version — a restore must not overwrite '
@@ -963,15 +955,21 @@ def _restore_unlocked(version_id, username, review=None):
 # write there: it can never land in the middle of a training run, an import, or
 # another restore. The body above is unchanged.
 
-def restore(version_id, username, review=None):
+def restore(version_id, username, review=None, lock_token=None,
+            pipeline_run=False):
     """Restore an archived classifier version -- see _restore_unlocked.
-    Returns (ok, message)."""
+    Returns (ok, message).
+
+    `lock_token` runs inside a pipeline lock the caller already holds, and
+    `pipeline_run` says the caller is the training run itself (its job slot is
+    still claimed). Both are for mlops._activate_automatically only."""
     from app import pipeline_lock
     version = get_version(version_id) or {}
     try:
         with pipeline_lock.held('model_restore', crop=version.get('track'),
-                                owner=username):
-            return _restore_unlocked(version_id, username, review=review)
+                                owner=username, token=lock_token):
+            return _restore_unlocked(version_id, username, review=review,
+                                     pipeline_run=pipeline_run)
     except pipeline_lock.PipelineBusy as exc:
         log_action(ACTION_FAILED,
                    target=version.get('version_label') or str(version_id),

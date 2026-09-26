@@ -395,7 +395,7 @@ def test_several_pending_candidates_say_so(box):
     candidate(box, label='mango_v1')
     candidate(box, label='mango_v2')
     text = pipeline_view.crop_view('mango')['line']['text']
-    assert 'mango_v2' in text and '(+1 older)' in text
+    assert 'mango_v2' in text and '(+1 older.)' in text
 
 
 def test_blocked_outranks_an_older_candidate_but_its_link_survives(box):
@@ -517,7 +517,9 @@ def test_the_page_renders_the_three_pieces(admin_client, box):
     assert '2 readiness notes' in html
     assert 'data-pipe-extra="readiness"' in html
     assert 'data-pipe-extra="eda"' in html
-    assert 'View EDA snapshot' in html and 'Review candidate' in html
+    # The review link now opens the version history on this same page:
+    # approval was removed, and a candidate is restored from there.
+    assert 'View EDA snapshot' in html and 'Open version history' in html
     assert 'Readiness Check' in html and 'EDA Snapshot' in html
 
 

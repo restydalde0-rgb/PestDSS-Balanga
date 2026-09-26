@@ -304,6 +304,49 @@ def _job_view():
     return job_state.merged(local, job_state.read(JOB_STATE_PATH))
 
 
+#: Recorded as the reviewer of a version the pipeline activated by itself, so
+#: the version history and audit log say plainly that no person approved it.
+AUTO_ACTOR = '%s (automatic)'
+AUTO_NOTE = 'Activated automatically when training finished.'
+
+
+def _restore_trigger():
+    from app import pipeline_runs as pr
+    return pr.TRIGGER_RESTORE
+
+
+def _activate_automatically(version_label, username, lock_token):
+    """Put a freshly registered version live. Returns (ok, message).
+
+    The approval step was removed at the administrator's request: every
+    successful training run goes live on its own, and the newest model always
+    replaces the deployed one. This runs the SAME path Approve & Activate ran
+    (model_review.approve -> model_restore.restore): the package is verified,
+    the deployed files are snapshotted first, and the decision is written
+    beside the active pointer -- only the reviewer is now "<user> (automatic)".
+
+    Called from inside the run's worker, which still holds the job slot and the
+    pipeline lock, hence `lock_token` and `pipeline_run=True`. Never raises: a
+    fault here must not cost the run its lock or strand the slot.
+    """
+    try:
+        from app import model_review
+        conn = sqlite3.connect(DB_PATH, timeout=15)
+        try:
+            row = conn.execute('SELECT id FROM model_versions '
+                               'WHERE version_label = ?',
+                               (version_label,)).fetchone()
+        finally:
+            conn.close()
+        if row is None:
+            return False, 'the new version is not in the registry.'
+        return model_review.approve(
+            row[0], AUTO_ACTOR % (username or 'system'), note=AUTO_NOTE,
+            lock_token=lock_token, pipeline_run=True)
+    except Exception as exc:                                    # noqa: BLE001
+        return False, 'internal error: %s' % exc
+
+
 def _heartbeat(run_id):
     """One tick of the owner's heartbeat. False stops the thread."""
     with _lock:
@@ -1311,8 +1354,15 @@ def get_status():
     return status
 
 
-def start_task(task, username, candidate=True, lock_token=None, run_id=None):
+def start_task(task, username, candidate=True, lock_token=None, run_id=None,
+               trigger=None):
     """Launch a task in a background subprocess. Returns (ok, message).
+
+    `trigger` records what started the run: 'upload' (a dataset import handed
+    its lock over), 'restore' (a dataset restore did), or 'manual'. Defaults to
+    'upload' for a borrowed lock and 'manual' otherwise. A restore-triggered run
+    also puts back what the dataset removal took down if retraining cannot
+    replace it -- see _fallback_after_restore.
 
     `run_id` names this run. The ML page generates one, passes it in, and only
     accepts a finished result carrying the same id -- so it can never report a
@@ -1417,9 +1467,12 @@ def start_task(task, username, candidate=True, lock_token=None, run_id=None):
                     started_ts=start_ts, phase='running',
                     started_by=username, run_id=run_id, log_path=None)
         _save_job_locked()
+    from app import pipeline_runs as _pr
+    trigger = trigger or (_pr.TRIGGER_UPLOAD if borrowed else _pr.TRIGGER_MANUAL)
     try:
         return _launch(task, username, python, start_ts, lock_token,
-                       upload_triggered=borrowed, run_id=run_id)
+                       upload_triggered=borrowed, run_id=run_id,
+                       trigger=trigger)
     except BaseException:
         # Anything that fails before the worker thread owns the lock must give
         # it back, or every write in the app is refused until it goes stale. A
@@ -1435,7 +1488,7 @@ def start_task(task, username, candidate=True, lock_token=None, run_id=None):
 
 
 def _launch(task, username, python, start_ts, lock_token,
-            upload_triggered=False, run_id=None):
+            upload_triggered=False, run_id=None, trigger=None):
     """The body of start_task after the job slot and lock are claimed.
 
     `upload_triggered` is True when a dataset import handed its own lock over
@@ -1549,8 +1602,8 @@ def _launch(task, username, python, start_ts, lock_token,
         from app import pipeline_runs as pr
         pr.record_safely(
             DB_PATH, system=pr.SYSTEM_CLASSIFIER, track=track, task=task,
-            trigger=(pr.TRIGGER_UPLOAD if upload_triggered
-                     else pr.TRIGGER_MANUAL),
+            trigger=trigger or (pr.TRIGGER_UPLOAD if upload_triggered
+                                else pr.TRIGGER_MANUAL),
             outcome=outcome, stage=stage, reason=reason, details=details,
             run_group=run_group,
             exit_code=rc, run_label=cand_label, version_ref=version_label,
@@ -1566,8 +1619,9 @@ def _launch(task, username, python, start_ts, lock_token,
 
         Runs after the classifier step and BEFORE the lock is released (see
         _run's finally), so both systems judge the same dataset in the same
-        window. Manual training never gets here -- ML Management stays
-        classifier-only, and Forecast Model Management keeps its own button.
+        window. Only runs handed a lock by the pipeline get here -- an import,
+        a restore or "Retrain now"; Forecast Model Management keeps its own
+        button for forecasts started by hand.
 
         Each system's readiness gate decides independently, so a classifier
         that was blocked, or that failed, does not stop the forecast from
@@ -1585,10 +1639,23 @@ def _launch(task, username, python, start_ts, lock_token,
                 return                      # legacy 'crops': no forecast track
             with open(log_path, 'a', encoding='utf-8') as logf:
                 logf.write('[Pipeline] Forecast phase: %s\n' % ftrack)
-            summary = fops.run_chained(ftrack, username, lock_token, run_group)
+            summary = fops.run_chained(ftrack, username, lock_token, run_group,
+                                       trigger=trigger)
             with open(log_path, 'a', encoding='utf-8') as logf:
                 logf.write('[Pipeline] Forecast phase finished: %s\n'
                            % (summary.get('status') or summary.get('reason')))
+            if trigger == _restore_trigger() and fops.active_version(ftrack) is None:
+                # A restore that could not produce a live forecast puts back
+                # the one the dataset removal took down (see
+                # forecast_ops.restore_removed). Rice's current table cannot
+                # produce a forecast at all, so without this a remove-and-
+                # restore round trip would cost Rice its forecast for good.
+                ok, msg = fops.restore_removed(
+                    ftrack, AUTO_ACTOR % (username or 'system'))
+                if ok is not None:
+                    with open(log_path, 'a', encoding='utf-8') as logf:
+                        logf.write('[Pipeline] Forecast put back: %s\n' % msg)
+                    _note('Forecast: ' + msg)
         except Exception as exc:                                # noqa: BLE001
             try:
                 log_action('Pipeline Forecast Phase', target=task,
@@ -1596,6 +1663,56 @@ def _launch(task, username, python, start_ts, lock_token,
                            username=username)
             except Exception:                                   # noqa: BLE001
                 pass
+
+    def _note(text):
+        """Append a sentence to the run's parked result (see _outcome)."""
+        result = _outcome.get('result')
+        if result is not None:
+            result['detail'] = ('%s %s' % (result.get('detail') or '',
+                                           text)).strip()
+
+    def _fallback_after_restore():
+        """A RESTORE-triggered run that did not put a new model live puts back
+        the model the dataset removal took down.
+
+        Only for a restore, and only when no model is deployed for the track:
+        the restored table is the one that model was trained on, so bringing
+        it back is replacing like with like. After an IMPORT the data is new,
+        and silently reviving a model trained on older data would be wrong --
+        the crop stays without a model and the card says why. Runs inside the
+        run's lock; never raises.
+        """
+        if trigger != _restore_trigger() or not track or not lock_token:
+            return
+        result = _outcome.get('result') or {}
+        if result.get('status') == 'Success':
+            return
+        try:
+            from app import model_removal, model_restore
+            if model_removal.artifacts_present(track):
+                return                      # a model is still serving
+            conn = _db()
+            try:
+                row = conn.execute(
+                    "SELECT id, version_label FROM model_versions "
+                    "WHERE track = ? AND version_label LIKE '%\\_preremoval' "
+                    "ESCAPE '\\' ORDER BY id DESC LIMIT 1", (track,)).fetchone()
+            finally:
+                conn.close()
+            if row is None:
+                return
+            ok, msg = model_restore.restore(
+                row[0], AUTO_ACTOR % (username or 'system'),
+                lock_token=lock_token, pipeline_run=True)
+            with open(log_path, 'a', encoding='utf-8') as logf:
+                logf.write('[Pipeline] Model put back after restore: %s\n' % msg)
+            _note(('The model removed with the dataset (%s) was put back, so '
+                   '%s still has a live model.' % (row[1], track.title()))
+                  if ok else
+                  ('The model removed with the dataset (%s) could not be put '
+                   'back either: %s' % (row[1], msg)))
+        except Exception as exc:                                # noqa: BLE001
+            _note('Putting back the removed model failed: %s' % exc)
 
     def _run():
         try:
@@ -1638,6 +1755,7 @@ def _launch(task, username, python, start_ts, lock_token,
             # release the lock, and only THEN free the job slot. Anything that
             # sees the slot free can rely on the cleanup behind it being done.
             try:
+                _fallback_after_restore()
                 _chain_forecast()
             finally:
                 try:
@@ -1846,9 +1964,6 @@ def _launch(task, username, python, start_ts, lock_token,
                                      readiness_holder.get('report'))
                     version_label = _register_candidate(
                         track, cand_label, cand_dir, username, fingerprints)
-                    detail = (f'{version_label} is ready for review. The '
-                              f'deployed model is unchanged until it is '
-                              f'approved.')
                 except (OSError, ValueError, sqlite3.Error) as exc:
                     # The package is on disk but unrecorded, so nothing can find
                     # it and nothing can approve it. Discard it rather than leave
@@ -1857,6 +1972,26 @@ def _launch(task, username, python, start_ts, lock_token,
                     stage = 'registration'
                     detail = f'trained OK but the candidate could not be recorded: {exc}'
                     _discard_candidate(cand_dir)
+                if status == 'Success':
+                    # No approval step: the new version goes live now, inside
+                    # this run's lock and before the job slot is freed, so
+                    # nothing can start between "trained" and "live". The
+                    # newest model always wins -- a deliberate choice, so no
+                    # score comparison gates it.
+                    ok_act, act_msg = _activate_automatically(
+                        version_label, username, lock_token)
+                    if ok_act:
+                        detail = (f'{version_label} trained and is now the '
+                                  f'live model (activated automatically).')
+                    else:
+                        # Kept, not discarded: it is registered and verified,
+                        # and the version history can still put it live.
+                        status = 'Failed'
+                        stage = 'activation'
+                        detail = (f'{version_label} trained, but it could not '
+                                  f'be activated: {act_msg} The previous model '
+                                  f'is still live; {version_label} is kept in '
+                                  f'the model version history.')
             else:
                 # Nothing deployed was touched, so there is nothing to restore;
                 # the half-written package is simply thrown away.

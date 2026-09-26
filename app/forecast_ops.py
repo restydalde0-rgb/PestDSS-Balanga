@@ -579,6 +579,9 @@ def _run(track, label, out_dir, log_path, args, username, composition, cfg,
             else:
                 version_id, detail = _insert_version(
                     track, label, out_dir, log_path, username, composition, cfg)
+                if trigger in AUTO_ACTIVATE_TRIGGERS:
+                    detail = _activate_automatically(version_id, label,
+                                                     username, detail)
     except Exception as exc:
         status = 'Failed'
         detail = f'{type(exc).__name__}: {exc}'
@@ -617,6 +620,41 @@ def _run(track, label, out_dir, log_path, args, username, composition, cfg,
         _save_job_locked()
 
 
+#: Forecasts produced by the automated pipeline -- a dataset import, restore
+#: or "Retrain now" -- go live on their own; the approval step was removed for
+#: them at the administrator's request. A backtest started by hand on Forecast
+#: Model Management is not in this set and still waits for Approve and Activate.
+AUTO_ACTIVATE_TRIGGERS = frozenset(('upload', 'restore', 'retrain'))
+
+AUTO_ACTOR = '%s (automatic)'
+AUTO_NOTE = 'Approved and activated automatically by the dataset pipeline.'
+
+
+def _activate_automatically(version_id, label, username, detail):
+    """Approve and activate a pipeline-produced forecast. Returns the run's
+    detail text, saying plainly whether it went live. Never raises.
+
+    The same two calls an administrator made by hand (approve(), then
+    activate()), with the same package verification and single-transaction
+    flip -- only the actor is now "<user> (automatic)". A refusal leaves the
+    previous forecast live and the new version as a draft on Forecast Model
+    Management, where it can still be approved by hand.
+    """
+    actor = AUTO_ACTOR % (username or 'system')
+    try:
+        ok, msg = approve(version_id, actor, note=AUTO_NOTE)
+        if ok:
+            ok, msg = activate(version_id, actor)
+    except Exception as exc:                                    # noqa: BLE001
+        ok, msg = False, 'internal error: %s' % exc
+    if ok:
+        return ('%s registered and activated automatically -- it is now the '
+                'live forecast.' % label)
+    return ('%s registered, but it could not be activated automatically: %s '
+            'The previous forecast is still live; the new version waits on '
+            'Forecast Model Management.' % (label, msg))
+
+
 def _record_run(track, label, out_dir, log_path, username, status, detail,
                 version_id, rc, trigger=None, run_group=None):
     from app import pipeline_runs as pr
@@ -635,7 +673,7 @@ CHAINED_TIMEOUT_SECONDS = 2 * 60 * 60
 
 
 def run_chained(track, username, lock_token, run_group, timeout=None,
-                poll=0.5):
+                poll=0.5, trigger=None):
     """Run a forecast inside a lock the CALLER holds, and wait for it.
 
     Phase 4 Stage 3. The classifier worker calls this after its own step, with
@@ -650,11 +688,13 @@ def run_chained(track, username, lock_token, run_group, timeout=None,
     The lock is NEVER released here; the classifier worker's finally owns it.
     """
     from app import pipeline_runs as pr
+    # 'upload' or 'restore' -- what started the classifier run this follows.
+    trigger = trigger or pr.TRIGGER_UPLOAD
     deadline = time.time() + (timeout or CHAINED_TIMEOUT_SECONDS)
 
     def _not_produced(reason):
         pr.record_safely(DB_PATH, system=pr.SYSTEM_FORECAST, track=track,
-                         task='backtest', trigger=pr.TRIGGER_UPLOAD,
+                         task='backtest', trigger=trigger,
                          run_group=run_group, outcome=pr.OUTCOME_NOT_PRODUCED,
                          stage='slot', reason=reason, started_by=username)
         return {'started': False, 'outcome': pr.OUTCOME_NOT_PRODUCED,
@@ -667,7 +707,7 @@ def run_chained(track, username, lock_token, run_group, timeout=None,
             % (busy.get('label') or 'another run'))
 
     ok, msg = start_backtest(track, username, lock_token=lock_token,
-                             run_group=run_group, trigger=pr.TRIGGER_UPLOAD)
+                             run_group=run_group, trigger=trigger)
     if not ok:
         # Classified by the slot's actual state, never by matching the text of
         # the refusal: a forecast that started between the check above and this
@@ -677,7 +717,7 @@ def run_chained(track, username, lock_token, run_group, timeout=None,
                 'No forecast was produced: another forecast was running (%s).'
                 % msg)
         pr.record_safely(DB_PATH, system=pr.SYSTEM_FORECAST, track=track,
-                         task='backtest', trigger=pr.TRIGGER_UPLOAD,
+                         task='backtest', trigger=trigger,
                          run_group=run_group, outcome=pr.OUTCOME_FAILED,
                          stage='launch', reason=msg, started_by=username)
         return {'started': False, 'outcome': pr.OUTCOME_FAILED, 'reason': msg}
@@ -1078,6 +1118,40 @@ def _remove_active_unlocked(track, username):
     return True, (f'The active {track_crop(track)} forecast ({label}) was '
                   f'removed. The version is kept and can be restored.'), {
         'track': track, 'version_label': label, 'version_id': vid}
+
+
+def restore_removed(track, username):
+    """Put back the forecast the dataset cascade took out of service.
+
+    Returns (ok, message), or (None, reason) when there is nothing to put back
+    -- no version of this track was ever removed, or one is already live.
+
+    For a RESTORE-triggered pipeline whose own forecast did not go live
+    (app/mlops.py): the restored table is the one this version was fitted on,
+    so reviving it replaces like with like. Uses restore() -> activate(), the
+    same verified path as the Restore button, so a package that no longer
+    verifies is refused rather than activated.
+    """
+    if not valid_track(track):
+        return None, 'Unknown forecast track.'
+    if active_version(track):
+        return None, 'A forecast is already live.'
+    conn = _db()
+    try:
+        row = conn.execute(
+            "SELECT id, version_label FROM forecast_versions "
+            "WHERE track = ? AND activation_status = 'removed' "
+            "ORDER BY deactivated_at DESC, id DESC LIMIT 1", (track,)).fetchone()
+    finally:
+        conn.close()
+    if row is None:
+        return None, 'No removed forecast to put back.'
+    ok, msg = restore(row['id'], username)
+    if ok:
+        return True, ('%s, removed with the dataset, is live again because '
+                      'this data did not produce a new forecast.'
+                      % row['version_label'])
+    return False, ('%s could not be put back: %s' % (row['version_label'], msg))
 
 
 def remove_active(track, username, lock_token=None):

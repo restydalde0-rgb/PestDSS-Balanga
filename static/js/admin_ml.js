@@ -1,5 +1,5 @@
-// ML Management page — live execution console, step timeline, timers, and
-// real results rendering.
+// Model section of Dataset Management (formerly the ML Management page) —
+// live execution console, step timeline, timers, and real results rendering.
 //
 // Nothing here is simulated: steps advance only when the real subprocess log
 // (streamed via /admin/ml/status) contains each script's own marker lines,
@@ -251,11 +251,10 @@ document.addEventListener('DOMContentLoaded', () => {
     state.dynamicSeen = 0;
     def.post.forEach((s) => state.steps.push({ ...s, status: 'pending' }));
     state.steps.push({ label: 'Verifying generated outputs', status: 'pending', server: 'verify' });
-    // A training run ends in a candidate, not a deployment. The last step says
-    // so, because the console is the last thing an administrator watches and
-    // "Finished successfully" alone reads as "the new model is live".
+    // A training run ends with its new version going live (no approval
+    // step), and the last step says exactly that.
     if (STAGED_TASKS.has(task)) {
-      state.steps.push({ label: 'Candidate ready for review', status: 'pending',
+      state.steps.push({ label: 'New model is live', status: 'pending',
         server: 'candidate' });
     }
     renderSteps();
@@ -396,7 +395,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // it must not be offered while a run is in flight (the engine refuses it
     // anyway; this stops the administrator reaching a guaranteed refusal).
     document.querySelectorAll(
-      '.ml-restore-btn, .ml-approve-btn, .ml-reject-btn, .ml-delete-btn'
+      '.ml-restore-btn, .ml-delete-btn'
     ).forEach((b) => {
       b.disabled = disabled;
     });
@@ -471,63 +470,7 @@ document.addEventListener('DOMContentLoaded', () => {
             document.createTextNode(label));
         }
       }
-      renderPendingNote(el, rd.pending_candidate);
     });
-  }
-
-  // The tile's "Candidate awaiting approval" note, kept in step with the
-  // readiness payload. Server-rendered only, it appeared after a reload and
-  // not when the run that created the candidate finished. Same markup as the
-  // template (admin_ml.html, data-pending-candidate).
-  function renderPendingNote(tile, label) {
-    let note = tile.querySelector('[data-pending-candidate]');
-    if (!label) {
-      if (note) note.remove();
-      return;
-    }
-    if (!note) {
-      note = h('div', 'alert alert-info py-2 px-3 small mb-0 mt-2');
-      note.setAttribute('data-pending-candidate', '');
-      const anchor = tile.querySelector('[data-legacy-version]')
-        || tile.querySelector(':scope > p.text-muted.small:last-child')
-        || null;
-      const parent = anchor ? anchor.parentNode : tile;
-      parent.insertBefore(note, anchor);
-    }
-    const link = h('a', 'd-block mt-1 fw-semibold', 'Review it →');
-    link.href = '#pendingCard';
-    note.replaceChildren(
-      h('i', 'bi bi-hourglass-split me-1'),
-      document.createTextNode('Candidate awaiting approval: '),
-      h('code', null, label),
-      document.createTextNode('. The deployed model is unchanged until it is approved.'),
-      link);
-  }
-
-  // Repaint the Awaiting Approval panel from the server's own template
-  // (GET /admin/ml/pending renders _ml_pending.html, the file the page
-  // includes). Called when a run ends, so a new candidate -- and its Approve
-  // button -- appears without a reload.
-  async function refreshPending() {
-    const slot = $('pendingSlot');
-    if (!slot) return;
-    try {
-      const res = await fetch('/admin/ml/pending', { credentials: 'same-origin' });
-      // A redirect means the session ended (the login page): never paste
-      // that into the panel.
-      if (!res.ok || res.redirected) return;
-      slot.innerHTML = await res.text();
-    } catch (e) {
-      return;   // the next page load draws it
-    }
-    bindReviewButtons();
-    // The swapped-in panel arrives in the template's language; re-apply the
-    // one the administrator picked (static/js/main.js).
-    try {
-      if (typeof applyLanguage === 'function') {
-        applyLanguage(localStorage.getItem('pestdss-lang') || 'en');
-      }
-    } catch (e) { /* storage unavailable: English stays */ }
   }
 
   function markRunningButton(form) {
@@ -603,7 +546,6 @@ document.addEventListener('DOMContentLoaded', () => {
       const data = await res.json();
       renderReadiness(data.readiness);
     } catch (e) { /* the next page load repaints them */ }
-    refreshPending();
   }
 
   function finishRun(lr) {
@@ -643,10 +585,11 @@ document.addEventListener('DOMContentLoaded', () => {
         // Deliberately NOT "Finished successfully". The run succeeded and
         // changed nothing that serves predictions; saying only the former
         // invites the reader to supply the latter.
+        // Approval was removed: a successful training run activated its own
+        // result before it finished (app/mlops.py _activate_automatically).
         $('rcStepLabel').textContent =
-          'Trained successfully. The candidate is awaiting your approval — the '
-          + 'deployed model is unchanged.';
-        setBadge('Awaiting approval', 'bg-info text-dark');
+          'Trained successfully. The new model is now live.';
+        setBadge('Live ✓', 'bg-success');
       } else {
         $('rcStepLabel').textContent = 'Finished successfully.';
         setBadge('Finished ✓', 'bg-success');
@@ -696,8 +639,7 @@ document.addEventListener('DOMContentLoaded', () => {
       h('i', 'bi bi-question-circle-fill me-2'),
       h('strong', null, 'Not a failure report. '),
       h('span', null, 'The run itself is not affected. Reload the page in a '
-        + 'moment to see its result — a finished candidate appears under '
-        + 'Awaiting Approval.'));
+        + 'moment to see its result.'));
     err.classList.remove('d-none');
     setButtonsDisabled(false);
   }
@@ -1095,7 +1037,7 @@ document.addEventListener('DOMContentLoaded', () => {
     bindDeleteButtons();
   }
 
-  // Mirrors the Action cell in templates/admin_ml.html. The two renderers must
+  // Mirrors the Action cell in templates/_ml_history.html. The two renderers must
   // stay in lockstep: this one takes over the whole table after a training run.
   function restoreCell(v) {
     const td = h('td', 'pe-3 text-end');
@@ -1112,13 +1054,6 @@ document.addEventListener('DOMContentLoaded', () => {
       btn.append(h('i', 'bi bi-arrow-counterclockwise me-1'),
         document.createTextNode('Restore Version'));
       td.appendChild(btn);
-    } else if (v.is_candidate) {
-      // Approval happens in the panel at the top, where the comparison is.
-      const a = h('a', 'btn btn-outline-info btn-sm fw-semibold');
-      a.href = '#pendingCard';
-      a.append(h('i', 'bi bi-hourglass-split me-1'),
-        document.createTextNode('Review'));
-      td.appendChild(a);
     } else {
       const off = h('button', 'btn btn-outline-secondary btn-sm');
       off.type = 'button';
@@ -1166,43 +1101,9 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  // Approve, Reject and Delete are ordinary CSRF-bearing form POSTs, like the
-  // restore above and every other admin mutation: the outcome arrives as a
-  // flash message the administrator reads, not as a status code.
-  function bindReviewButtons() {
-    document.querySelectorAll('.ml-approve-btn').forEach((btn) => {
-      if (btn.dataset.bound === '1') return;
-      btn.dataset.bound = '1';
-      btn.addEventListener('click', () => {
-        const form = $('approveVersionForm');
-        if (!form) return;
-        form.action = `/admin/ml/version/${encodeURIComponent(btn.dataset.vid)}/approve`;
-        const label = $('approveVersionLabel');
-        if (label) label.textContent = btn.dataset.label || '';
-        const state = btn.dataset.datasetState;
-        const warn = $('approveVersionWarn');
-        if (warn) warn.classList.toggle('d-none', state !== 'changed');
-        const note = $('approveVersionNote');
-        if (note) note.value = '';
-        new bootstrap.Modal($('approveVersionModal')).show();
-      });
-    });
-    document.querySelectorAll('.ml-reject-btn').forEach((btn) => {
-      if (btn.dataset.bound === '1') return;
-      btn.dataset.bound = '1';
-      btn.addEventListener('click', () => {
-        const form = $('rejectVersionForm');
-        if (!form) return;
-        form.action = `/admin/ml/version/${encodeURIComponent(btn.dataset.vid)}/reject`;
-        const label = $('rejectVersionLabel');
-        if (label) label.textContent = btn.dataset.label || '';
-        const note = $('rejectVersionNote');
-        if (note) note.value = '';
-        new bootstrap.Modal($('rejectVersionModal')).show();
-      });
-    });
-  }
-
+  // Delete is an ordinary CSRF-bearing form POST, like the restore above and
+  // every other admin mutation: the outcome arrives as a flash message the
+  // administrator reads, not as a status code.
   // Delete asks the administrator to TYPE the version label. The same check
   // runs server-side in admin.ml_delete_version, so this is not merely a
   // browser-side courtesy -- and unlike a model removal, a deleted version has
@@ -1292,7 +1193,6 @@ document.addEventListener('DOMContentLoaded', () => {
   // ------------------------------------------------------------ wire-up
 
   bindRestoreButtons();   // server-rendered rows; renderVersions re-binds repaints
-  bindReviewButtons();    // Approve / Reject in the Awaiting Approval panel
   bindDeleteButtons();
 
   document.querySelectorAll('.ml-run-form').forEach((form) => {
@@ -1362,7 +1262,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 });
 
-// ── Model removal + version-list disclosure ──────────────────────────────────
+// ── Version-list disclosure ──────────────────────────────────────────────────
 //
 // A SEPARATE DOMContentLoaded listener, deliberately. The listener above opens
 // with `if (!consoleCard) return;`, so anything appended inside it is dead on
@@ -1371,63 +1271,6 @@ document.addEventListener('DOMContentLoaded', () => {
 // own listener so no unrelated early return can reach them.
 document.addEventListener('DOMContentLoaded', () => {
   'use strict';
-
-  // -- Typed-confirmation remove modal ---------------------------------------
-  const modalEl = document.getElementById('removeModelModal');
-  if (modalEl) {
-    const form = document.getElementById('removeModelForm');
-    const input = document.getElementById('removeModelConfirm');
-    const submit = document.getElementById('removeModelSubmit');
-    const hint = document.getElementById('removeModelHint');
-    let expected = '';
-
-    // The button stays disabled until the typed name matches. The server
-    // repeats this check, so this is a courtesy, not the guard.
-    const sync = () => {
-      const typed = input.value.trim();
-      const ok = typed.toLowerCase() === expected.toLowerCase();
-      submit.disabled = !ok;
-      if (!typed) {
-        hint.textContent = 'The name must match exactly.';
-        hint.className = 'form-text';
-      } else if (ok) {
-        hint.textContent = 'Name matches — removal can proceed.';
-        hint.className = 'form-text text-success';
-      } else {
-        hint.textContent = 'That does not match the model name.';
-        hint.className = 'form-text text-danger';
-      }
-    };
-    input.addEventListener('input', sync);
-
-    document.querySelectorAll('.ml-remove-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const { track, label, files, count } = btn.dataset;
-        expected = label;
-        form.action = '/admin/ml/' + track + '/remove';
-        document.getElementById('removeModelLabel').textContent = label;
-        document.getElementById('removeModelExpect').textContent = label;
-        document.getElementById('removeModelContext').textContent =
-          label + ' currently deploy ' + count + ' artifact' +
-          (count === '1' ? '' : 's') +
-          '. All of them are snapshotted, then removed together.';
-        const list = document.getElementById('removeModelFiles');
-        list.textContent = '';
-        (files || '').split(',').forEach((name) => {
-          const t = name.trim();
-          if (!t) return;
-          const li = document.createElement('li');
-          const code = document.createElement('code');
-          code.textContent = t;
-          li.appendChild(code);
-          list.appendChild(li);
-        });
-        input.value = '';
-        sync();
-        new bootstrap.Modal(modalEl).show();
-      });
-    });
-  }
 
   // -- Version history: ten rows, then Show all ------------------------------
   const more = document.getElementById('mlVersionsMore');

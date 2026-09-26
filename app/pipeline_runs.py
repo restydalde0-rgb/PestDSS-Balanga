@@ -55,7 +55,12 @@ OUTCOMES = frozenset((OUTCOME_SUCCEEDED, OUTCOME_NOT_PRODUCED,
 
 TRIGGER_MANUAL = 'manual'
 TRIGGER_UPLOAD = 'upload'
-TRIGGERS = frozenset((TRIGGER_MANUAL, TRIGGER_UPLOAD))
+#: A dataset restore handed its lock to training, exactly as an import does.
+TRIGGER_RESTORE = 'restore'
+#: "Retrain now" on a dataset card, after its records were edited.
+TRIGGER_RETRAIN = 'retrain'
+TRIGGERS = frozenset((TRIGGER_MANUAL, TRIGGER_UPLOAD, TRIGGER_RESTORE,
+                      TRIGGER_RETRAIN))
 
 DDL = """
     CREATE TABLE IF NOT EXISTS pipeline_runs (

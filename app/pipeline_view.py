@@ -115,7 +115,8 @@ SYSTEM_LABEL = {pr.SYSTEM_CLASSIFIER: 'Classifier', pr.SYSTEM_FORECAST: 'Forecas
 
 #: Shown instead of a row's outcome while this crop's pipeline is running.
 RUNNING_TEXT = {
-    pr.SYSTEM_CLASSIFIER: 'Training now — the result is staged for review.',
+    pr.SYSTEM_CLASSIFIER: ('Training now — the new model goes live '
+                           'automatically when it finishes.'),
     pr.SYSTEM_FORECAST: 'Runs after the classifier, in the same pipeline run.',
 }
 
@@ -172,9 +173,29 @@ def _outcome_row(system, track, run, running):
 
     if system == pr.SYSTEM_CLASSIFIER:
         if outcome == pr.OUTCOME_SUCCEEDED:
+            # A successful run activates its own result (no approval step), so
+            # say whether it IS live now -- read from the registry, not
+            # assumed: a later rollback makes an older version live again.
+            # Fail-safe: this strip must render even when the registry cannot
+            # be read, and then it claims neither "live" nor "not live".
             ref = run.get('version_ref')
-            row['text'] = ('Candidate %s is ready for review.' % ref if ref
-                           else 'A candidate is ready for review.')
+            try:
+                live = (mlops.active_versions().get(track)
+                        or {}).get('version_label')
+                known = True
+            except Exception:                                   # noqa: BLE001
+                live, known = None, False
+            if ref and known and live == ref:
+                row['text'] = '%s trained and is now the live model.' % ref
+            elif ref and known and live:
+                row['text'] = ('%s trained; the live model is now %s.'
+                               % (ref, live))
+            elif ref and known:
+                row['text'] = '%s trained but is not live.' % ref
+            elif ref:
+                row['text'] = '%s trained.' % ref
+            else:
+                row['text'] = 'A new model was trained.'
         elif outcome == pr.OUTCOME_BLOCKED:
             row['text'] = 'Training was blocked by the readiness gate.'
             # Every failed check, behind the row's own Why? toggle. The gate
@@ -188,7 +209,21 @@ def _outcome_row(system, track, run, running):
             row['why'] = [reason] if reason else []
     else:
         if outcome == pr.OUTCOME_SUCCEEDED:
-            row['text'] = 'A forecast draft is ready for review.'
+            from app import forecast_ops as fops
+            try:
+                active = (fops.active_version(track)
+                          if fops.valid_track(track) else None)
+                known = True
+            except Exception:                                   # noqa: BLE001
+                active, known = None, False
+            if not known:
+                row['text'] = 'A new forecast was produced.'
+            elif active and str(active.get('id')) == str(run.get('version_ref')):
+                row['text'] = 'The new forecast is live.'
+            else:
+                row['text'] = 'A forecast was produced but is not live.'
+                row['link'] = {'label': 'Details',
+                               'href': '/admin/forecast?track=%s' % track}
         elif outcome == pr.OUTCOME_NOT_PRODUCED:
             row['text'] = 'No forecast was produced from this data.'
         else:
@@ -248,7 +283,10 @@ def _is_running_for(holder, track):
 
 
 def _newest_candidate(track):
-    """(row, readiness, has_eda, pending_count) for the newest candidate."""
+    """(row, readiness, has_eda, pending_count) for the newest candidate.
+
+    A candidate now exists only when a run's automatic activation did not
+    happen (or for a version older than that change)."""
     pending = mlops.pending_candidates(track)
     if not pending:
         return None, None, False, 0
@@ -257,6 +295,30 @@ def _newest_candidate(track):
     readiness = mlops.read_readiness(vdir) or None
     has_eda = bool(mlops.read_eda_snapshot(vdir))
     return row, readiness, has_eda, len(pending)
+
+
+def _last_trained_version(track):
+    """(row, readiness, has_eda) for the version the newest SUCCESSFUL
+    classifier run produced, or (None, None, False).
+
+    Since approval was removed, a good run's version is activated at once and
+    is no longer a candidate -- so the stepper's Readiness/EDA rows read their
+    facts from here, or they would fall back to "pending" after every
+    successful run."""
+    run = _latest_run(pr.SYSTEM_CLASSIFIER, track)
+    if not run or run.get('outcome') != pr.OUTCOME_SUCCEEDED:
+        return None, None, False
+    ref = run.get('version_ref')
+    try:
+        row = next((v for v in mlops.list_versions()
+                    if v.get('version_label') == ref), None) if ref else None
+        if row is None:
+            return None, None, False
+        vdir = model_restore.version_dir(row)
+        return (row, mlops.read_readiness(vdir) or None,
+                bool(mlops.read_eda_snapshot(vdir)))
+    except Exception:                                           # noqa: BLE001
+        return None, None, False     # the card still renders without them
 
 
 def _outcome_stages(rows):
@@ -322,11 +384,11 @@ def _stages(state, holder, notice_parts, readiness, has_eda, has_candidate):
             # A candidate from before the gate existed. It was never checked,
             # so saying it passed would invent a result.
             rd = {'key': 'readiness', 'label': 'Readiness Check',
-                  'state': 'skipped', 'detail': 'not recorded for this candidate'}
+                  'state': 'skipped', 'detail': 'not recorded for this version'}
         eda = ({'key': 'eda', 'label': 'EDA Snapshot', 'state': 'done',
-                'detail': 'stored with the candidate'} if has_eda else
+                'detail': 'stored with the version'} if has_eda else
                {'key': 'eda', 'label': 'EDA Snapshot', 'state': 'skipped',
-                'detail': 'not available for this candidate'})
+                'detail': 'not available for this version'})
         return [rd, eda]
     return [
         {'key': 'readiness', 'label': 'Readiness Check', 'state': 'pending',
@@ -376,8 +438,8 @@ def crop_view(key, holder=None):
         if holder.get('purpose') == 'import':
             text = 'Importing the %s dataset…' % crop
         else:
-            text = ('Training %s — the result will be staged as a candidate '
-                    'for your review.' % crop)
+            text = ('Training %s — the new model goes live automatically when '
+                    'it finishes.' % crop)
         line = {'text': text, 'more': []}
     elif state == LINE_BLOCKED:
         first = notice_parts[0] if notice_parts else notice['reason']
@@ -388,9 +450,12 @@ def crop_view(key, holder=None):
                 # nothing was changed, so there is nothing to recover.
                 'note': BLOCKED_NOTE}
     elif state == LINE_CANDIDATE:
-        text = 'Candidate %s is ready for review.' % cand['version_label']
+        # Only when automatic activation did not happen (or for a version
+        # from before it existed): the version history can put it live.
+        text = ('%s was trained but is not live. Restore it from the model '
+                'version history to put it live.' % cand['version_label'])
         if pending_count > 1:
-            text = text[:-1] + ' (+%d older).' % (pending_count - 1)
+            text = text + ' (+%d older.)' % (pending_count - 1)
         line = {'text': text, 'more': []}
         # A count of readiness notes -- and NO count at all when nothing was
         # recorded. A candidate from before Stage 3 has no readiness.json;
@@ -408,19 +473,23 @@ def crop_view(key, holder=None):
     # ── Links: driven by what EXISTS, not by what the line says ──────────────
     # So a candidate still waiting from an earlier run keeps its Review link
     # even while a newer refusal owns the status line.
+    # The console and version history are on this same page now (the former
+    # ML Management page was folded into Dataset Management).
     links = []
     if state == LINE_RUNNING and holder.get('purpose') != 'import':
         links.append({'key': 'watch', 'label': 'Watch live progress',
-                      'icon': 'bi-activity',
-                      'href': '/admin/ml#runConsole'})
+                      'icon': 'bi-activity', 'href': '#runConsole'})
+    facts_row, facts_eda = cand, has_eda
+    if facts_row is None:
+        facts_row, readiness, facts_eda = _last_trained_version(track)
+        has_eda = facts_eda
+    if facts_row is not None and facts_eda:
+        links.append({'key': 'eda', 'label': 'View EDA snapshot',
+                      'icon': 'bi-clipboard-data',
+                      'href': '/admin/ml/version/%d/eda' % facts_row['id']})
     if cand:
-        if has_eda:
-            links.append({'key': 'eda', 'label': 'View EDA snapshot',
-                          'icon': 'bi-clipboard-data',
-                          'href': '/admin/ml/version/%d/eda' % cand['id']})
-        links.append({'key': 'review', 'label': 'Review candidate',
-                      'icon': 'bi-check2-square',
-                      'href': '/admin/ml#pendingCard'})
+        links.append({'key': 'review', 'label': 'Open version history',
+                      'icon': 'bi-layers', 'href': '#versionsCard'})
 
     outcome_rows = outcomes(track, running=state == LINE_RUNNING)
     return {
@@ -430,7 +499,7 @@ def crop_view(key, holder=None):
         'line': line,
         'outcomes': outcome_rows,
         'stages': (_stages(state, holder, notice_parts, readiness, has_eda,
-                           bool(cand))
+                           facts_row is not None)
                    + _outcome_stages(outcome_rows)),
         'links': links,
     }

@@ -1,0 +1,100 @@
+{# The live training console, moved here from the former ML Management page.
+   Included near the top of Dataset Management, so a run started by an import,
+   a restore or "Retrain now" is visible on the page the administrator is
+   already on. Hidden until a run is live or a result is being shown; driven by
+   static/js/admin_ml.js. Context: job. #}
+<!-- ══════════════ Run Console (live execution panel) ══════════════ -->
+<div class="card border-0 shadow-sm mb-4 d-none" id="runConsole">
+  <div class="card-header bg-dark text-light py-3">
+    <div class="d-flex flex-wrap align-items-center gap-3">
+      <i class="bi bi-terminal-fill text-success fs-5"></i>
+      <h5 class="fw-bold mb-0 text-light" id="rcTitle">—</h5>
+      <span class="badge" id="rcStatus">Idle</span>
+      <span class="text-secondary small" id="rcMeta"></span>
+      <span class="ms-auto font-monospace text-warning" id="rcTimer" title="Execution time">
+        <i class="bi bi-stopwatch me-1"></i>00:00
+      </span>
+    </div>
+  </div>
+  <div class="card-body p-4">
+    <!-- progress -->
+    <div class="d-flex justify-content-between align-items-center mb-1">
+      <span class="small text-muted" id="rcStepLabel" data-i18n="ml-waiting">Waiting for output…</span>
+      <span class="small text-muted" id="rcStepCount"></span>
+    </div>
+    <div class="progress mb-4 ml-progress">
+      <div class="progress-bar progress-bar-striped progress-bar-animated bg-success"
+           id="rcProgressBar" role="progressbar"></div>
+    </div>
+
+    <div class="row g-4">
+      <!-- step timeline -->
+      <div class="col-lg-4">
+        <h6 class="fw-bold text-muted small text-uppercase mb-3">
+          <i class="bi bi-list-check me-1"></i><span data-i18n="ml-steps-title">Execution Steps</span>
+        </h6>
+        <ul class="list-unstyled mb-0 ml-steps" id="rcSteps"></ul>
+      </div>
+      <!-- live console -->
+      <div class="col-lg-8">
+        <div class="d-flex align-items-center gap-2 mb-2">
+          <h6 class="fw-bold text-muted small text-uppercase mb-0">
+            <i class="bi bi-terminal me-1"></i><span data-i18n="ml-console-title">Live Console</span>
+          </h6>
+          <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2 ms-auto"
+                  id="rcAutoscroll" aria-pressed="true">
+            <i class="bi bi-arrow-down-square me-1"></i><span data-i18n="ml-autoscroll">Auto-scroll</span>
+          </button>
+          <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2"
+                  data-bs-toggle="collapse" data-bs-target="#rcLogWrap">
+            <i class="bi bi-chevron-expand me-1"></i><span data-i18n="ml-collapse-log">Collapse</span>
+          </button>
+        </div>
+        <div class="collapse show" id="rcLogWrap">
+          <pre class="ml-console mb-0" id="rcLog" aria-live="polite"></pre>
+        </div>
+      </div>
+    </div>
+
+    <!-- failure alert (filled by JS) -->
+    <div class="alert alert-danger d-none mt-4 mb-0" id="rcError"></div>
+  </div>
+</div>
+
+<!-- ══════════════ Run Results (real outputs, filled by JS) ══════════════ -->
+<div class="card border-0 shadow-sm mb-4 d-none" id="resultsPanel">
+  <div class="card-header bg-white py-3 d-flex flex-wrap align-items-center gap-2">
+    <h5 class="mb-0 fw-bold">
+      <i class="bi bi-box-seam text-success me-2"></i><span data-i18n="ml-results-title">Run Results</span>
+    </h5>
+    <span class="badge bg-success-subtle text-success border border-success d-none" id="resVerified">
+      <i class="bi bi-patch-check-fill me-1"></i><span data-i18n="ml-verified">Outputs verified</span>
+    </span>
+    <span class="text-muted small ms-auto" id="resFinishedAt"></span>
+  </div>
+  <div class="card-body p-4">
+    <!-- summary chips -->
+    <div class="d-flex flex-wrap gap-2 mb-4" id="resSummary"></div>
+    <!-- task-specific content -->
+    <div id="resBody"></div>
+  </div>
+</div>
+
+<!-- Last result banner (server-rendered for page loads after a finished run) -->
+<div id="lastResultSlot">
+  {% if job.last_result and not job.running %}
+  <div class="alert {{ 'alert-success' if job.last_result.status == 'Success' else 'alert-danger' }} d-flex flex-wrap align-items-center gap-2 fade-rise-2">
+    <i class="bi {{ 'bi-check-circle-fill' if job.last_result.status == 'Success' else 'bi-x-circle-fill' }}"></i>
+    <div>
+      <strong>{{ job.last_result.label }}</strong> — {{ job.last_result.status }}
+      ({{ job.last_result.finished_at }}){% if job.last_result.detail %} · {{ job.last_result.detail }}{% endif %}
+    </div>
+    {% if job.last_result.status == 'Success' %}
+    <button type="button" class="btn btn-outline-success btn-sm ms-auto" id="viewLastRunBtn"
+            data-task="{{ job.last_result.task }}">
+      <i class="bi bi-eye me-1"></i><span data-i18n="ml-view-last">View Results</span>
+    </button>
+    {% endif %}
+  </div>
+  {% endif %}
+</div>

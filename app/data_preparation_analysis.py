@@ -727,7 +727,7 @@ def _s14_warnings(key, df, s1, s3):
                       'detail': 'Soil type, irrigation and cultivar resistance are not captured, so their influence cannot be studied.'})
         if s1.get('matches_latest_fingerprint') is False:
             items.append({'title': 'Stale prepared dataset', 'severity': 'warning',
-                          'detail': 'The dataset changed since the model was trained — retrain from ML Management to refresh.'})
+                          'detail': 'The dataset changed since the model was trained — use Retrain now on Dataset Management to refresh.'})
     else:
         items.append({'title': 'Limited weather coverage', 'severity': 'warning',
                       'detail': 'The managed weather export is a small recent sample and feeds analytics/context only (US units); it is never a direct model input.'})

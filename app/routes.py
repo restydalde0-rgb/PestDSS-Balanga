@@ -1830,7 +1830,7 @@ def predict_view():
 
         except FileNotFoundError:
             error = ('Rice model artifacts are unavailable. Go to '
-                     'Admin → ML Management and train the Rice model.')
+                     'Admin → Dataset Management and import or restore the Rice dataset.')
         except Exception as e:
             error = str(e)
 

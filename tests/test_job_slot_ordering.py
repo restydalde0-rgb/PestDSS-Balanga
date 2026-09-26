@@ -271,6 +271,8 @@ def test_the_result_still_reaches_the_slot_on_every_path(box, monkeypatch):
                         lambda track, cand_dir, ts: (True, '', {}))
     monkeypatch.setattr(mlops, '_register_candidate',
                         lambda *a, **k: 'mango_vORDERED')
+    monkeypatch.setattr(mlops, '_activate_automatically',
+                        lambda *a, **k: (True, 'activated'))
     ok_result = _train()
     assert ok_result['status'] == 'Success'
     assert ok_result['version'] == 'mango_vORDERED'

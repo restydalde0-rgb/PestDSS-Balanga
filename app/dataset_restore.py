@@ -409,14 +409,20 @@ def _busy_result(exc, arity):
     return (False, str(exc)) if arity == 2 else (False, str(exc), None)
 
 
-def restore(key, filename):
+def restore(key, filename, lock_token=None):
     """Restore one snapshot over the live dataset -- see _restore_unlocked.
-    Returns (ok, message)."""
+    Returns (ok, message).
+
+    `lock_token` runs the restore inside a pipeline lock the caller already
+    holds. admin.dataset_restore takes the lock, restores, and hands the SAME
+    lock to the training run it starts -- exactly as an import does -- so no
+    other write can land between the restored file and the model trained on
+    it."""
     from app import pipeline_lock
     if key not in pipeline_lock.LOCKED_DATASETS:
         return _restore_unlocked(key, filename)
     try:
-        with pipeline_lock.held('dataset_restore', crop=key):
+        with pipeline_lock.held('dataset_restore', crop=key, token=lock_token):
             return _restore_unlocked(key, filename)
     except pipeline_lock.PipelineBusy as exc:
         return _busy_result(exc, 2)

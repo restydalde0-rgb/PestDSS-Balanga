@@ -27,7 +27,7 @@
 {% block content %}
 <div class="container py-4" id="muRoot"
      data-mu-figure-base="{{ url_for('admin.model_understanding_figure', name='__NAME__') }}"
-     data-mu-ml-url="{{ url_for('admin.ml_page') }}">
+     data-mu-ml-url="{{ url_for('admin.datasets_page') + '#models' }}">
 
   {#- Absent model tracks, named. This page is built from the stored per-track
       metric reports, which a removal deletes along with the models, so the
@@ -62,10 +62,10 @@
     <i class="bi bi-shield-check me-2"></i>
     Every figure is read from the metric reports the training pipeline already produced; a few
     breakdowns (per-class scores, training duration) are derived from those saved results. To actually
-    (re)train a model, use ML Management.
+    (re)train a model, import, restore or retrain its dataset on Dataset Management.
   </div>
 
-  <!-- Track switcher + link to ML Management -->
+  <!-- Track switcher + link to the Models section of Dataset Management -->
   <div class="d-flex flex-wrap align-items-center gap-2 mb-3 eda-switch fade-rise-2" id="muSwitch">
     <span class="text-muted small me-1"><i class="bi bi-cpu me-1"></i>Model:</span>
     <button type="button" class="btn btn-sm btn-outline-success active"
@@ -81,8 +81,8 @@
       <i class="bi bi-egg-fried me-1"></i>Eggplant <span class="badge bg-light text-muted ms-1">{{ (mu_badges.eggplant if mu_badges else None) or 'Random Forest' }}</span>
     </button>
     <span class="vr d-none d-lg-inline mx-1"></span>
-    <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('admin.ml_page') }}">
-      <i class="bi bi-cpu me-1"></i>Open ML Management
+    <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('admin.datasets_page') + '#models' }}">
+      <i class="bi bi-cpu me-1"></i>Open Models
     </a>
   </div>
 

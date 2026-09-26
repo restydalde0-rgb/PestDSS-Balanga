@@ -111,12 +111,16 @@ def test_both_systems_get_a_row_even_with_nothing_recorded(runs_db):
         assert 'No' in r['text'] and r['why'] == [] and r['link'] is None
 
 
-def test_a_staged_candidate_is_green_and_names_itself(runs_db):
+def test_a_successful_run_is_green_and_names_its_version(runs_db):
+    # This database holds only pipeline_runs, so whether the version is live
+    # cannot be read -- and the row says neither (live/not-live wording is in
+    # tests/test_models_on_dataset_page.py). Approval was removed, so it no
+    # longer says "ready for review".
     _seed(runs_db.db, pr.SYSTEM_CLASSIFIER, TRACK, pr.OUTCOME_SUCCEEDED,
           version_ref='rice_v20260923_014004')
     row = _rows()['classifier']
     assert row['tone'] == 'success'
-    assert row['text'] == 'Candidate rice_v20260923_014004 is ready for review.'
+    assert row['text'] == 'rice_v20260923_014004 trained.'
     assert row['why'] == [] and row['link'] is None
 
 
@@ -167,7 +171,7 @@ def test_a_successful_forecast_needs_no_why_link(runs_db):
     _seed(runs_db.db, pr.SYSTEM_FORECAST, FTRACK, pr.OUTCOME_SUCCEEDED)
     row = _rows()['forecast']
     assert row['tone'] == 'success' and row['link'] is None
-    assert row['text'] == 'A forecast draft is ready for review.'
+    assert row['text'] == 'A new forecast was produced.'
 
 
 def test_each_row_shows_the_newest_run_of_its_own_system(runs_db):
@@ -178,7 +182,7 @@ def test_each_row_shows_the_newest_run_of_its_own_system(runs_db):
     _seed(runs_db.db, pr.SYSTEM_FORECAST, FTRACK, pr.OUTCOME_NOT_PRODUCED,
           reason='too short')
     rows = _rows()
-    assert rows['classifier']['text'] == 'Candidate rice_vNEW is ready for review.'
+    assert rows['classifier']['text'] == 'rice_vNEW trained.'
     assert rows['forecast']['tone'] == 'warning'
 
 

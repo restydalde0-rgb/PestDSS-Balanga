@@ -851,8 +851,9 @@ def test_version_history_annotations_are_purely_additive(sandbox,
 
 
 def test_ml_page_renders_the_restore_column(admin_client):
-    """Read-only page render against the real (read-only) version history."""
-    html = admin_client.get('/admin/ml').get_data(as_text=True)
+    """Read-only page render against the real (read-only) version history.
+    The version history moved from ML Management into Dataset Management."""
+    html = admin_client.get('/admin/datasets').get_data(as_text=True)
 
     assert html.count('restoreVersionModal') >= 1
     assert 'ml-restore-btn' in html or 'No versions yet' in html

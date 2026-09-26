@@ -47,7 +47,9 @@ EXISTING_MUTATIONS = [
 ALL_PAGES = [
     '/', '/analytics', '/predict', '/dashboard', '/history', '/crop-intelligence',
     '/admin/users', '/admin/datasets', '/admin/dataset-intelligence', '/admin/eda',
-    '/admin/data-preparation', '/admin/ml', '/admin/forecast',
+    # /admin/ml is gone: ML Management was folded into /admin/datasets, and the
+    # old address redirects (tests/test_models_on_dataset_page.py).
+    '/admin/data-preparation', '/admin/forecast',
     '/admin/model-understanding', '/admin/prediction-intelligence',
     '/admin/research-validation', '/admin/system-excellence', '/admin/backups',
     '/admin/audit',
@@ -194,7 +196,7 @@ def test_login_page_carries_a_token(anon_client):
 
 def test_every_admin_form_page_carries_a_token(admin_client):
     for path in ('/predict', '/admin/users', '/admin/datasets', '/admin/backups',
-                 '/admin/ml', '/admin/forecast'):
+                 '/admin/forecast'):
         html = admin_client.get(path).get_data(as_text=True)
         assert 'csrf' in html.lower(), f'no CSRF token on {path}'
 

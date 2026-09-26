@@ -519,6 +519,10 @@ def test_classifier_success_is_recorded_with_its_candidate(box, monkeypatch):
                         lambda track, cand_dir, ts: (True, '', {}))
     label = 'mango_vSTAGE2_%s' % uuid.uuid4().hex[:6]
     monkeypatch.setattr(mlops, '_register_candidate', lambda *a, **k: label)
+    # Activation follows registration since approval was removed; stubbed for
+    # the same reason (tests/test_auto_activation.py covers it for real).
+    monkeypatch.setattr(mlops, '_activate_automatically',
+                        lambda *a, **k: (True, 'activated'))
     result = _train()
     assert result['status'] == 'Success', result['detail']
     row = _rows(box.db)[0]

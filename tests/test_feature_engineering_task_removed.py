@@ -88,8 +88,10 @@ def test_task_is_absent_from_the_mlops_catalog(task):
 
 @pytest.mark.parametrize('task', REMOVED_TASKS)
 def test_task_is_absent_from_the_admin_page_grouping(task):
+    # The advanced-tools grouping itself is gone (ML Management was folded
+    # into Dataset Management without it), so no task can be offered there.
     from app import admin
-    assert task not in admin._ML_ADVANCED_TASKS
+    assert not hasattr(admin, '_ML_ADVANCED_TASKS')
 
 
 @pytest.mark.parametrize('task', REMOVED_TASKS)

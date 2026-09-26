@@ -530,7 +530,9 @@ def test_predict_route_error_string_has_no_script_instruction():
               encoding='utf-8') as f:
         source = f.read()
     assert 'run run_pipeline.py' not in source
-    assert 'ML Management and train the Rice model' in source
+    # ML Management was folded into Dataset Management, where an import or
+    # restore retrains the model automatically.
+    assert 'Dataset Management and import or restore the Rice dataset' in source
 
 
 # ── Guard: this module never wrote to the live tree ──────────────────────────

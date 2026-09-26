@@ -226,7 +226,7 @@ def describe(track):
         # Drops into mid-sentence: "the Rice models <phrase>, so ...".
         'phrase': 'were removed' if removed else 'could not be read',
         'note': (('The %s were removed by an administrator on %s. A snapshot '
-                  'was saved first — it can be restored from ML Management.')
+                  'was saved first — it can be restored from Dataset Management.')
                  % (label, st.get('removed_at', 'an earlier date')))
                 if removed else
                 (('The %s could not be read, so nothing on this page is '

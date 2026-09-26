@@ -73,8 +73,14 @@ def get_version(version_id):
 
 # ── Approve ───────────────────────────────────────────────────────────────────
 
-def approve(version_id, username, note=''):
+def approve(version_id, username, note='', lock_token=None, pipeline_run=False):
     """Approve a candidate AND deploy it. Returns (ok, message).
+
+    Since the approval step was removed from the UI, the only caller is the
+    training run itself (mlops._activate_automatically), which passes its own
+    `lock_token` and `pipeline_run=True` -- see model_restore.restore. The
+    decision is still recorded exactly as a human approval was: status,
+    reviewer (the automatic actor) and note, beside the active pointer.
 
     One action, not two. The forecast subsystem separates Approve from Activate
     because a forecast package is chosen from several competing candidates and
@@ -103,7 +109,8 @@ def approve(version_id, username, note=''):
 
     ok, message = model_restore.restore(
         version_id, username,
-        review={'status': 'approved', 'note': (note or '')[:NOTE_MAX]})
+        review={'status': 'approved', 'note': (note or '')[:NOTE_MAX]},
+        lock_token=lock_token, pipeline_run=pipeline_run)
     if not ok:
         log_action(ACTION_APPROVED, target=label, status='Failed',
                    details=('approval refused: %s' % message)[:900],

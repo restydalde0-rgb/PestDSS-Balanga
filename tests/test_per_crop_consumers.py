@@ -377,10 +377,13 @@ def test_system_health_never_reports_the_legacy_track():
 
 # ── 5. the pages ──────────────────────────────────────────────────────────────
 
-def test_the_ml_page_has_three_independent_tiles(admin_client):
-    html = admin_client.get('/admin/ml').get_data(as_text=True)
-    for task in ('train_rice', 'train_mango', 'train_eggplant'):
-        assert '/admin/ml/run/%s' % task in html
+def test_each_crop_has_its_own_card_and_no_shared_track(admin_client):
+    # The ML Management training tiles were removed when that page was folded
+    # into Dataset Management: each crop's pipeline starts from its own dataset
+    # card (import, restore, Retrain now). The legacy shared track stays gone.
+    html = admin_client.get('/admin/datasets').get_data(as_text=True)
+    for key in ('rice', 'mango', 'eggplant'):
+        assert 'data-ds-card="%s"' % key in html
     assert '/admin/ml/run/train_crops' not in html
     assert 'data-readiness-track="crops"' not in html
     assert 'Remove crop models (Mango &amp; Eggplant)' not in html

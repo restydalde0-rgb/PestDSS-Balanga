@@ -754,17 +754,15 @@ def test_the_log_markers_the_console_keys_on_are_the_ones_mlops_writes():
     assert "'[Pipeline] EDA snapshot skipped" in py
 
 
-def test_the_approval_panel_shows_warnings_and_the_profile_link():
-    # The panel lives in its own template since the page learned to repaint it
-    # when a run finishes (templates/_ml_pending.html); the page includes it.
-    page = io.open(os.path.join(REPO_ROOT, 'templates', 'admin_ml.html'),
-                   encoding='utf-8').read()
-    assert "{% include '_ml_pending.html' %}" in page
-    tpl = io.open(os.path.join(REPO_ROOT, 'templates', '_ml_pending.html'),
-                  encoding='utf-8').read()
-    assert 'c.warnings' in tpl
-    assert 'ml_version_eda' in tpl
-    assert 'Readiness at training time' in tpl
+def test_the_readiness_record_and_profile_stay_reachable():
+    """The Awaiting Approval panel that showed these was removed along with
+    the approval step. The readiness record and the EDA profile are still
+    stored with every version and reached from the dataset card -- see
+    tests/test_models_on_dataset_page.py for the rendered behaviour."""
+    pv = io.open(os.path.join(REPO_ROOT, 'app', 'pipeline_view.py'),
+                 encoding='utf-8').read()
+    assert 'read_readiness' in pv and 'read_eda_snapshot' in pv
+    assert "'/admin/ml/version/%d/eda'" in pv
 
 
 def test_the_dataset_card_surfaces_a_block(box):

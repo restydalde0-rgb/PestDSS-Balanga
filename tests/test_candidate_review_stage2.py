@@ -679,40 +679,42 @@ def test_a_failed_run_records_no_version_and_keeps_nothing(box, monkeypatch):
 
 # ═══════════════════════════════════════ 4-6. approve, reject, delete
 
-def test_a_candidate_is_not_offered_on_the_restore_path(box):
-    """Restore means "put a previously deployed version back"; approve means
-    "deploy this proposal". Offering Restore would let the deployment happen
-    with no record of who decided."""
+def test_a_candidate_is_offered_on_the_restore_path(box):
+    """POLICY CHANGE (approval removed): a version left as a candidate -- its
+    automatic activation failed, or it predates the change -- can only be put
+    live from the version history now, so it is restorable there."""
     vid, label, _ = make_candidate(box, 'mango')
     r = [v for v in mlops.list_versions() if v['id'] == vid][0]
-    assert r['restorable'] is False
+    assert r['restorable'] is True
+    assert r['restore_blocked_reason'] is None
     assert r['is_candidate'] is True
-    assert 'Approve' in r['restore_blocked_reason']
-    assert r['review_status_label'] == 'Awaiting Approval'
 
 
-def test_the_plain_restore_path_refuses_a_candidate(box):
-    """THE GUARD, at the engine rather than the button."""
+def test_the_plain_restore_path_activates_a_candidate_and_records_who(box):
+    """THE GUARD, at the engine: restoring a candidate deploys it AND writes the
+    decision (approved, by whoever restored it) beside the active pointer --
+    never a deployment with no record of the decision."""
     deploy_version(box, 'mango')
     vid, label, _ = make_candidate(box, 'mango', marker='new')
-    before = sorted(os.listdir(box.models))
 
     ok, msg = model_restore.restore(vid, 'admin')
 
-    assert ok is False
-    assert 'not been approved' in msg
-    assert sorted(os.listdir(box.models)) == before
-    assert row(box, vid)['active'] == 0
-    assert row(box, vid)['status'] == 'candidate'
+    assert ok is True, msg
+    r = row(box, vid)
+    assert r['active'] == 1
+    assert r['status'] == 'approved'
+    assert r['reviewed_by'] == 'admin'
+    assert 'version history' in (r['review_note'] or '')
 
 
-def test_the_plain_restore_path_refuses_a_rejected_version(box):
+def test_the_plain_restore_path_activates_a_rejected_version_too(box):
     deploy_version(box, 'mango')
     vid, _label, _ = make_candidate(box, 'mango')
     model_review.reject(vid, 'admin', note='no')
     ok, msg = model_restore.restore(vid, 'admin')
-    assert ok is False
-    assert 'not been approved' in msg
+    assert ok is True, msg
+    assert row(box, vid)['status'] == 'approved'
+    assert row(box, vid)['active'] == 1
 
 
 def test_approve_deploys_and_records_the_review_together(box):
@@ -1099,14 +1101,15 @@ def test_pending_candidates_can_be_scoped_to_one_track(box):
 
 # ═══════════════════════════════════════ 8. the page and the console
 
-def test_the_ml_page_renders_the_review_surfaces(admin_client):
-    html = admin_client.get('/admin/ml').get_data(as_text=True)
-    # The three modals and the delete confirmation exist whether or not a
-    # candidate is pending -- they are wired from the version table too.
-    assert 'approveVersionModal' in html
-    assert 'rejectVersionModal' in html
+def test_the_model_section_renders_its_history_surfaces(admin_client):
+    """ML Management moved into Dataset Management, without the approval step:
+    restore and delete remain, approve and reject do not."""
+    html = admin_client.get('/admin/datasets').get_data(as_text=True)
+    assert 'restoreVersionModal' in html
     assert 'deleteVersionModal' in html
     assert 'deleteVersionConfirm' in html
+    assert 'approveVersionModal' not in html
+    assert 'rejectVersionModal' not in html
 
 
 def test_a_pending_candidate_carries_everything_the_panel_renders(box):
@@ -1147,21 +1150,23 @@ def test_a_candidate_trained_on_stale_data_is_flagged_for_the_reviewer(box):
     assert 'Retraining Recommended' in cand['dataset_state_label']
 
 
-def test_the_page_no_longer_claims_training_deploys(admin_client):
-    """The old copy said "There is no second step". There is now, and it is the
-    whole point of this stage."""
-    html = admin_client.get('/admin/ml').get_data(as_text=True)
+def test_the_page_says_training_goes_live_automatically(admin_client):
+    """POLICY CHANGE: the approval step was removed, so the page now says what
+    happens -- a finished run goes live on its own."""
+    html = admin_client.get('/admin/datasets').get_data(as_text=True)
     assert 'There is no second step' not in html
-    assert 'candidate' in html.lower()
+    assert 'goes live automatically' in html or 'go live on their own' in html
 
 
-def test_the_console_marks_a_staged_run_as_awaiting_approval():
-    """The console is the last thing an administrator watches; "Finished
-    successfully" alone would read as "the new model is live"."""
+def test_the_console_marks_a_training_run_as_live():
+    """POLICY CHANGE: a training run activates its own result, so the console
+    ends by saying the new model is live -- and no longer mentions review."""
     js = io.open(os.path.join(REPO_ROOT, 'static', 'js', 'admin_ml.js'),
                  encoding='utf-8').read()
-    assert 'Candidate ready for review' in js
-    assert 'awaiting your approval' in js
+    assert 'New model is live' in js
+    assert 'Trained successfully. The new model is now live.' in js
+    assert 'Candidate ready for review' not in js
+    assert 'awaiting your approval' not in js
     for task in ('train_rice', 'train_mango', 'train_eggplant'):
         assert task in js
     assert 'STAGED_TASKS' in js
@@ -1179,8 +1184,11 @@ def test_the_translation_dictionaries_do_not_repaint_the_old_claim():
     assert 'There is no second step' not in js
     assert 'Walang pangalawang hakbang' not in js
     assert 'and archives a new version' not in js
-    # And both languages actually say what happens instead.
-    assert js.count('candidate') >= 2
+    # And both languages actually say what happens instead (since approval
+    # was removed: a new training run goes live automatically).
+    assert 'goes live automatically' in js
+    assert 'awtomatiko itong nagiging live' in js
+    assert 'awaiting your approval' not in js
     assert 'kandidato' in js
 
 

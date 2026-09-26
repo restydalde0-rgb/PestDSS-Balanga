@@ -15,9 +15,10 @@
       validated, cleaned and prepared automatically, and the previous version is
       backed up before anything is replaced.
     </p>
+    {# The former ML Management page lives in the Models section below. #}
   </div>
 
-  {{ workflow_map('data') }}
+  {{ workflow_map('all') }}
 
   <!-- ── Post-removal undo banner ────────────────────────────────────────────
        Rendered only when admin.datasets_page validated BOTH the dataset key and
@@ -45,16 +46,16 @@
   <div class="dss-advisory mb-4 fade-rise-2">
     <i class="bi bi-shield-check me-2"></i>
     <span data-i18n="ds-advisory">
-      Changes to training datasets do not affect the deployed models until the
-      corresponding model is retrained from ML Management. Analytics pages
+      Importing or restoring a crop dataset retrains its model and forecast
+      automatically, and puts them live when training finishes. Analytics pages
       refresh immediately.
     </span>
   </div>
 
   <!-- Pipeline-stage styling. The stage STATES come from
        datasets.pipeline_stages(); the final stage carries the live dataset
-       status string, which stays the backend contract (dataset_status() and the
-       ML Management readiness card match on those exact words). -->
+       status string, which stays the backend contract (dataset_status() and
+       mlops.training_readiness() match on those exact words). -->
   {# stage_style and the pipeline macros live in _ds_pipeline.html, shared
      with admin.datasets_pipeline_status so the first paint and every live
      repaint render from one copy of the markup. #}
@@ -68,10 +69,15 @@
     <div>
       <strong data-i18n="ds-pipeline-running">A pipeline is running.</strong>
       {{ pipeline_busy_note }}
-      <a href="{{ url_for('admin.ml_page') }}" class="fw-semibold ms-1">Follow it in ML Management</a>.
+      <a href="#runConsole" class="fw-semibold ms-1">Follow it below</a>.
     </div>
   </div>
   {% endif %}
+
+  {# Live training console and last-run result (formerly on ML Management).
+     Directly above the cards: an import, restore or "Retrain now" redirects
+     back here, and this is the first thing that shows the run. #}
+  {% include '_ml_console.html' %}
 
   <!-- Dataset cards — operational workspace. Detailed analysis lives on the
        read-only Dataset Intelligence page (linked per card). -->
@@ -233,14 +239,26 @@
              not changed...") so nothing was lost by removing it. #}
 
           <!-- Single next-step call to action, shown only when one is due. -->
+          {# Imports and restores retrain on their own; editing rows does not
+             (each save would start a run and lock the next edit), so a changed
+             dataset gets one button that runs the same automated pipeline. #}
           {% if d.status == 'Ready to Retrain' %}
-          <a href="{{ url_for('admin.ml_page') }}" class="next-action tone-warning ds-next mb-3 text-decoration-none">
+          <div class="next-action tone-warning ds-next mb-3 d-flex flex-wrap align-items-center gap-2">
             <i class="bi bi-arrow-right-circle na-icon"></i>
-            <div>
-              <span data-i18n="ds-next-train"><strong>Next:</strong> train this model in ML Management</span>
-              <span class="ds-next-sub d-block" data-i18n="ds-next-train-sub">One button trains, evaluates and archives a version.</span>
+            <div class="flex-grow-1">
+              <span data-i18n="ds-next-train"><strong>Next:</strong> this dataset changed since its model was trained</span>
+              <span class="ds-next-sub d-block" data-i18n="ds-next-train-sub">Retrain now runs the full pipeline — the new model and forecast go live on their own.</span>
             </div>
-          </a>
+            <form method="POST" action="{{ url_for('admin.dataset_retrain', key=d.key) }}"
+                  class="ds-retrain-form m-0">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="btn btn-warning btn-sm fw-semibold"
+                      data-ds-retrain="{{ d.key }}"
+                      {% if pipeline_busy %}disabled{% endif %}>
+                <i class="bi bi-cpu me-1"></i><span data-i18n="ds-retrain-btn">Retrain now</span>
+              </button>
+            </form>
+          </div>
           {% elif d.status == 'Validation Failed' %}
           <div class="next-action tone-danger ds-next mb-3">
             <i class="bi bi-exclamation-triangle na-icon"></i>
@@ -421,6 +439,9 @@
     </div>
     {% endfor %}
   </div>
+
+  {# Model scores, version history and rollback (formerly ML Management). #}
+  {% include '_ml_history.html' %}
 </div>
 
 <!-- ── Remove Dataset modal (shared; context filled in by JS) ─────────────
@@ -540,4 +561,6 @@
 
 {% block scripts %}
 <script src="{{ url_for('static', filename='js/admin_datasets.js') }}"></script>
+{# The model section's live console, results panel and version table. #}
+<script src="{{ url_for('static', filename='js/admin_ml.js') }}"></script>
 {% endblock %}

@@ -278,7 +278,10 @@ def datasets_page():
         pipeline_running=views['running'],
         pipeline_busy=lock_holder,
         pipeline_busy_note=(pipeline_lock.describe(lock_holder)
-                            if lock_holder else None))
+                            if lock_holder else None),
+        # The model section (formerly ML Management): live console, scores,
+        # version history and rollback.
+        **_ml_context())
 
 
 @admin.route('/dataset-intelligence')
@@ -468,15 +471,63 @@ def dataset_restore(key):
     """
     _dataset_or_404(key)
     name = (request.form.get('snapshot') or '').strip()
-    ok, message = dr.restore(key, name)
-    if not ok:
-        log_action('Dataset Restore', target=key, status='Failed',
-                   details=f'snapshot={name or "(none)"}: {message}')
-        flash(message, 'danger')
+
+    # A crop dataset's restore runs the same automated pipeline an import does:
+    # ONE lock, taken here, held across the restore and handed to the training
+    # run -- see dataset_import for why one lock and not two. Restoring a crop
+    # used to leave its model to be retrained by hand; with the removal cascade
+    # taking the model and forecast down with the dataset, that left the crop
+    # with nothing serving predictions until someone went and fixed it.
+    from app import mlops, pipeline_lock
+    token = None
+    if key in pipeline_lock.LOCKED_DATASETS:
+        try:
+            token = pipeline_lock.acquire('dataset_restore', crop=key,
+                                          owner=g.user['username'])
+        except pipeline_lock.PipelineBusy as exc:
+            log_action('Dataset Restore', target=key, status='Failed',
+                       details=('refused: %s' % exc)[:900])
+            flash(str(exc), 'warning')
+            return redirect(url_for('admin.datasets_page'))
+
+    handed_over = False
+    try:
+        ok, message = dr.restore(key, name, lock_token=token)
+        if not ok:
+            log_action('Dataset Restore', target=key, status='Failed',
+                       details=f'snapshot={name or "(none)"}: {message}')
+            flash(message, 'danger')
+            return redirect(url_for('admin.datasets_page'))
+        log_action('Dataset Restore', target=key, details=f'snapshot={name}')
+
+        track = ds.TRACK_OF.get(key)
+        if not track:
+            flash(message, 'success')             # weather: nothing to train
+            return redirect(url_for('admin.datasets_page'))
+
+        from app import pipeline_runs as pr
+        task = 'train_%s' % track
+        started, msg = mlops.start_task(task, g.user['username'],
+                                        candidate=True, lock_token=token,
+                                        trigger=pr.TRIGGER_RESTORE)
+        if started:
+            handed_over = True
+            log_action('Pipeline Auto-Start', target=task,
+                       details=('triggered by a %s restore of %s'
+                                % (key, name))[:900])
+            flash(message + ' Training started automatically — the new model '
+                  'and forecast go live on their own when it finishes.',
+                  'success')
+        else:
+            # Never undoes the restore: the file is back and verified. Same
+            # rule as an import whose training cannot start.
+            log_action('Pipeline Auto-Start', target=task, status='Failed',
+                       details=msg[:900])
+            flash(message + f' Training could not start: {msg}', 'warning')
         return redirect(url_for('admin.datasets_page'))
-    log_action('Dataset Restore', target=key, details=f'snapshot={name}')
-    flash(message, 'success')
-    return redirect(url_for('admin.datasets_page'))
+    finally:
+        if token and not handed_over:
+            pipeline_lock.release(token)
 
 
 @admin.route('/datasets/<key>/remove', methods=['POST'])
@@ -620,18 +671,66 @@ def dataset_import(key):
             log_action('Pipeline Auto-Start', target=task,
                        details=('triggered by a %s import of %d rows'
                                 % (key, summary['final_row_count']))[:900])
-            flash(base + ' Candidate training started — follow it in ML '
-                         'Management. The deployed model is unchanged until '
-                         'you approve the result.', 'success')
+            flash(base + ' Training started automatically — the new model and '
+                         'forecast go live on their own when it finishes.',
+                  'success')
         else:
             log_action('Pipeline Auto-Start', target=task, status='Failed',
                        details=msg[:900])
             flash(base + f' Training could not start: {msg} The import itself '
-                         f'is complete — start training from ML Management '
-                         f'when the problem is resolved.', 'warning')
+                         f'is complete — import or restore the dataset again '
+                         f'once the problem is resolved.', 'warning')
         return redirect(url_for('admin.datasets_page'))
     finally:
         if token and not handed_over:
+            pipeline_lock.release(token)
+
+
+@admin.route('/datasets/<key>/retrain', methods=['POST'])
+def dataset_retrain(key):
+    """"Retrain now" on a crop dataset's card: the same automated pipeline an
+    import runs -- train, go live, forecast -- for a dataset whose records were
+    edited since its model was trained.
+
+    Imports and restores start the pipeline themselves; editing individual rows
+    does not, because each save would otherwise start a multi-minute run and
+    lock the dataset against the next edit. The button appears only when the
+    dataset has changed since training (datasets status 'Ready to Retrain').
+
+    ONE lock, taken here and handed to the run -- the same handover as
+    dataset_import, so it chains the forecast phase the way an import does.
+    """
+    _dataset_or_404(key)
+    track = ds.TRACK_OF.get(key)
+    if not track:
+        abort(404)                   # weather feeds no model
+    from app import mlops, pipeline_lock
+    from app import pipeline_runs as pr
+    try:
+        token = pipeline_lock.acquire('train', crop=key,
+                                      owner=g.user['username'])
+    except pipeline_lock.PipelineBusy as exc:
+        flash(str(exc), 'warning')
+        return redirect(url_for('admin.datasets_page'))
+    handed_over = False
+    try:
+        task = 'train_%s' % track
+        ok, msg = mlops.start_task(task, g.user['username'], candidate=True,
+                                   lock_token=token,
+                                   trigger=pr.TRIGGER_RETRAIN)
+        if ok:
+            handed_over = True
+            log_action('Pipeline Auto-Start', target=task,
+                       details='Retrain now on the %s dataset' % key)
+            flash('Training started — the new model and forecast go live on '
+                  'their own when it finishes.', 'success')
+        else:
+            log_action('Pipeline Auto-Start', target=task, status='Failed',
+                       details=msg[:900])
+            flash('Training could not start: %s' % msg, 'warning')
+        return redirect(url_for('admin.datasets_page'))
+    finally:
+        if not handed_over:
             pipeline_lock.release(token)
 
 
@@ -1294,21 +1393,6 @@ def backups_restore():
 
 # ============================================================= ML Management
 
-# DISPLAY GROUPING ONLY — these keys must exist in mlops.TASKS.
-# Everyday model management is the two training tracks, which the Model Training
-# card already owns; these two are read-only/re-derive steps, shown in a
-# collapsed "Advanced / Developer Tools" section so nobody mistakes them for
-# steps that a normal retrain requires. The order here IS the render order.
-#
-# 'preprocess' and 'features' used to be listed here. Both were removed: feature
-# engineering already runs automatically on every import (app.dataset_validation
-# .prepare -> feature_engineering.derive_features) and training reads that output
-# directly, so the 'features' button only ever REBUILT the Rice dataset from the
-# unrelated data/processed/merged_data.csv and destroyed whatever had been
-# imported. 'preprocess' produced that same merged file, which nothing in the
-# application reads any more. Neither must come back.
-_ML_ADVANCED_TASKS = ('eda', 'evaluate')
-
 # Tracks whose algorithm names the page resolves live -- one per independent
 # model track. (This was always per-crop: track_algorithms() never knew the
 # legacy 'crops' training track, which is now history only.)
@@ -1336,50 +1420,19 @@ _STATUS_BADGE = {
 }
 
 
-def _pending_for_page():
-    """The Awaiting Approval queue, fully annotated for _ml_pending.html.
+def _ml_context():
+    """What the model section of Dataset Management renders: the live console's
+    starting state, the scores table and the version history.
 
-    Shared by ml_page (first paint) and ml_pending_panel (the repaint the page
-    fetches when a run finishes), so the two can never build the panel
-    differently.
+    This was the ML Management page. It was folded into Dataset Management at
+    the administrator's request, so the whole pipeline -- import, restore,
+    training, the live run, the scores and rollback -- lives on one page. The
+    approval panel, the per-crop Train/Remove buttons and the advanced tools
+    went with it: a training run now goes live on its own (app/mlops.py), and
+    removing a dataset takes its model down with it (dataset_restore cascade).
     """
-    from app import mlops, model_restore
-    pending = model_restore.annotate_versions(
-        [dict(c) for c in mlops.pending_candidates()])
-    for cand in pending:
-        vdir = model_restore.version_dir(cand)
-        # The readiness record stored WITH the candidate, not recomputed: it
-        # describes the table as it was when the run happened, which is what the
-        # approver is being asked about. Its comparison is preferred over a live
-        # one for the same reason, with a live one as the fallback for
-        # candidates from before the record existed.
-        readiness = mlops.read_readiness(vdir)
-        cand['readiness'] = readiness
-        cand['warnings'] = (readiness or {}).get('warnings') or []
-        cand['comparison'] = ((readiness or {}).get('comparison')
-                              or mlops.candidate_comparison(cand))
-        cand['has_eda'] = bool(mlops.read_eda_snapshot(vdir))
-        cand['missing'] = model_restore.missing_artifacts(cand)
-    return pending
-
-
-@admin.route('/ml/pending')
-def ml_pending_panel():
-    """Just the Awaiting Approval panel, rendered from the same template the
-    page includes. Fetched by admin_ml.js when a training run finishes, so a
-    new candidate appears -- with its Approve button -- without a reload.
-    Empty body when nothing is waiting."""
-    from app import mlops
-    return render_template('_ml_pending.html',
-                           pending=_pending_for_page(),
-                           status_badge=_STATUS_BADGE, ds_badge=_DS_BADGE,
-                           job=mlops.get_status())
-
-
-@admin.route('/ml')
-def ml_page():
-    from app import mlops, model_metadata, model_restore
-    # Live algorithm names straight from the deployed estimators — the same
+    from app import mlops, model_metadata
+    # Live algorithm names straight from the deployed estimators -- the same
     # resolver every other metadata display uses, so a retrain that swaps an
     # algorithm relabels this page with no code change.
     algos = {}
@@ -1387,50 +1440,23 @@ def ml_page():
         a = model_metadata.track_algorithms(tk)
         a['badge'] = _algo_badge(a)        # compact form for the version badges
         algos[tk] = a
-    from app import model_removal
-    # Which tracks still have their artifacts, and how to describe the ones that
-    # do not. Same probe model_status() now uses, so the badge and the prose on
-    # this page cannot disagree about what is on disk.
-    removal = model_removal.all_states()
-    versions = mlops.list_versions()
-    # The review queue. Each candidate carries the comparison against the model
-    # it would replace, built here rather than in the template so the page
-    # cannot accidentally recompute it per row.
-    #
-    # Run through the SAME annotator the version table uses, rather than
-    # assembling the display fields here: the panel needs the dataset-fingerprint
-    # state (the approve dialog warns when the data has moved on since the
-    # candidate was trained) and the review labels, and a second hand-rolled copy
-    # of that logic is how the two surfaces start disagreeing about the same row.
-    pending = _pending_for_page()
-    return render_template(
-        'admin_ml.html',
-        tasks=mlops.TASKS,
-        advanced_tasks=[(k, mlops.TASKS[k]) for k in _ML_ADVANCED_TASKS
-                        if k in mlops.TASKS],
-        algos=algos,
-        metrics=mlops.current_metrics(),
-        last_trained=mlops.last_trained(),
-        versions=versions,
-        active_versions=mlops.active_versions(),
-        job=mlops.get_status(),
-        readiness=mlops.training_readiness(),
-        ds_badge=_DS_BADGE,
-        removal=removal,
-        track_labels=model_removal.TRACK_LABELS,
-        # The exact artifact set each button would delete, named in the modal so
-        # the administrator confirms against a list rather than a promise.
-        # Live tracks only: the legacy 'crops' track has no tile and cannot be
-        # removed (model_removal.remove refuses it).
-        removal_files={t: model_removal.all_files(t)
-                       for t in model_removal.ui_tracks()},
-        # Post-removal banner: the snapshot just taken, so the administrator can
-        # undo without hunting through the version table.
-        just_removed=request.args.get('removed'),
-        just_snapshot=request.args.get('snapshot'),
-        pending=pending,
-        status_badge=_STATUS_BADGE,
-    )
+    return {
+        'algos': algos,
+        'metrics': mlops.current_metrics(),
+        'last_trained': mlops.last_trained(),
+        'versions': mlops.list_versions(),
+        'active_versions': mlops.active_versions(),
+        'job': mlops.get_status(),
+        'ds_badge': _DS_BADGE,
+        'status_badge': _STATUS_BADGE,
+    }
+
+
+@admin.route('/ml')
+def ml_page():
+    """ML Management now lives inside Dataset Management. Old links and
+    bookmarks land on its model section instead of a missing page."""
+    return redirect(url_for('admin.datasets_page') + '#models')
 
 
 @admin.route('/ml/run/<task>', methods=['POST'])
@@ -1451,7 +1477,7 @@ def ml_run(task):
         return jsonify({'ok': bool(ok), 'message': msg,
                         'run_id': run_id if ok else None})
     flash(msg, 'success' if ok else 'warning')
-    return redirect(url_for('admin.ml_page'))
+    return redirect(url_for('admin.datasets_page') + '#models')
 
 
 @admin.route('/ml/version/<int:vid>/restore', methods=['POST'])
@@ -1465,7 +1491,7 @@ def ml_restore_version(vid):
     from app import model_restore
     ok, msg = model_restore.restore(vid, g.user['username'])
     flash(msg, 'success' if ok else 'danger')
-    return redirect(url_for('admin.ml_page'))
+    return redirect(url_for('admin.datasets_page') + '#models')
 
 
 @admin.route('/ml/version/<int:vid>/eda')
@@ -1516,7 +1542,7 @@ def ml_approve_version(vid):
     ok, msg = model_review.approve(vid, g.user['username'],
                                    note=request.form.get('note', ''))
     flash(msg, 'success' if ok else 'danger')
-    return redirect(url_for('admin.ml_page'))
+    return redirect(url_for('admin.datasets_page') + '#models')
 
 
 @admin.route('/ml/version/<int:vid>/reject', methods=['POST'])
@@ -1525,7 +1551,7 @@ def ml_reject_version(vid):
     ok, msg = model_review.reject(vid, g.user['username'],
                                   note=request.form.get('note', ''))
     flash(msg, 'success' if ok else 'warning')
-    return redirect(url_for('admin.ml_page'))
+    return redirect(url_for('admin.datasets_page') + '#models')
 
 
 @admin.route('/ml/version/<int:vid>/delete', methods=['POST'])
@@ -1550,11 +1576,11 @@ def ml_delete_version(vid):
                    details=f'confirmation mismatch: {typed!r}')
         flash(f'Type the version label exactly ("{label}") to confirm '
               f'deletion. Nothing was changed.', 'danger')
-        return redirect(url_for('admin.ml_page'))
+        return redirect(url_for('admin.datasets_page') + '#models')
 
     ok, msg = model_review.delete(vid, g.user['username'])
     flash(msg, 'warning' if ok else 'danger')
-    return redirect(url_for('admin.ml_page'))
+    return redirect(url_for('admin.datasets_page') + '#models')
 
 
 def _log_model_removal(track, ok, message, info):
@@ -1592,18 +1618,20 @@ def ml_remove_models(track):
                    details=f'confirmation mismatch: {typed!r}')
         flash(f'Type the model name exactly ("{label}") to confirm removal. '
               f'Nothing was changed.', 'danger')
-        return redirect(url_for('admin.ml_page'))
+        return redirect(url_for('admin.datasets_page') + '#models')
 
     ok, message, info = model_removal.remove(track, g.user['username'])
     _log_model_removal(track, ok, message, info)
     if not ok:
         flash(message, 'danger')
-        return redirect(url_for('admin.ml_page'))
+        return redirect(url_for('admin.datasets_page') + '#models')
 
+    # No button reaches this any more -- removing a dataset takes its model
+    # down with it (dataset_restore.remove_with_dependents) -- but the route
+    # keeps working for a direct POST, and the snapshot it took is in the
+    # version history on Dataset Management, ready to restore.
     flash(message, 'warning')
-    # The banner offers one-click restore of the snapshot just taken.
-    return redirect(url_for('admin.ml_page',
-                            removed=track, snapshot=info['version_id']))
+    return redirect(url_for('admin.datasets_page') + '#models')
 
 
 @admin.route('/ml/status')
