@@ -538,6 +538,48 @@
     </div>
   </div>
 
+  <!-- Count per season (WS / DS): the same filtered predictions, by the season
+       of the month each one is for (app/season_counts.py). -->
+  {% if season_split %}
+  <div class="card border-0 shadow-sm mb-4" id="dashSeasons">
+    <div class="card-body py-3">
+      <h6 class="mb-2 fw-semibold small text-muted">
+        <i class="bi bi-cloud-sun me-2 text-info"></i><span data-i18n="dash-season-title">Predictions by Season</span>
+      </h6>
+      <div class="row g-2">
+        {% for s, label_key, label, months_key, months, tone in [
+             ('Wet', 'dash-season-wet', 'Wet Season', 'dash-season-wet-months', 'June–November', 'info'),
+             ('Dry', 'dash-season-dry', 'Dry Season', 'dash-season-dry-months', 'December–May', 'warning')] %}
+        {% set c = season_split[s] %}
+        <div class="col-md-6">
+          <div class="p-3 h-100 rounded border border-{{ tone }}-subtle bg-{{ tone }}-subtle bg-opacity-25" data-season="{{ s }}">
+            <div class="d-flex align-items-baseline justify-content-between">
+              <div>
+                <div class="fw-bold"><span data-i18n="{{ label_key }}">{{ label }}</span> ({{ s[0] }}S)</div>
+                <div class="small text-muted" data-i18n="{{ months_key }}">{{ months }}</div>
+              </div>
+              <div class="text-end">
+                <div class="fs-4 fw-bold lh-1">{{ c.count }}</div>
+                <div class="small text-muted">{{ c.share }}%</div>
+              </div>
+            </div>
+            <div class="small mt-2">
+              <span class="badge bg-danger-subtle text-danger border border-danger-subtle" data-i18n-sev="High">High</span> {{ c.High }}
+              <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle ms-2" data-i18n-sev="Moderate">Moderate</span> {{ c.Moderate }}
+              <span class="badge bg-success-subtle text-success border border-success-subtle ms-2" data-i18n-sev="Low">Low</span> {{ c.Low }}
+            </div>
+            {% if c.top_pest %}
+            <div class="small mt-1"><span class="text-muted" data-i18n="dash-season-top">Most predicted:</span> <strong>{{ c.top_pest }}</strong></div>
+            {% endif %}
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      <div class="small text-muted mt-2" data-i18n="dash-season-note">Grouped by the month each prediction is for, under the filters above.</div>
+    </div>
+  </div>
+  {% endif %}
+
   <!-- ════════════════════════════════════════════════════════════════════════
        5. OFFICIAL OUTBREAK INTELLIGENCE — real government records (collapsed)
           Crop Intelligence is the dedicated historical reference; the Dashboard

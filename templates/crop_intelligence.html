@@ -287,6 +287,62 @@
   {%- endif %}
   {%- endmacro %}
 
+  <!-- ── Count per season (WS / DS) — panel request ─────────────────
+       Each crop's three sources side by side, split Wet (Jun–Nov) vs Dry
+       (Dec–May). Official records follow the same visibility rule as the
+       crop sections below (gov_visibility). app/season_counts.py -->
+  {% if season_table %}
+  <div class="card border-0 shadow-sm mb-4" id="ciSeasons">
+    <div class="card-body">
+      <h6 class="fw-bold mb-1"><i class="bi bi-cloud-sun text-info me-2"></i><span data-i18n="ci-season-title">Count per Season (Wet vs Dry)</span></h6>
+      <p class="small text-muted mb-2" data-i18n="ci-season-sub">Wet Season (WS) is June–November; Dry Season (DS) is December–May. All years.</p>
+      <div class="table-responsive">
+        <table class="table table-sm align-middle mb-0 small">
+          <thead class="table-light">
+            <tr>
+              <th rowspan="2" class="align-bottom" data-i18n="ci-season-crop">Crop</th>
+              <th colspan="2" class="text-center" data-i18n="ci-season-obs">Observation records</th>
+              <th colspan="2" class="text-center" data-i18n="ci-season-official">Official outbreak records</th>
+              <th colspan="2" class="text-center" data-i18n="ci-season-farm">Farm crop cycles planted (RSBSA)</th>
+            </tr>
+            <tr>
+              <th class="text-end">WS</th><th class="text-end">DS</th>
+              <th class="text-end">WS</th><th class="text-end">DS</th>
+              <th class="text-end">WS</th><th class="text-end">DS</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in season_table %}
+            {% set gv = gov_visibility.get(row.crop) %}
+            <tr data-crop="{{ row.crop }}">
+              <td class="fw-semibold">{{ row.crop }}</td>
+              {% for s in ['Wet', 'Dry'] %}
+              <td class="text-end">{{ row.observations[s] if row.observations else '—' }}</td>
+              {% endfor %}
+              {% for s in ['Wet', 'Dry'] %}
+              <td class="text-end">
+                {% if row.official and gv and gv.visible %}{{ row.official[s].records }}
+                  <span class="text-muted">({{ row.official[s].area_ha|round(0)|int }} ha)</span>
+                {% else %}—{% endif %}
+              </td>
+              {% endfor %}
+              {% for s in ['Wet', 'Dry'] %}
+              <td class="text-end">
+                {% if row.farm_cycles %}{{ row.farm_cycles[s].cycles }}
+                  <span class="text-muted">({{ row.farm_cycles[s].area_ha|round(0)|int }} ha)</span>
+                {% else %}—{% endif %}
+              </td>
+              {% endfor %}
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <p class="small text-muted mb-0 mt-2" data-i18n="ci-season-note">Observation records come from each crop's dataset (mostly generated from weather). Official records are the City Agriculture Office's, filed under the season they start in. Farm crop cycles are from the RSBSA planting months; "—" means that source is not available.</p>
+    </div>
+  </div>
+  {% endif %}
+
   <!-- ══════════════════════════════════════════════════════════════ -->
   <!-- SECTION 02 — RICE (emphasis: breadth of pests AND diseases)   -->
   <!-- ══════════════════════════════════════════════════════════════ -->

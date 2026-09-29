@@ -1884,6 +1884,13 @@ def dashboard():
         pest_data, sev_data, barangay_risk, recent,
         crop_risk=crop_risk, crop_filter=crop_filter
     )
+    # Count per season (WS / DS) under the same filters -- panel request.
+    try:
+        from app import season_counts
+        season_split = season_counts.predictions(barangay_filter, crop_filter,
+                                                 date_from, date_to)
+    except Exception:                                           # noqa: BLE001
+        season_split = None
 
     # Barangays that currently have a logged prediction, ordered by risk
     # (High → Moderate → Low) so the worst-affected appears first. Empty
@@ -1905,6 +1912,7 @@ def dashboard():
 
     return render_template(
         'dashboard.html',
+        season_split=season_split,
         eval_data=eval_data,
         crop_models=crop_models,
         pest_exclusions=pest_exclusions,
@@ -1995,6 +2003,7 @@ def crop_intelligence():
         # content they feed is omitted from the response for an absent crop.
         crop_records=crop_records,                     # documented observation layer
         crop_provenance=crop_provenance,               # per-crop real/synth/total + years
+        season_table=_season_table(),                  # count per season (WS / DS)
         crop_outbreaks=crop_outbreaks(),               # Crop → {Pest:[...], Disease:[...]}
         # Per-crop government-records visibility (gov_record_visibility).
         gov_visibility=gov_visibility,
@@ -2021,6 +2030,15 @@ def crop_intelligence():
         obs_removed=[c for c, v in observation.items()
                      if v['state'] == 'removed'],
     )
+
+
+def _season_table():
+    """Crop Intelligence's count-per-season table; never breaks the page."""
+    try:
+        from app import season_counts
+        return season_counts.crops()
+    except Exception:                                           # noqa: BLE001
+        return []
 
 
 @main.route('/reports')
