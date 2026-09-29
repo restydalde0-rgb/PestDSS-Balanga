@@ -533,23 +533,33 @@ def dataset_restore(key):
             pipeline_lock.release(token)
 
 
+#: Every destructive dialog (remove a dataset, clear predictions, delete a
+#: model version, restore the database) posts this hidden field when its red
+#: button is pressed. It replaced the old "type the name to confirm" box
+#: (post-defense request: confirm with one click, don't type). A POST without
+#: it -- a stray or hand-made request that never went through the dialog --
+#: changes nothing.
+CONFIRM_FIELD = 'confirmed'
+NOT_CONFIRMED = 'The action was not confirmed. Nothing was changed.'
+
+
+def _confirmed():
+    return (request.form.get(CONFIRM_FIELD) or '').strip().lower() == 'yes'
+
+
 @admin.route('/datasets/<key>/remove', methods=['POST'])
 def dataset_remove(key):
     """Remove the live dataset file, after snapshotting it.
 
     Admin-only via the blueprint's before_request guard, like every other route
-    here. The typed confirmation is enforced server-side as well as in the
-    browser: a POST that does not carry the dataset's exact label is refused, so
-    the guard cannot be bypassed by replaying the request.
+    here. Only a POST from the confirmation dialog (carrying CONFIRM_FIELD) is
+    acted on.
     """
     meta = _dataset_or_404(key)
-    typed = (request.form.get('confirm_name') or '').strip()
-    if typed.casefold() != meta['label'].casefold():
-        message = (f'Type the dataset name exactly ("{meta["label"]}") to '
-                   f'confirm removal. Nothing was changed.')
+    if not _confirmed():
         log_action('Dataset Removed', target=key, status='Failed',
-                   details=f'confirmation mismatch: {typed!r}')
-        flash(message, 'danger')
+                   details='not confirmed')
+        flash(NOT_CONFIRMED, 'danger')
         return redirect(url_for('admin.datasets_page'))
 
     # For a crop dataset this also removes the crop's deployed model and its
@@ -962,7 +972,7 @@ def model_understanding_export(track, kind):
 
 # ===================================================== Clear Predictions (P5b)
 # Destructive, admin-only, and scoped to ONE crop. Modelled on dataset_remove /
-# ml_remove_models so the three read as one convention: typed confirmation
+# ml_remove_models so the three read as one convention: one-click confirmation
 # enforced server-side, the safety copy verified before anything is deleted,
 # and one audit action string with `status` carrying success or failure.
 #
@@ -980,10 +990,8 @@ def predictions_page():
 def predictions_clear(crop):
     """Export, verify, then delete every saved prediction for one crop.
 
-    The typed confirmation is enforced HERE as well as in the browser: a POST
-    that does not carry the crop name exactly is refused, so replaying the
-    request cannot bypass the dialog. Same guard, same shape, as
-    dataset_remove and ml_remove_models.
+    Only a POST from the confirmation dialog (carrying CONFIRM_FIELD) is acted
+    on -- the same guard as dataset_remove and ml_delete_version.
 
     Every non-happy path writes a Failed audit row through log_action. That is
     not belt-and-braces: prediction_clear.clear() writes its success audit row
@@ -995,12 +1003,10 @@ def predictions_clear(crop):
     if pc.scope(crop) is None:
         abort(404)
 
-    typed = (request.form.get('confirm_name') or '').strip()
-    if typed.casefold() != str(crop).casefold():
+    if not _confirmed():
         log_action(pc.AUDIT_ACTION, target=crop, status='Failed',
-                   details='confirmation mismatch: %r' % typed)
-        flash('Type the crop name exactly ("%s") to confirm. Nothing was '
-              'cleared.' % crop, 'danger')
+                   details='not confirmed')
+        flash(NOT_CONFIRMED, 'danger')
         return redirect(url_for('admin.predictions_page'))
 
     expected = request.form.get('expected_rows')
@@ -1337,6 +1343,11 @@ def _restore_would_lock_out(db_path):
 
 @admin.route('/backups/restore', methods=['POST'])
 def backups_restore():
+    # The Restore Now button in the confirmation dialog sets CONFIRM_FIELD.
+    # (This check used to exist only in the browser, as the typed RESTORE.)
+    if not _confirmed():
+        flash(NOT_CONFIRMED, 'danger')
+        return redirect(url_for('admin.backups_page'))
     file = request.files.get('file')
     if file is None or file.filename == '':
         flash('Please choose a database file to restore.', 'warning')
@@ -1585,11 +1596,10 @@ def ml_reject_version(vid):
 def ml_delete_version(vid):
     """Permanently delete one non-active model version.
 
-    The typed confirmation is enforced SERVER-SIDE as well as in the browser,
-    exactly as dataset_remove and ml_remove_models do. Three destructive actions
-    that behaved differently under a replayed POST would be a trap, and this is
-    the only one of them that is irreversible -- a removed model can be restored
-    from its snapshot; a deleted version has nothing left to restore from.
+    Only a POST from the confirmation dialog (carrying CONFIRM_FIELD) is acted
+    on, as for every destructive action here. This one is irreversible -- a
+    removed model can be restored from its snapshot; a deleted version has
+    nothing left to restore from -- which the dialog says in red.
     """
     from app import model_review
     version = model_review.get_version(vid)
@@ -1597,12 +1607,10 @@ def ml_delete_version(vid):
         abort(404)
     label = version.get('version_label') or str(vid)
 
-    typed = (request.form.get('confirm_name') or '').strip()
-    if typed.casefold() != label.casefold():
+    if not _confirmed():
         log_action(model_review.ACTION_DELETED, target=label, status='Failed',
-                   details=f'confirmation mismatch: {typed!r}')
-        flash(f'Type the version label exactly ("{label}") to confirm '
-              f'deletion. Nothing was changed.', 'danger')
+                   details='not confirmed')
+        flash(NOT_CONFIRMED, 'danger')
         return redirect(url_for('admin.datasets_page') + '#models')
 
     ok, msg = model_review.delete(vid, g.user['username'])
@@ -1628,23 +1636,17 @@ def ml_remove_models(track):
     """Remove one track's deployed artifacts, after snapshotting them.
 
     Admin-only via the blueprint's before_request guard, like every other route
-    here. The typed confirmation is enforced SERVER-SIDE as well as in the
-    browser: a POST that does not carry the track's exact label is refused, so
-    the guard cannot be bypassed by replaying the request. This mirrors
-    ``dataset_remove`` deliberately — two removal actions that behave
-    differently under a replayed POST would be a trap.
+    here. Only a POST carrying CONFIRM_FIELD is acted on, like dataset_remove.
     """
     from app import model_removal
     if track not in model_removal.TRACK_LABELS:
         abort(404)
     label = model_removal.TRACK_LABELS[track]
 
-    typed = (request.form.get('confirm_name') or '').strip()
-    if typed.casefold() != label.casefold():
+    if not _confirmed():
         log_action('Model Removed', target=track, status='Failed',
-                   details=f'confirmation mismatch: {typed!r}')
-        flash(f'Type the model name exactly ("{label}") to confirm removal. '
-              f'Nothing was changed.', 'danger')
+                   details='not confirmed')
+        flash(NOT_CONFIRMED, 'danger')
         return redirect(url_for('admin.datasets_page') + '#models')
 
     ok, message, info = model_removal.remove(track, g.user['username'])

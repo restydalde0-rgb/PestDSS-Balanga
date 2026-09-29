@@ -1133,25 +1133,17 @@ document.addEventListener('DOMContentLoaded', () => {
   // Delete is an ordinary CSRF-bearing form POST, like the restore above and
   // every other admin mutation: the outcome arrives as a flash message the
   // administrator reads, not as a status code.
-  // Delete asks the administrator to TYPE the version label. The same check
-  // runs server-side in admin.ml_delete_version, so this is not merely a
-  // browser-side courtesy -- and unlike a model removal, a deleted version has
-  // nothing left to restore from.
+  // Delete opens a dialog that says, in red, that this cannot be undone; its
+  // button confirms with one click. The form's hidden "confirmed" field is
+  // what admin.ml_delete_version requires.
   function bindDeleteButtons() {
     const modalEl = $('deleteVersionModal');
     if (!modalEl) return;
     const form = $('deleteVersionForm');
-    const input = $('deleteVersionConfirm');
     const submit = $('deleteVersionSubmit');
-    if (input && input.dataset.bound !== '1') {
-      input.dataset.bound = '1';
-      const check = () => {
-        const want = ($('deleteVersionExpect').textContent || '').trim();
-        submit.disabled =
-          input.value.trim().toLowerCase() !== want.toLowerCase();
-      };
-      input.addEventListener('input', check);
-      modalEl.addEventListener('shown.bs.modal', () => { input.focus(); });
+    if (form && form.dataset.bound !== '1') {
+      form.dataset.bound = '1';
+      form.addEventListener('submit', () => { if (submit) submit.disabled = true; });
     }
     document.querySelectorAll('.ml-delete-btn').forEach((btn) => {
       if (btn.dataset.bound === '1') return;
@@ -1161,10 +1153,8 @@ document.addEventListener('DOMContentLoaded', () => {
         const label = btn.dataset.label || '';
         form.action = `/admin/ml/version/${encodeURIComponent(btn.dataset.vid)}/delete`;
         $('deleteVersionLabel').textContent = label;
-        $('deleteVersionExpect').textContent = label;
         $('deleteVersionStatus').textContent = btn.dataset.status || '';
-        if (input) input.value = '';
-        if (submit) submit.disabled = true;
+        if (submit) submit.disabled = false;
         new bootstrap.Modal(modalEl).show();
       });
     });

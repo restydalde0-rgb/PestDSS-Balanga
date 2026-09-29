@@ -230,7 +230,7 @@ def test_the_legacy_route_is_refused(gap, admin_client):
     before = sorted(os.listdir(gap.models))
     resp = admin_client.post('/admin/ml/crops/remove', data={
         'csrf_token': admin_client.csrf,
-        'confirm_name': model_removal.TRACK_LABELS['crops']})
+        'confirmed': 'yes'})
     assert resp.status_code in (302, 303)
     assert sorted(os.listdir(gap.models)) == before
     assert active_labels(gap) == {'crops': 'crops_vLEGACY'}

@@ -325,9 +325,12 @@ def test_weather_removal_does_not_cascade(box):
 
 # ── The route ─────────────────────────────────────────────────────────────────
 
-def _post_remove(client, key, typed):
-    return client.post('/admin/datasets/%s/remove' % key, data={
-        'csrf_token': client.csrf, 'confirm_name': typed})
+def _post_remove(client, key, confirmed=True):
+    """POST the remove form the way its dialog does (one-click confirm)."""
+    data = {'csrf_token': client.csrf}
+    if confirmed:
+        data['confirmed'] = 'yes'
+    return client.post('/admin/datasets/%s/remove' % key, data=data)
 
 
 def test_route_cascade_writes_three_separate_audit_rows(box, admin_client):
@@ -336,7 +339,7 @@ def test_route_cascade_writes_three_separate_audit_rows(box, admin_client):
     before_ds = len(audit_rows('Dataset Removed', 'rice'))
     before_model = len(audit_rows('Model Removed', 'rice'))
 
-    resp = _post_remove(admin_client, 'rice', ds.DATASETS['rice']['label'])
+    resp = _post_remove(admin_client, 'rice')
 
     assert resp.status_code in (302, 303)
     assert not os.path.exists(box.live['rice'])
@@ -353,7 +356,7 @@ def test_route_confirmation_is_still_enforced_server_side(box, admin_client):
     deploy_model(box, 'rice')
     label = seed_forecast(box, 'rice')
     before = model_files(box)
-    resp = _post_remove(admin_client, 'rice', 'wrong name')
+    resp = _post_remove(admin_client, 'rice', confirmed=False)
     assert resp.status_code in (302, 303)
     assert_untouched(box, 'rice', label, before)
 
@@ -364,7 +367,7 @@ def test_route_refused_while_locked_changes_nothing(box, admin_client):
     before = model_files(box)
     token = pipeline_lock.acquire('forecast', crop='rice', owner='someone')
     try:
-        _post_remove(admin_client, 'rice', ds.DATASETS['rice']['label'])
+        _post_remove(admin_client, 'rice')
     finally:
         pipeline_lock.release(token)
     assert_untouched(box, 'rice', label, before)
@@ -377,7 +380,7 @@ def test_route_logs_a_failed_model_row_when_the_model_step_fails(
     seed_forecast(box, 'rice')
     monkeypatch.setattr(model_removal, 'remove',
                         lambda *a, **k: (False, 'disk said no.', None))
-    _post_remove(admin_client, 'rice', ds.DATASETS['rice']['label'])
+    _post_remove(admin_client, 'rice')
     assert audit_rows('Dataset Removed', 'rice')[-1][0] == 'Success'
     last = audit_rows('Model Removed', 'rice')[-1]
     assert last[0] == 'Failed' and 'disk said no.' in last[1]

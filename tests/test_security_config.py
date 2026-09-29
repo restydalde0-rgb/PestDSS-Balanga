@@ -263,7 +263,8 @@ def test_restore_route_rejects_a_lockout_upload_without_touching_the_db(
     resp = admin_client.post(
         '/admin/backups/restore',
         data={'file': (io.BytesIO(payload), 'upload.db'),
-              'csrf_token': admin_client.csrf},
+              'csrf_token': admin_client.csrf,
+              'confirmed': 'yes'},          # as the dialog's button sends it
         content_type='multipart/form-data')
 
     assert resp.status_code == 302

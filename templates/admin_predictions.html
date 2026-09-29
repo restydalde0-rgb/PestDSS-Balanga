@@ -127,18 +127,13 @@
             removed.
           </div>
 
-          <label class="form-label small fw-semibold mb-1" for="clearConfirm">
-            Type <code id="clearExpect"></code> to confirm
-          </label>
-          <input type="text" class="form-control form-control-sm" id="clearConfirm"
-                 name="confirm_name" autocomplete="off" spellcheck="false"
-                 placeholder="Crop name">
-          <div class="form-text">The name must match exactly.</div>
+          {#- One-click confirmation; see admin.predictions_clear. -#}
+          <input type="hidden" name="confirmed" value="yes">
         </div>
         <div class="modal-footer">
           <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
-          <button type="submit" class="btn btn-danger btn-sm fw-semibold" id="clearSubmit" disabled>
-            <i class="bi bi-eraser me-1"></i>Export and clear
+          <button type="submit" class="btn btn-danger btn-sm fw-semibold" id="clearSubmit">
+            <i class="bi bi-eraser me-1"></i>Yes, export and clear
           </button>
         </div>
       </form>
@@ -155,7 +150,6 @@
 
   var form     = document.getElementById('clearForm');
   var expected = document.getElementById('clearExpected');
-  var input    = document.getElementById('clearConfirm');
   var submit   = document.getElementById('clearSubmit');
   var current  = '';
 
@@ -175,22 +169,16 @@
 
     setText('clearCrop', current);
     setText('clearCrop2', current);
-    setText('clearExpect', current);
     setText('clearCount', rows);
     setText('clearPlural', rows === '1' ? '' : 's');
     setText('clearEarliest', btn.getAttribute('data-earliest') || '');
     setText('clearLatest', btn.getAttribute('data-latest') || '');
 
-    input.value = '';
-    input.placeholder = current;
-    submit.disabled = true;
+    submit.disabled = false;
   });
 
-  modal.addEventListener('shown.bs.modal', function () { input.focus(); });
-
-  input.addEventListener('input', function () {
-    submit.disabled = input.value.trim().toLowerCase() !== current.toLowerCase();
-  });
+  // One click clears; stop a double click sending it twice.
+  form.addEventListener('submit', function () { submit.disabled = true; });
 })();
 </script>
 {% endblock %}

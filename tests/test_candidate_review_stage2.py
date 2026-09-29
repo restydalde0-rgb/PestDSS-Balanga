@@ -1107,7 +1107,9 @@ def test_the_model_section_renders_its_history_surfaces(admin_client):
     html = admin_client.get('/admin/datasets').get_data(as_text=True)
     assert 'restoreVersionModal' in html
     assert 'deleteVersionModal' in html
-    assert 'deleteVersionConfirm' in html
+    assert 'deleteVersionConfirm' not in html        # no typing box any more
+    form = html.split('id="deleteVersionForm"')[1].split('</form>')[0]
+    assert 'name="confirmed" value="yes"' in form
     assert 'approveVersionModal' not in html
     assert 'rejectVersionModal' not in html
 

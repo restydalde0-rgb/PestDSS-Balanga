@@ -22,7 +22,7 @@ So:
   * every mutating dataset URL is aborted at the network layer before it can
     reach the server — a regression that lets a form submit cannot delete or
     overwrite a dataset, it just fails the test;
-  * the typed-confirmation test never clicks the enabled submit button;
+  * the confirmation test never clicks the submit button;
   * the live CSVs are hashed before and after and asserted byte-identical.
 """
 import hashlib
@@ -189,40 +189,24 @@ def test_modal_is_populated_from_the_clicked_button(page):
     key = btn.get_attribute('data-key')
 
     assert page.locator('#removeLabel').inner_text().strip() == label
-    assert page.locator('#removeExpect').inner_text().strip() == label
     assert page.locator('#removeContext').inner_text().strip() != ''
     assert page.get_attribute('#removeForm', 'action').endswith(
         f'/admin/datasets/{key}/remove')
 
 
-def test_typed_confirmation_is_enforced(page):
-    """Submit stays disabled until the dataset name is typed exactly.
+def test_remove_is_one_click_confirm(page):
+    """The dialog has no typing box: its red button is ready at once and the
+    form carries the hidden "confirmed" field the server requires.
 
-    Never clicks the enabled button — this asserts the gate, it does not remove
-    anything.
+    Never clicks the button -- this asserts the dialog, it removes nothing.
     """
-    label = page.locator('.ds-remove-btn').first.get_attribute('data-label')
+    page.locator('.ds-remove-btn').first.click()
+    page.locator('#removeModal').wait_for(state='visible', timeout=5000)
     submit = page.locator('#removeSubmit')
-    confirm = page.locator('#removeConfirm')
+    assert page.locator('#removeConfirm').count() == 0
+    assert submit.is_enabled()
+    assert page.locator('#removeForm input[name="confirmed"]').get_attribute('value') == 'yes'
 
-    assert submit.is_disabled(), 'submit must start disabled'
-
-    confirm.fill('not the name')
-    assert submit.is_disabled(), 'wrong text must not enable submit'
-    assert 'does not match' in page.locator('#removeHint').inner_text()
-
-    confirm.fill(label[:-1])
-    assert submit.is_disabled(), 'a prefix must not enable submit'
-
-    confirm.fill(label)
-    page.wait_for_function(
-        "() => !document.getElementById('removeSubmit').disabled", timeout=5000)
-    assert submit.is_enabled(), 'the exact name must enable submit'
-    assert 'matches' in page.locator('#removeHint').inner_text()
-
-    # Leave the page in a safe state: clear the box, close the modal.
-    confirm.fill('')
-    assert submit.is_disabled()
     page.locator('#removeModal .btn-close').click()
     page.locator('#removeModal').wait_for(state='hidden', timeout=5000)
 

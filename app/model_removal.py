@@ -95,7 +95,7 @@ from src import paths as P
 #: dataset side (``datasets.STATE_DIR``) so both removals are read the same way.
 STATE_DIR = os.path.join(mlops.MODELS_DIR, '_model_state')
 
-#: Human labels for a track, used in prose and in the typed confirmation.
+#: Human labels for a track, used in prose and in confirmation messages.
 TRACK_LABELS = {
     'rice':     'Rice Prediction Models',
     'mango':    'Mango Prediction Models',

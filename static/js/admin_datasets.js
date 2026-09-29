@@ -76,44 +76,21 @@ function wireDatasetCards() {
     });
   });
 
-  // ---- Remove dataset (typed confirmation) ----
-  // The Remove button is destructive, so the modal requires the dataset's name
-  // to be typed before the submit button enables. The same comparison runs
-  // server-side in admin.dataset_remove, so this is a usability guard, not the
-  // security boundary.
+  // ---- Remove dataset (one-click confirmation) ----
+  // The dialog explains what removal does; its red button submits straight
+  // away. The form carries the hidden "confirmed" field admin.dataset_remove
+  // requires, so only a POST from this dialog removes anything.
   const removeModalEl = document.getElementById('removeModal');
   if (removeModalEl) {
     const removeForm = document.getElementById('removeForm');
-    const confirmInput = document.getElementById('removeConfirm');
     const submitBtn = document.getElementById('removeSubmit');
-    const hint = document.getElementById('removeHint');
-    let expected = '';
-
-    const syncSubmit = () => {
-      const typed = confirmInput.value.trim();
-      const ok = typed.toLowerCase() === expected.toLowerCase();
-      submitBtn.disabled = !ok;
-      if (!typed) {
-        hint.textContent = 'The name must match exactly.';
-        hint.className = 'form-text';
-      } else if (ok) {
-        hint.textContent = 'Name matches.';
-        hint.className = 'form-text text-success';
-      } else {
-        hint.textContent = 'That does not match the dataset name yet.';
-        hint.className = 'form-text text-danger';
-      }
-    };
-
-    confirmInput.addEventListener('input', syncSubmit);
+    removeForm.addEventListener('submit', () => { submitBtn.disabled = true; });
 
     document.querySelectorAll('.ds-remove-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         const { key, label, records, snapshots } = btn.dataset;
-        expected = label;
         removeForm.action = '/admin/datasets/' + key + '/remove';
         document.getElementById('removeLabel').textContent = label;
-        document.getElementById('removeExpect').textContent = label;
         const n = parseInt(snapshots, 10) || 0;
         document.getElementById('removeContext').textContent =
           label + ' currently holds ' + records + ' records. ' +
@@ -121,8 +98,7 @@ function wireDatasetCards() {
             ? 'It already has ' + n + ' backup' + (n === 1 ? '' : 's') +
               '; one more is taken now, of the file as it stands.'
             : 'It has no backups yet, so the snapshot taken now will be its first.');
-        confirmInput.value = '';
-        syncSubmit();
+        submitBtn.disabled = false;
         new bootstrap.Modal(removeModalEl).show();
       });
     });

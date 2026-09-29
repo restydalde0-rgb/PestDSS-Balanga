@@ -1,29 +1,26 @@
-// Backup & Restore page: typed-confirmation gate before submitting the
-// restore form.
+// Backup & Restore page: a confirmation dialog before the restore form is
+// submitted. One click on "Yes, restore now" confirms; it sets the hidden
+// "confirmed" field that admin.backups_restore requires.
 document.addEventListener('DOMContentLoaded', () => {
-  const input = document.getElementById('restoreConfirmInput');
-  const btn   = document.getElementById('restoreConfirmBtn');
-  const form  = document.getElementById('restoreForm');
-  const file  = document.getElementById('restoreFile');
-  const modal = document.getElementById('restoreConfirmModal');
-  if (!input || !btn || !form) return;
+  const btn       = document.getElementById('restoreConfirmBtn');
+  const form      = document.getElementById('restoreForm');
+  const file      = document.getElementById('restoreFile');
+  const modal     = document.getElementById('restoreConfirmModal');
+  const confirmed = document.getElementById('restoreConfirmed');
+  if (!btn || !form || !confirmed) return;
 
-  // Require a file before the confirm modal is useful.
+  // Require a file before the confirm dialog is useful.
   modal.addEventListener('show.bs.modal', (ev) => {
     if (!file.files || file.files.length === 0) {
       ev.preventDefault();
       file.reportValidity();
     }
-    input.value = '';
-    btn.disabled = true;
-  });
-
-  input.addEventListener('input', () => {
-    btn.disabled = input.value.trim().toUpperCase() !== 'RESTORE';
+    btn.disabled = false;
   });
 
   btn.addEventListener('click', () => {
     btn.disabled = true;
+    confirmed.value = 'yes';
     form.submit();
   });
 });

@@ -133,8 +133,9 @@ def _clear(client, crop, confirm=None, expected_rows=None):
     POST without the token is rejected before the route runs and would silently
     look like "nothing happened".
     """
-    data = {'confirm_name': crop if confirm is None else confirm,
-            'csrf_token': getattr(client, 'csrf', None)}
+    data = {'csrf_token': getattr(client, 'csrf', None)}
+    if confirm is not False:          # the dialog's button sends this
+        data['confirmed'] = 'yes'
     if expected_rows is not None:
         data['expected_rows'] = str(expected_rows)
     return client.post('/admin/predictions/%s/clear' % crop,
@@ -362,17 +363,18 @@ def test_t6_audit_row_carries_every_required_field(admin_client, predictions,
 
 def test_t6b_a_refused_confirmation_is_audited_and_deletes_nothing(
         admin_client, predictions, audit):
-    """REGRESSION GUARD. A wrong typed name leaves a Failed row and all rows."""
+    """REGRESSION GUARD. A POST that did not come from the dialog leaves a
+    Failed row and all rows."""
     predictions.add('Rice')
 
-    resp = _clear(admin_client, 'Rice', confirm='rice-please', expected_rows=1)
+    resp = _clear(admin_client, 'Rice', confirm=False, expected_rows=1)
     assert resp.status_code == 200
 
     assert predictions.count('Rice') == 1
     rows = audit('Rice')
     assert len(rows) == 1
     assert rows[0]['status'] == 'Failed'
-    assert 'confirmation mismatch' in rows[0]['details']
+    assert 'not confirmed' in rows[0]['details']
 
 
 def test_t6c_a_stale_row_count_is_refused_and_audited(admin_client,
