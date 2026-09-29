@@ -1454,9 +1454,18 @@ def _ml_context():
         a = model_metadata.track_algorithms(tk)
         a['badge'] = _algo_badge(a)        # compact form for the version badges
         algos[tk] = a
+    metrics = mlops.current_metrics()
+    # What the scores mean (baseline and the data's own upper limit). Never
+    # allowed to break the page: the scores table stands on its own.
+    try:
+        from app import model_limits
+        score_limits = model_limits.explain(metrics)
+    except Exception:                                           # noqa: BLE001
+        score_limits = []
     return {
         'algos': algos,
-        'metrics': mlops.current_metrics(),
+        'metrics': metrics,
+        'score_limits': score_limits,
         'last_trained': mlops.last_trained(),
         'versions': mlops.list_versions(),
         'active_versions': mlops.active_versions(),
