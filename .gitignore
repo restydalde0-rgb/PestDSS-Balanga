@@ -126,6 +126,15 @@ models/severity_model_rf.pkl
 Addons DATA/bataan flood data/
 Bataan (2)/
 
+# ── RSBSA land parcels — PERSONAL DATA, never committed ──────────────────────
+# The City Agriculture Office's RSBSA shapefile names every farmer and landowner
+# and carries their RSBSA reference numbers (Data Privacy Act, RA 10173). The
+# committed data/gis/rsbsa_parcels.geojson and rsbsa_summary.json are the
+# anonymised derivatives (scripts/build_rsbsa_parcels.py). Keep the original
+# only on the machine that rebuilds them.
+Addons DATA/RSBSA LAND PARCEL OF BALANGA/
+*RSBSA*.zip
+
 # ── Bulk climate-portal downloads — not referenced by any code ───────────────
 # PAGASA CLIMAP / CMIP6 projection bundles (PDF/PNG/XLSX, ~73 MB). The PAGASA
 # evidence actually cited by the project — the municipal and regional monthly

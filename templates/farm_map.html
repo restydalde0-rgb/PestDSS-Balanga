@@ -1,0 +1,208 @@
+{% extends "base.html" %}
+{% block title %}Farm Map — Pest DSS Balanga{% endblock %}
+
+{% block content %}
+<style>
+  #farmMap { height: 560px; border-radius: .7rem; z-index: 0; background: #eef2ef; }
+  .fm-tile { background: #fff; border-radius: .7rem; padding: .8rem 1rem; height: 100%; }
+  .fm-tile .fm-num { font-size: 1.55rem; font-weight: 700; line-height: 1.1; color: #1d2723; }
+  .fm-tile .fm-lbl { font-size: .8rem; color: #5f6b66; }
+  .fm-swatch { width: .9rem; height: .9rem; border-radius: 3px; display: inline-block;
+               border: 1px solid rgba(0,0,0,.35); flex: 0 0 auto; }
+  .fm-legend { font-size: .85rem; color: #1d2723; }
+  .fm-table td, .fm-table th { font-size: .85rem; white-space: nowrap; }
+  .fm-table td.fm-tenure { white-space: normal; min-width: 11rem; }
+  .fm-table tbody tr { cursor: pointer; }
+  .fm-table tbody tr:hover { background: #f2f7f3; }
+  .fm-popup { font-size: .85rem; min-width: 220px; }
+  .fm-popup h6 { margin: 0 0 .25rem; font-weight: 700; }
+  .fm-popup .fm-muted { color: #5f6b66; font-size: .78rem; }
+  .fm-popup ul { padding-left: 1rem; margin: .2rem 0 .3rem; }
+  /* Cropping calendar */
+  .cal-wrap { overflow-x: auto; }
+  .cal { border-collapse: separate; border-spacing: 2px; width: 100%; min-width: 760px; }
+  .cal th { font-size: .75rem; color: #5f6b66; font-weight: 600; text-align: center; padding: .15rem; }
+  .cal th.cal-row { text-align: left; color: #1d2723; font-size: .82rem; min-width: 150px; }
+  .cal td { height: 34px; border-radius: 4px; text-align: center; font-size: .74rem;
+            color: #1d2723; background: #f1f3f2; min-width: 48px; position: relative; }
+  .cal td.cal-strong { color: #fff; font-weight: 600; }
+  .cal td.cal-pest { background: #fff; border: 1px solid #e3e7e5; font-size: .7rem; line-height: 1.15;
+                     height: auto; padding: .2rem .15rem; }
+  .cal .cal-season th { font-size: .7rem; }
+  .cal td.cal-wet { background: #e7f0fb; color: #1f4f82; height: 22px; font-size: .7rem; }
+  .cal td.cal-dry { background: #fbf3e4; color: #7a5310; height: 22px; font-size: .7rem; }
+  .cal td.cal-now { outline: 2px solid #1d2723; outline-offset: -2px; }
+  .crop-pill.active { color: #fff !important; }
+</style>
+
+<div class="container py-4">
+
+  <div class="d-flex align-items-center gap-2 mb-3">
+    <i class="bi bi-map text-success fs-3"></i>
+    <div>
+      <h3 class="fw-bold mb-0" data-i18n="fm-title">Farm Map</h3>
+      <p class="text-muted mb-0 small" data-i18n="fm-subtitle">RSBSA land parcels of Balanga City — where each crop is grown, and when it is planted and harvested</p>
+    </div>
+  </div>
+
+  {% if not available %}
+  <div class="alert alert-warning">
+    <i class="bi bi-exclamation-triangle me-1"></i>
+    <span data-i18n="fm-missing">The parcel data is not installed on this server. An administrator can rebuild it with scripts/build_rsbsa_parcels.py.</span>
+  </div>
+  {% else %}
+  {% set ov = ctx.overview %}
+
+  <div class="row g-2 mb-3">
+    <div class="col-6 col-md-3"><div class="fm-tile shadow-sm">
+      <div class="fm-num">{{ ov.parcels }}</div><div class="fm-lbl" data-i18n="fm-tile-parcels">farm parcels</div></div></div>
+    <div class="col-6 col-md-3"><div class="fm-tile shadow-sm">
+      <div class="fm-num">{{ '{:,.0f}'.format(ov.area_ha) }}</div><div class="fm-lbl" data-i18n="fm-tile-area">hectares mapped</div></div></div>
+    <div class="col-6 col-md-3"><div class="fm-tile shadow-sm">
+      <div class="fm-num">{{ ov.barangays }}</div><div class="fm-lbl" data-i18n="fm-tile-barangays">barangays with parcels</div></div></div>
+    <div class="col-6 col-md-3"><div class="fm-tile shadow-sm">
+      {% set rice = (ov.crops | selectattr('crop', 'equalto', 'Rice') | list) %}
+      <div class="fm-num">{{ rice[0].parcels if rice else 0 }}</div><div class="fm-lbl" data-i18n="fm-tile-rice">rice parcels</div></div></div>
+  </div>
+
+  <ul class="nav nav-tabs mb-3" role="tablist">
+    <li class="nav-item" role="presentation">
+      <button class="nav-link active" id="tab-map" data-bs-toggle="tab" data-bs-target="#pane-map"
+              type="button" role="tab" aria-controls="pane-map" aria-selected="true">
+        <i class="bi bi-map me-1"></i><span data-i18n="fm-tab-map">Map</span></button>
+    </li>
+    <li class="nav-item" role="presentation">
+      <button class="nav-link" id="tab-calendar" data-bs-toggle="tab" data-bs-target="#pane-calendar"
+              type="button" role="tab" aria-controls="pane-calendar" aria-selected="false">
+        <i class="bi bi-calendar3 me-1"></i><span data-i18n="fm-tab-calendar">Cropping Calendar</span></button>
+    </li>
+  </ul>
+
+  <div class="tab-content">
+    <!-- ── Map ─────────────────────────────────────────────────────────── -->
+    <div class="tab-pane fade show active" id="pane-map" role="tabpanel" aria-labelledby="tab-map">
+      <div class="card border-0 shadow-sm mb-3"><div class="card-body">
+        <div class="row g-2 align-items-end mb-2">
+          <div class="col-12 col-sm-6 col-lg-3">
+            <label class="form-label fw-semibold small mb-1" for="fmCrop" data-i18n="fm-f-crop">Crop</label>
+            <select id="fmCrop" class="form-select form-select-sm">
+              <option value="all" data-i18n="fm-f-all-crops">All crops</option>
+              <option value="Rice">Rice</option>
+              <option value="Mango">Mango</option>
+              <option value="Eggplant">Eggplant</option>
+              <option value="other" data-i18n="fm-f-other">Other crops</option>
+            </select>
+          </div>
+          <div class="col-12 col-sm-6 col-lg-3">
+            <label class="form-label fw-semibold small mb-1" for="fmBarangay" data-i18n="fm-f-barangay">Barangay</label>
+            <select id="fmBarangay" class="form-select form-select-sm">
+              <option value="" data-i18n="fm-f-all-barangays">Whole city</option>
+              {% for b in ctx.barangays | sort(attribute='barangay') %}
+              <option value="{{ b.barangay }}">{{ b.barangay }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-12 col-sm-6 col-lg-3">
+            <label class="form-label fw-semibold small mb-1" for="fmMonth" data-i18n="fm-f-month">Crop in the field during</label>
+            <select id="fmMonth" class="form-select form-select-sm">
+              <option value="0" data-i18n="fm-f-any-month">Any month</option>
+              {% for m in ['January','February','March','April','May','June','July','August','September','October','November','December'] %}
+              <option value="{{ loop.index }}" data-i18n="rep-month-{{ loop.index }}">{{ m }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-12 col-sm-6 col-lg-3">
+            <div class="btn-group btn-group-sm w-100" role="group" aria-label="Base map">
+              <input type="radio" class="btn-check" name="fmBase" id="fmBaseMap" value="map" checked>
+              <label class="btn btn-outline-secondary" for="fmBaseMap" data-i18n="fm-base-map">Map</label>
+              <input type="radio" class="btn-check" name="fmBase" id="fmBaseSat" value="sat">
+              <label class="btn btn-outline-secondary" for="fmBaseSat" data-i18n="fm-base-sat">Satellite</label>
+            </div>
+          </div>
+        </div>
+
+        <div id="farmMap" role="region" aria-label="Map of farm parcels"></div>
+        <div id="fmStatus" class="small text-muted mt-2" aria-live="polite"></div>
+
+        <div class="fm-legend d-flex flex-wrap gap-3 mt-2" id="fmLegend"></div>
+
+        <p class="graph-help small text-muted mb-0 mt-2">
+          <i class="bi bi-shield-lock me-1"></i><span data-i18n="fm-privacy">Parcels come from the RSBSA survey of the City Agriculture Office (Aug 2025 – Jan 2026). Farmers' and landowners' names and RSBSA numbers are removed; the map shows only crop, area and planting months. Click a parcel for details.</span>
+          <span data-i18n="fm-boundary-note">Barangay lines are approximate: some parcels registered in a barangay lie just outside its drawn line, mostly along the city's southern edge.</span>
+        </p>
+      </div></div>
+
+      <div class="card border-0 shadow-sm"><div class="card-body">
+        <h6 class="fw-bold mb-1" data-i18n="fm-table-title">Farm area by barangay</h6>
+        <p class="small text-muted mb-2" data-i18n="fm-table-desc">Hectares from the RSBSA parcels, tenure as a share of each barangay's parcels, and predictions saved in the system. Click a row to zoom to that barangay.</p>
+        <div class="table-responsive">
+          <table class="table table-sm align-middle fm-table mb-0" id="fmTable">
+            <thead class="table-light"><tr>
+              <th data-i18n="fm-col-barangay">Barangay</th>
+              <th class="text-end" data-i18n="fm-col-parcels">Parcels</th>
+              <th class="text-end" data-i18n="fm-col-area">Hectares</th>
+              <th class="text-end">Rice</th>
+              <th class="text-end">Mango</th>
+              <th class="text-end">Eggplant</th>
+              <th class="text-end" data-i18n="fm-col-other">Other crops</th>
+              <th data-i18n="fm-col-tenure">Tenure</th>
+              <th class="text-end" data-i18n="fm-col-predictions">Saved predictions</th>
+            </tr></thead>
+            <tbody>
+              {% for b in ctx.barangays %}
+              <tr data-barangay="{{ b.barangay }}" tabindex="0">
+                <td class="fw-semibold">{{ b.barangay }}</td>
+                <td class="text-end">{{ b.parcels }}</td>
+                <td class="text-end">{{ '%.1f' % b.area_ha }}</td>
+                <td class="text-end">{{ '%.1f' % b.crops.Rice if b.crops.Rice else '—' }}</td>
+                <td class="text-end">{{ '%.1f' % b.crops.Mango if b.crops.Mango else '—' }}</td>
+                <td class="text-end">{{ '%.1f' % b.crops.Eggplant if b.crops.Eggplant else '—' }}</td>
+                <td class="text-end">{{ '%.1f' % b.other_ha if b.other_ha else '—' }}</td>
+                <td class="fm-tenure" data-tenure='{{ b.tenure | tojson }}'>
+                  {% for name, pct in b.tenure[:2] %}{{ pct }}% {{ name | lower }}{% if not loop.last %}, {% endif %}{% endfor %}
+                </td>
+                <td class="text-end">{{ b.predictions }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div></div>
+    </div>
+
+    <!-- ── Cropping calendar ───────────────────────────────────────────── -->
+    <div class="tab-pane fade" id="pane-calendar" role="tabpanel" aria-labelledby="tab-calendar">
+      <div class="card border-0 shadow-sm"><div class="card-body">
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-2" id="calCrops" role="group" aria-label="Crop">
+          {% for c in ov.crops if c.parcels and c.crop != 'Unrecorded' %}
+          <button type="button" class="btn btn-sm btn-outline-secondary crop-pill{% if loop.first %} active{% endif %}"
+                  data-crop="{{ c.crop }}">{{ c.crop }} <span class="opacity-75">({{ c.parcels }})</span></button>
+          {% endfor %}
+        </div>
+        <div id="calSummary" class="small mb-2"></div>
+        <div class="cal-wrap"><table class="cal" id="calTable" aria-describedby="calHelp"></table></div>
+        <p id="calHelp" class="graph-help small text-muted mb-0 mt-2">
+          <span data-i18n="fm-cal-help">Each cell shows hectares. "Planted" and "Harvested" count the month a crop cycle starts and ends; "In the field" counts every month in between. From the RSBSA planting and harvest months recorded for each parcel. Wet season is June–November; dry season is December–May.</span>
+          <span id="calPestNote" data-i18n="fm-cal-pest-note">"Pests usually seen" comes from the model reference data (mostly generated, not field records) — a guide to typical pressure, not a measurement.</span>
+        </p>
+      </div></div>
+    </div>
+  </div>
+
+  <script type="application/json" id="farmCtx">{{ ctx | tojson }}</script>
+  <script type="application/json" id="farmUrls">{{ {
+    'parcels': url_for('main.farm_map_parcels'),
+    'barangays': url_for('static', filename='gis/balanga_barangays.geojson'),
+    'city': url_for('static', filename='gis/balanga_city.geojson')
+  } | tojson }}</script>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+{% if available %}
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" />
+<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="{{ url_for('static', filename='js/farm_map.js') }}"></script>
+{% endif %}
+{% endblock %}

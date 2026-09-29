@@ -1,0 +1,358 @@
+{
+ "source": "RSBSA land parcels, City of Balanga (surveyed Aug 2025 - Jan 2026)",
+ "barangays": {
+  "Bagong Silang": {
+   "parcels": 7,
+   "area_ha": 15.46,
+   "crops": {
+    "Banana": {
+     "parcels": 1,
+     "area_ha": 2.42
+    },
+    "Coconut": {
+     "parcels": 4,
+     "area_ha": 7.59
+    },
+    "Eggplant": {
+     "parcels": 1,
+     "area_ha": 0.32
+    },
+    "Corn": {
+     "parcels": 1,
+     "area_ha": 5.13
+    }
+   },
+   "tenure": {
+    "Registered owner": 3,
+    "Others": 2,
+    "Tenant": 2
+   }
+  },
+  "Cabog-Cabog": {
+   "parcels": 132,
+   "area_ha": 98.65,
+   "crops": {
+    "Rice": {
+     "parcels": 114,
+     "area_ha": 82.99
+    },
+    "Coconut": {
+     "parcels": 8,
+     "area_ha": 7.34
+    },
+    "Eggplant": {
+     "parcels": 1,
+     "area_ha": 0.31
+    },
+    "Calamansi": {
+     "parcels": 1,
+     "area_ha": 0.43
+    },
+    "Banana": {
+     "parcels": 7,
+     "area_ha": 7.42
+    },
+    "Chili (labuyo)": {
+     "parcels": 1,
+     "area_ha": 0.17
+    }
+   },
+   "tenure": {
+    "Others": 62,
+    "Tenant": 57,
+    "Registered owner": 10,
+    "Lessee": 3
+   }
+  },
+  "Camacho": {
+   "parcels": 3,
+   "area_ha": 2.12,
+   "crops": {
+    "Squash": {
+     "parcels": 1,
+     "area_ha": 1.0
+    },
+    "Coconut": {
+     "parcels": 2,
+     "area_ha": 1.12
+    }
+   },
+   "tenure": {
+    "Registered owner": 2,
+    "Tenant": 1
+   }
+  },
+  "Cataning": {
+   "parcels": 88,
+   "area_ha": 98.18,
+   "crops": {
+    "Corn": {
+     "parcels": 3,
+     "area_ha": 2.81
+    },
+    "Unrecorded": {
+     "parcels": 1,
+     "area_ha": 0.0
+    },
+    "Rice": {
+     "parcels": 79,
+     "area_ha": 90.18
+    },
+    "Banana": {
+     "parcels": 2,
+     "area_ha": 1.59
+    },
+    "Camote": {
+     "parcels": 1,
+     "area_ha": 2.48
+    },
+    "Eggplant": {
+     "parcels": 2,
+     "area_ha": 1.12
+    }
+   },
+   "tenure": {
+    "Others": 8,
+    "Unrecorded": 1,
+    "Tenant": 62,
+    "Registered owner": 17
+   }
+  },
+  "Central": {
+   "parcels": 15,
+   "area_ha": 10.2,
+   "crops": {
+    "Rice": {
+     "parcels": 15,
+     "area_ha": 10.2
+    }
+   },
+   "tenure": {
+    "Others": 6,
+    "Tenant": 9
+   }
+  },
+  "Cupang Proper": {
+   "parcels": 175,
+   "area_ha": 253.29,
+   "crops": {
+    "Rice": {
+     "parcels": 164,
+     "area_ha": 241.92
+    },
+    "Eggplant": {
+     "parcels": 2,
+     "area_ha": 0.33
+    },
+    "String beans": {
+     "parcels": 1,
+     "area_ha": 1.57
+    },
+    "Mango": {
+     "parcels": 2,
+     "area_ha": 0.86
+    },
+    "Camote": {
+     "parcels": 2,
+     "area_ha": 3.29
+    },
+    "Corn": {
+     "parcels": 1,
+     "area_ha": 1.27
+    },
+    "Chili (labuyo)": {
+     "parcels": 1,
+     "area_ha": 1.35
+    },
+    "Tomato": {
+     "parcels": 1,
+     "area_ha": 0.14
+    },
+    "Squash": {
+     "parcels": 1,
+     "area_ha": 2.57
+    }
+   },
+   "tenure": {
+    "Tenant": 109,
+    "Others": 36,
+    "Registered owner": 27,
+    "Lessee": 3
+   }
+  },
+  "Cupang West": {
+   "parcels": 5,
+   "area_ha": 7.79,
+   "crops": {
+    "Rice": {
+     "parcels": 5,
+     "area_ha": 7.79
+    }
+   },
+   "tenure": {
+    "Registered owner": 2,
+    "Others": 1,
+    "Tenant": 2
+   }
+  },
+  "Dangcol (Bernabe)": {
+   "parcels": 109,
+   "area_ha": 97.1,
+   "crops": {
+    "Rice": {
+     "parcels": 48,
+     "area_ha": 34.56
+    },
+    "Corn": {
+     "parcels": 33,
+     "area_ha": 31.97
+    },
+    "Coconut": {
+     "parcels": 9,
+     "area_ha": 7.38
+    },
+    "Mango": {
+     "parcels": 5,
+     "area_ha": 5.1
+    },
+    "Camote": {
+     "parcels": 5,
+     "area_ha": 9.52
+    },
+    "Banana": {
+     "parcels": 8,
+     "area_ha": 6.94
+    },
+    "Chili (labuyo)": {
+     "parcels": 1,
+     "area_ha": 1.62
+    }
+   },
+   "tenure": {
+    "Tenant": 60,
+    "Others": 41,
+    "Registered owner": 7,
+    "Lessee": 1
+   }
+  },
+  "Doña Francisca": {
+   "parcels": 1,
+   "area_ha": 1.27,
+   "crops": {
+    "Rice": {
+     "parcels": 1,
+     "area_ha": 1.27
+    }
+   },
+   "tenure": {
+    "Others": 1
+   }
+  },
+  "Ibayo": {
+   "parcels": 5,
+   "area_ha": 5.11,
+   "crops": {
+    "Rice": {
+     "parcels": 5,
+     "area_ha": 5.11
+    }
+   },
+   "tenure": {
+    "Tenant": 5
+   }
+  },
+  "San Jose": {
+   "parcels": 1,
+   "area_ha": 1.37,
+   "crops": {
+    "Rice": {
+     "parcels": 1,
+     "area_ha": 1.37
+    }
+   },
+   "tenure": {
+    "Registered owner": 1
+   }
+  },
+  "Tanato": {
+   "parcels": 148,
+   "area_ha": 155.0,
+   "crops": {
+    "Coconut": {
+     "parcels": 23,
+     "area_ha": 39.62
+    },
+    "Rice": {
+     "parcels": 45,
+     "area_ha": 28.32
+    },
+    "Corn": {
+     "parcels": 33,
+     "area_ha": 38.0
+    },
+    "Camote": {
+     "parcels": 35,
+     "area_ha": 35.65
+    },
+    "Banana": {
+     "parcels": 9,
+     "area_ha": 11.67
+    },
+    "Mango": {
+     "parcels": 1,
+     "area_ha": 0.32
+    },
+    "Eggplant": {
+     "parcels": 1,
+     "area_ha": 0.27
+    },
+    "String beans": {
+     "parcels": 1,
+     "area_ha": 1.16
+    }
+   },
+   "tenure": {
+    "Others": 49,
+    "Registered owner": 17,
+    "Tenant": 82
+   }
+  },
+  "Tenejero": {
+   "parcels": 7,
+   "area_ha": 8.27,
+   "crops": {
+    "Rice": {
+     "parcels": 7,
+     "area_ha": 8.27
+    }
+   },
+   "tenure": {
+    "Tenant": 6,
+    "Others": 1
+   }
+  },
+  "Tuyo": {
+   "parcels": 113,
+   "area_ha": 166.62,
+   "crops": {
+    "Rice": {
+     "parcels": 110,
+     "area_ha": 165.29
+    },
+    "Long chili": {
+     "parcels": 1,
+     "area_ha": 0.19
+    },
+    "Banana": {
+     "parcels": 2,
+     "area_ha": 1.14
+    }
+   },
+   "tenure": {
+    "Tenant": 90,
+    "Registered owner": 17,
+    "Others": 6
+   }
+  }
+ }
+}

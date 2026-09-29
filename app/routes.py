@@ -2141,6 +2141,62 @@ def outlook_report_pdf():
                      as_attachment=True, download_name=report['filename'])
 
 
+@main.route('/farm-map')
+def farm_map_view():
+    """RSBSA farm parcels on a map, plus the cropping calendar built from them.
+
+    Signed-in accounts only (the blueprint's login gate), like every DSS page.
+    The parcel shapes are fetched from farm_map_parcels below, not embedded,
+    so this page stays small.
+    """
+    from app import farm_parcels
+    return render_template('farm_map.html',
+                           ctx=farm_parcels.page_context(),
+                           available=farm_parcels.available())
+
+
+#: The compressed parcel layer, keyed by the file's modification time.
+_PARCELS_GZ = {}
+
+
+@main.route('/farm-map/parcels.geojson')
+def farm_map_parcels():
+    """The anonymised parcel layer, behind login and gzip-compressed.
+
+    It lives in data/gis/ rather than static/ on purpose: static files are
+    served to anyone, and farm locations are for signed-in users only.
+    """
+    import gzip
+    from flask import Response, abort
+    from app import farm_parcels
+    path = farm_parcels.PARCELS_PATH
+    try:
+        mtime = os.path.getmtime(path)
+    except OSError:
+        abort(404)
+    etag = 'parcels-%d' % int(mtime)
+    if request.if_none_match and etag in request.if_none_match:
+        return Response(status=304)
+    with open(path, 'rb') as fh:
+        raw = fh.read()
+    gz = 'gzip' in (request.headers.get('Accept-Encoding') or '')
+    if gz:
+        hit = _PARCELS_GZ.get(path)
+        if not hit or hit[0] != mtime:
+            hit = (mtime, gzip.compress(raw, 6))
+            _PARCELS_GZ[path] = hit
+        body = hit[1]
+    else:
+        body = raw
+    resp = Response(body, mimetype='application/geo+json')
+    if gz:
+        resp.headers['Content-Encoding'] = 'gzip'
+    resp.headers['Vary'] = 'Accept-Encoding'
+    resp.headers['Cache-Control'] = 'private, max-age=3600'
+    resp.set_etag(etag)
+    return resp
+
+
 @main.route('/about')
 def about():
     # "Dataset Period" is a standalone factual claim in the thesis table, so this
