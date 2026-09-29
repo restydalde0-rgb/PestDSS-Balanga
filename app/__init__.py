@@ -112,6 +112,37 @@ def _init_db():
             created_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     """)
+    # Real pest / disease sightings entered from the field observation form
+    # (app/field_observations.py). Deliberately NO farmer name or RSBSA number:
+    # the location is the barangay plus, optionally, a Farm Map parcel number.
+    # The weather columns are optional -- a sighting is kept either way, and
+    # can only become a training record once its month's weather is known.
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS field_observations (
+            id               INTEGER PRIMARY KEY AUTOINCREMENT,
+            created_at       TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            observed_on      TEXT NOT NULL,
+            crop             TEXT NOT NULL,
+            barangay         TEXT NOT NULL,
+            parcel_pid       INTEGER,
+            growth_stage     TEXT NOT NULL,
+            pest             TEXT NOT NULL,
+            severity         TEXT NOT NULL CHECK (severity IN ('Low', 'Moderate', 'High')),
+            count_value      REAL,
+            count_unit       TEXT,
+            area_ha          REAL,
+            temp             REAL,
+            tempmax          REAL,
+            tempmin          REAL,
+            humidity         REAL,
+            rainfall         REAL,
+            action_taken     TEXT,
+            notes            TEXT,
+            observer         TEXT,
+            added_to_dataset_at TIMESTAMP,
+            added_by         TEXT
+        )
+    """)
     conn.execute("""
         CREATE TABLE IF NOT EXISTS audit_log (
             id         INTEGER PRIMARY KEY AUTOINCREMENT,

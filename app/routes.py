@@ -2041,6 +2041,85 @@ def _season_table():
         return []
 
 
+@main.route('/field-observations', methods=['GET', 'POST'])
+def field_observations_view():
+    """Enter real pest / disease sightings; list them; administrators add them
+    to the training data. Open to every signed-in account."""
+    from app import field_observations as fo
+    form_values, error = {}, None
+    if request.method == 'POST':
+        form_values = request.form.to_dict()
+        try:
+            clean = fo.validate(request.form)
+            user = g.get('user')
+            obs_id = fo.save(clean, observer=user['username'] if user else None)
+            log_action('Field Observation Added', target='#%d' % obs_id,
+                       details='%s / %s / %s' % (clean['crop'], clean['barangay'], clean['pest']))
+            flash('Observation saved.', 'success')
+            return redirect(url_for('main.field_observations_view') + '#obsList')
+        except fo.ObservationError as exc:
+            error = str(exc)
+    crop = request.args.get('crop')
+    return render_template('field_observations.html',
+                           options=fo.all_options(), severities=fo.SEVERITIES,
+                           rows=fo.recent(crop), counts=fo.counts(),
+                           crop_filter=crop if crop in fo.CROPS else 'All',
+                           form_values=form_values, error=error,
+                           today=datetime.now().strftime('%Y-%m-%d'))
+
+
+@main.route('/field-observations/<int:obs_id>/weather', methods=['POST'])
+def field_observation_weather(obs_id):
+    """Fill in the weather of a saved sighting the historical data cannot cover."""
+    from app import field_observations as fo
+    try:
+        ok = fo.update_weather(obs_id, request.form)
+    except fo.ObservationError as exc:
+        flash(str(exc), 'warning')
+    else:
+        flash('Weather saved.' if ok else 'That observation can no longer be changed.',
+              'success' if ok else 'warning')
+    return redirect(url_for('main.field_observations_view') + '#obsList')
+
+
+@main.route('/field-observations/<int:obs_id>/add', methods=['POST'])
+def field_observation_add(obs_id):
+    """Administrators: append a sighting to its crop's training data."""
+    from flask import abort
+    from app import field_observations as fo
+    user = g.get('user')
+    if not user or user['role'] != 'admin':
+        abort(403)
+    ok, message = fo.add_to_dataset(obs_id, user['username'])
+    log_action('Field Observation to Dataset', target='#%d' % obs_id,
+               status='Success' if ok else 'Failed', details=message[:900])
+    flash(message, 'success' if ok else 'warning')
+    return redirect(url_for('main.field_observations_view') + '#obsList')
+
+
+@main.route('/field-observations/form/<crop>.pdf')
+def field_observation_form_pdf(crop):
+    """The printable blank form for one crop."""
+    from io import BytesIO
+    from flask import abort
+    from app import field_form_pdf, field_observations as fo
+    crop = crop.capitalize()
+    if crop not in fo.CROPS:
+        abort(404)
+    data = field_form_pdf.render(fo.options(crop))
+    return send_file(BytesIO(data), mimetype='application/pdf', as_attachment=True,
+                     download_name='Field_Observation_Form_%s.pdf' % crop)
+
+
+@main.route('/field-observations.csv')
+def field_observations_csv():
+    from flask import Response
+    from app import field_observations as fo
+    body = fo.to_csv(fo.recent(request.args.get('crop'), limit=100000))
+    return Response(body, mimetype='text/csv', headers={
+        'Content-Disposition': 'attachment; filename=field_observations.csv'})
+
+
 @main.route('/reports')
 def reports_view():
     """Pick a month or year and a language for the localized outlook report.

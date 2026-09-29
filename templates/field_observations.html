@@ -1,0 +1,269 @@
+{% extends "base.html" %}
+{% block title %}Field Observations — Pest DSS Balanga{% endblock %}
+
+{% block content %}
+{% set fv = form_values %}
+{% set is_admin = current_user and current_user.role == 'admin' %}
+<div class="container py-4" style="max-width: 1100px;">
+
+  <div class="d-flex align-items-center gap-2 mb-2">
+    <i class="bi bi-clipboard2-pulse text-success fs-3"></i>
+    <div>
+      <h3 class="fw-bold mb-0" data-i18n="fo-title">Field Observations</h3>
+      <p class="text-muted mb-0 small" data-i18n="fo-subtitle">Record real pest and disease sightings from the field. Real records are what make the models' scores mean something.</p>
+    </div>
+  </div>
+
+  <div class="d-flex flex-wrap gap-2 mb-3 small">
+    <span class="badge rounded-pill text-bg-light border px-3 py-2"><span data-i18n="fo-count-total">Saved</span>: <strong>{{ counts.total }}</strong></span>
+    <span class="badge rounded-pill text-bg-light border px-3 py-2"><span data-i18n="fo-count-added">In training data</span>: <strong>{{ counts.added }}</strong></span>
+    <span class="badge rounded-pill text-bg-light border px-3 py-2"><span data-i18n="fo-count-waiting">Not yet added</span>: <strong>{{ counts.waiting }}</strong></span>
+  </div>
+
+  <!-- Printable blank forms -->
+  <div class="card border-0 shadow-sm mb-3">
+    <div class="card-body d-flex flex-wrap align-items-center gap-2">
+      <div class="me-auto">
+        <div class="fw-semibold"><i class="bi bi-printer me-1"></i><span data-i18n="fo-blank-title">Blank form for the field</span></div>
+        <div class="small text-muted" data-i18n="fo-blank-sub">Print it, fill it in on site, then type it in below. One form per sighting.</div>
+      </div>
+      {% for crop in ['Rice', 'Mango', 'Eggplant'] %}
+      <a class="btn btn-sm btn-outline-success" href="{{ url_for('main.field_observation_form_pdf', crop=crop|lower) }}">
+        <i class="bi bi-file-earmark-pdf me-1"></i>{{ crop }}</a>
+      {% endfor %}
+    </div>
+  </div>
+
+  {% if error %}
+  <div class="alert alert-warning" role="alert"><i class="bi bi-exclamation-triangle me-1"></i>{{ error }}</div>
+  {% endif %}
+
+  <!-- Entry form (same order as the printed form) -->
+  <div class="card border-0 shadow-sm mb-4">
+    <div class="card-header bg-white py-3">
+      <h6 class="mb-0 fw-bold"><i class="bi bi-plus-circle text-success me-2"></i><span data-i18n="fo-new">New observation</span></h6>
+    </div>
+    <div class="card-body">
+      <form method="POST" action="{{ url_for('main.field_observations_view') }}" id="obsForm" class="row g-3">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="col-6 col-md-3">
+          <label class="form-label small fw-semibold" for="obsCrop" data-i18n="fo-crop">Crop</label>
+          <select class="form-select form-select-sm" name="crop" id="obsCrop" required>
+            {% for crop in ['Rice', 'Mango', 'Eggplant'] %}
+            <option value="{{ crop }}" {% if fv.get('crop') == crop %}selected{% endif %}>{{ crop }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-6 col-md-3">
+          <label class="form-label small fw-semibold" for="obsDate" data-i18n="fo-date">1. Date observed</label>
+          <input type="date" class="form-control form-control-sm" name="observed_on" id="obsDate" required
+                 max="{{ today }}" value="{{ fv.get('observed_on', today) }}">
+        </div>
+        <div class="col-6 col-md-3">
+          <label class="form-label small fw-semibold" for="obsBarangay" data-i18n="fo-barangay">2. Barangay</label>
+          <select class="form-select form-select-sm" name="barangay" id="obsBarangay" required>
+            <option value="" data-i18n="fo-choose">Choose…</option>
+            {% for b in options['Rice'].barangays %}
+            <option value="{{ b }}" {% if fv.get('barangay') == b %}selected{% endif %}>{{ b }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-6 col-md-3">
+          <label class="form-label small fw-semibold" for="obsParcel" data-i18n="fo-parcel">3. Farm Map parcel no.</label>
+          <input type="text" inputmode="numeric" class="form-control form-control-sm" name="parcel_pid" id="obsParcel"
+                 placeholder="optional, e.g. 576" value="{{ fv.get('parcel_pid', '') }}">
+        </div>
+        <div class="col-6 col-md-3">
+          <label class="form-label small fw-semibold" for="obsStage" data-i18n="fo-stage">4. Growth stage</label>
+          <select class="form-select form-select-sm" name="growth_stage" id="obsStage" required
+                  data-selected="{{ fv.get('growth_stage', '') }}"></select>
+        </div>
+        <div class="col-6 col-md-4">
+          <label class="form-label small fw-semibold" for="obsPest" data-i18n="fo-pest">5. Pest or disease seen</label>
+          <select class="form-select form-select-sm" name="pest" id="obsPest" required
+                  data-selected="{{ fv.get('pest', '') }}"></select>
+          <div class="form-text" id="obsThreshold"></div>
+        </div>
+        <div class="col-12 col-md-5">
+          <span class="form-label small fw-semibold d-block" data-i18n="fo-severity">6. Severity</span>
+          <div class="btn-group btn-group-sm w-100" role="group" aria-label="Severity">
+            {% for sev, tone in [('Low', 'success'), ('Moderate', 'warning'), ('High', 'danger')] %}
+            <input type="radio" class="btn-check" name="severity" id="sev{{ sev }}" value="{{ sev }}" required
+                   {% if fv.get('severity') == sev %}checked{% endif %}>
+            <label class="btn btn-outline-{{ tone }}" for="sev{{ sev }}" data-i18n-sev="{{ sev }}">{{ sev }}</label>
+            {% endfor %}
+          </div>
+        </div>
+        <div class="col-6 col-md-3">
+          <label class="form-label small fw-semibold" for="obsCount" data-i18n="fo-count">7. Count (optional)</label>
+          <input type="number" step="any" min="0" class="form-control form-control-sm" name="count_value" id="obsCount"
+                 value="{{ fv.get('count_value', '') }}">
+        </div>
+        <div class="col-6 col-md-3">
+          <label class="form-label small fw-semibold" for="obsUnit" data-i18n="fo-unit">per</label>
+          <input type="text" class="form-control form-control-sm" name="count_unit" id="obsUnit"
+                 placeholder="e.g. sq.m, plant" value="{{ fv.get('count_unit', '') }}">
+        </div>
+        <div class="col-6 col-md-3">
+          <label class="form-label small fw-semibold" for="obsArea" data-i18n="fo-area">8. Area affected (ha)</label>
+          <input type="number" step="any" min="0" class="form-control form-control-sm" name="area_ha" id="obsArea"
+                 value="{{ fv.get('area_ha', '') }}">
+        </div>
+
+        <div class="col-12">
+          <div class="border rounded p-2 px-3 bg-light">
+            <div class="small fw-semibold" data-i18n="fo-weather">9. Weather this month (optional)</div>
+            <div class="small text-muted mb-2" data-i18n="fo-weather-help">Leave all blank to use the system's historical monthly weather (available up to 2024). For a newer month, enter readings (e.g. from a PAGASA station) so the sighting can be used for training.</div>
+            <div class="row g-2">
+              {% for f, label in [('temp', 'Avg temp (°C)'), ('tempmax', 'Max temp (°C)'), ('tempmin', 'Min temp (°C)'),
+                                   ('humidity', 'Humidity (%)'), ('rainfall', 'Rainfall, month total (mm)')] %}
+              <div class="col-6 col-md">
+                <label class="form-label small mb-0" for="obs_{{ f }}">{{ label }}</label>
+                <input type="number" step="any" class="form-control form-control-sm" name="{{ f }}" id="obs_{{ f }}"
+                       value="{{ fv.get(f, '') }}">
+              </div>
+              {% endfor %}
+            </div>
+          </div>
+        </div>
+
+        <div class="col-md-6">
+          <label class="form-label small fw-semibold" for="obsAction" data-i18n="fo-action">10. Action taken</label>
+          <textarea class="form-control form-control-sm" name="action_taken" id="obsAction" rows="2" maxlength="500">{{ fv.get('action_taken', '') }}</textarea>
+        </div>
+        <div class="col-md-6">
+          <label class="form-label small fw-semibold" for="obsNotes" data-i18n="fo-notes">11. Notes</label>
+          <textarea class="form-control form-control-sm" name="notes" id="obsNotes" rows="2" maxlength="500">{{ fv.get('notes', '') }}</textarea>
+        </div>
+        <div class="col-12 d-flex flex-wrap align-items-center gap-2">
+          <button type="submit" class="btn btn-success px-4"><i class="bi bi-save me-1"></i><span data-i18n="fo-save">Save observation</span></button>
+          <span class="small text-muted"><i class="bi bi-shield-lock me-1"></i><span data-i18n="fo-privacy">No farmer names or RSBSA numbers are collected. "Observed by" is your account.</span></span>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Saved observations -->
+  <div class="card border-0 shadow-sm" id="obsList">
+    <div class="card-header bg-white py-3 d-flex flex-wrap align-items-center gap-2">
+      <h6 class="mb-0 fw-bold me-auto"><i class="bi bi-list-check text-success me-2"></i><span data-i18n="fo-list">Saved observations</span></h6>
+      <div class="btn-group btn-group-sm" role="group" aria-label="Crop">
+        {% for c in ['All', 'Rice', 'Mango', 'Eggplant'] %}
+        <a class="btn btn-outline-secondary {% if crop_filter == c %}active{% endif %}"
+           href="{{ url_for('main.field_observations_view', crop=None if c == 'All' else c) }}#obsList">{{ c }}</a>
+        {% endfor %}
+      </div>
+      <a class="btn btn-sm btn-outline-success" href="{{ url_for('main.field_observations_csv', crop=None if crop_filter == 'All' else crop_filter) }}">
+        <i class="bi bi-filetype-csv me-1"></i>CSV</a>
+    </div>
+    <div class="card-body p-0">
+      {% if rows %}
+      <div class="table-responsive">
+        <table class="table table-sm align-middle mb-0 small">
+          <thead class="table-light"><tr>
+            <th class="ps-3" data-i18n="fo-col-date">Date</th><th data-i18n="fo-crop">Crop</th>
+            <th data-i18n="fo-col-barangay">Barangay</th><th data-i18n="fo-col-pest">Pest / disease</th>
+            <th data-i18n="fo-col-severity">Severity</th><th data-i18n="fo-col-weather">Weather</th>
+            <th data-i18n="fo-col-status">Training data</th>
+          </tr></thead>
+          <tbody>
+            {% for o in rows %}
+            <tr data-obs="{{ o.id }}">
+              <td class="ps-3">{{ o.observed_on }}</td>
+              <td>{{ o.crop }}</td>
+              <td>{{ o.barangay }}{% if o.parcel_pid %} <span class="text-muted">· #{{ o.parcel_pid }}</span>{% endif %}</td>
+              <td>{{ o.pest }} <span class="text-muted">({{ o.growth_stage }})</span>
+                {% if o.count_value is not none %}<div class="text-muted">{{ '%g'|format(o.count_value) }} per {{ o.count_unit or '—' }}</div>{% endif %}</td>
+              <td><span class="badge {{ {'Low': 'bg-success', 'Moderate': 'bg-warning text-dark', 'High': 'bg-danger'}[o.severity] }}" data-i18n-sev="{{ o.severity }}">{{ o.severity }}</span></td>
+              <td>
+                {% if o.weather_source == 'entered' %}<span class="text-success" data-i18n="fo-w-entered">Entered</span>
+                {% elif o.weather_source == 'historical' %}<span class="text-success" data-i18n="fo-w-historical">Historical</span>
+                {% elif o.added_to_dataset_at %}—
+                {% else %}
+                <span class="text-danger" data-i18n="fo-w-missing">Missing</span>
+                <button class="btn btn-link btn-sm p-0 ms-1" type="button" data-bs-toggle="collapse"
+                        data-bs-target="#w{{ o.id }}" aria-expanded="false" data-i18n="fo-w-add">Add weather</button>
+                {% endif %}
+              </td>
+              <td>
+                {% if o.added_to_dataset_at %}
+                <span class="text-success"><i class="bi bi-check-circle me-1"></i><span data-i18n="fo-added">Added</span></span>
+                {% elif is_admin %}
+                <form method="POST" action="{{ url_for('main.field_observation_add', obs_id=o.id) }}" class="d-inline">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <button class="btn btn-sm btn-outline-success py-0" {% if not o.weather_source %}disabled title="Add its weather first"{% endif %}>
+                    <i class="bi bi-database-add me-1"></i><span data-i18n="fo-add">Add to training data</span></button>
+                </form>
+                {% else %}
+                <span class="text-muted" data-i18n="fo-not-yet">Not yet</span>
+                {% endif %}
+              </td>
+            </tr>
+            {% if not o.weather_source and not o.added_to_dataset_at %}
+            <tr class="collapse" id="w{{ o.id }}"><td colspan="7" class="bg-light">
+              <form method="POST" action="{{ url_for('main.field_observation_weather', obs_id=o.id) }}" class="row g-2 align-items-end px-2 py-1">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                {% for f, label in [('temp', 'Avg °C'), ('tempmax', 'Max °C'), ('tempmin', 'Min °C'), ('humidity', 'Humidity %'), ('rainfall', 'Rain mm (month)')] %}
+                <div class="col-6 col-md"><label class="form-label small mb-0">{{ label }}</label>
+                  <input type="number" step="any" class="form-control form-control-sm" name="{{ f }}" required></div>
+                {% endfor %}
+                <div class="col-auto"><button class="btn btn-sm btn-success" data-i18n="fo-w-save">Save weather</button></div>
+              </form>
+            </td></tr>
+            {% endif %}
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <div class="text-center text-muted py-5 small" data-i18n="fo-empty">No observations saved yet.</div>
+      {% endif %}
+    </div>
+    {% if is_admin %}
+    <div class="card-footer bg-white small text-muted">
+      <i class="bi bi-info-circle me-1"></i><span data-i18n="fo-admin-note">"Add to training data" appends the sighting to that crop's dataset as a real field record. Then use "Retrain now" on the crop's card in Dataset Management.</span>
+    </div>
+    {% endif %}
+  </div>
+</div>
+
+<script type="application/json" id="obsOptions">{{ options | tojson }}</script>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  var OPTS = JSON.parse(document.getElementById('obsOptions').textContent);
+  var crop = document.getElementById('obsCrop');
+  var stage = document.getElementById('obsStage');
+  var pest = document.getElementById('obsPest');
+  var thr = document.getElementById('obsThreshold');
+
+  function fill(sel, values) {
+    var keep = sel.getAttribute('data-selected') || sel.value;
+    sel.innerHTML = '';
+    var blank = document.createElement('option');
+    blank.value = ''; blank.textContent = 'Choose…'; sel.appendChild(blank);
+    values.forEach(function (v) {
+      var o = document.createElement('option'); o.value = v; o.textContent = v;
+      if (v === keep) o.selected = true;
+      sel.appendChild(o);
+    });
+    sel.removeAttribute('data-selected');
+  }
+  function showThreshold() {
+    var t = (OPTS[crop.value] || {}).thresholds || {};
+    thr.textContent = t[pest.value] ? 'Agriculture Office action threshold: ' + t[pest.value] : '';
+  }
+  function sync() {
+    var o = OPTS[crop.value] || { stages: [], pests: [] };
+    fill(stage, o.stages);
+    fill(pest, o.pests);
+    showThreshold();
+  }
+  crop.addEventListener('change', function () { stage.value = ''; pest.value = ''; sync(); });
+  pest.addEventListener('change', showThreshold);
+  sync();
+})();
+</script>
+{% endblock %}
