@@ -126,6 +126,22 @@
 
         <div class="fm-legend d-flex flex-wrap gap-3 mt-2" id="fmLegend"></div>
 
+        {#- Flood hazard overlays (DENR / Project NOAH, clipped to Balanga).
+            Moved here from Trends & Forecast with the old barangay map.
+            Context only: never used by any prediction model. -#}
+        <div class="d-flex flex-wrap align-items-center gap-3 small mt-2" id="fmFloods">
+          <span class="fw-semibold"><i class="bi bi-water text-primary me-1"></i><span data-i18n="fm-flood-label">Flood hazard:</span></span>
+          <div class="form-check form-check-inline m-0"><input class="form-check-input" type="checkbox" id="fmFlood5" data-years="5">
+            <label class="form-check-label" for="fmFlood5" data-i18n="fm-flood-5">5-year</label></div>
+          <div class="form-check form-check-inline m-0"><input class="form-check-input" type="checkbox" id="fmFlood25" data-years="25">
+            <label class="form-check-label" for="fmFlood25" data-i18n="fm-flood-25">25-year</label></div>
+          <div class="form-check form-check-inline m-0"><input class="form-check-input" type="checkbox" id="fmFlood100" data-years="100">
+            <label class="form-check-label" for="fmFlood100" data-i18n="fm-flood-100">100-year</label></div>
+        </div>
+        <div class="small text-muted mt-1 d-none" id="fmFloodNote">
+          <i class="bi bi-info-circle me-1"></i><span data-i18n="fm-flood-note">Areas that flood in a 5-, 25- or 100-year rain (DENR / Project NOAH). Where a high-risk barangay overlaps a flood zone, monitor more often. Flood data is context only and is never used by the prediction models.</span>
+        </div>
+
         <p class="graph-help small text-muted mb-0 mt-2">
           <i class="bi bi-shield-lock me-1"></i><span data-i18n="fm-privacy">Parcels come from the RSBSA survey of the City Agriculture Office (Aug 2025 – Jan 2026). Farmers' and landowners' names and RSBSA numbers are removed; the map shows only crop, area and planting months. Click a parcel for details.</span>
           <span data-i18n="fm-boundary-note">Barangay lines are approximate: some parcels registered in a barangay lie just outside its drawn line, mostly along the city's southern edge.</span>
@@ -193,7 +209,10 @@
   <script type="application/json" id="farmUrls">{{ {
     'parcels': url_for('main.farm_map_parcels'),
     'barangays': url_for('static', filename='gis/balanga_barangays.geojson'),
-    'city': url_for('static', filename='gis/balanga_city.geojson')
+    'city': url_for('static', filename='gis/balanga_city.geojson'),
+    'flood5': url_for('static', filename='gis/flood_5yr.geojson'),
+    'flood25': url_for('static', filename='gis/flood_25yr.geojson'),
+    'flood100': url_for('static', filename='gis/flood_100yr.geojson')
   } | tojson }}</script>
   {% endif %}
 </div>

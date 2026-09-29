@@ -354,6 +354,13 @@ class TestPages:
         assert 'Cupang Proper' in body                       # barangay table
         assert not RSBSA_REF.search(body)
 
+    def test_flood_overlays_moved_here(self, staff_client):
+        body = staff_client.get('/farm-map').get_data(as_text=True)
+        for years in (5, 25, 100):
+            assert 'id="fmFlood%d" data-years="%d"' % (years, years) in body
+            assert '/static/gis/flood_%dyr.geojson' % years in body
+        assert 'id="fmFloodNote"' in body
+
     def test_page_without_the_layer_says_so(self, staff_client, tmp_path, monkeypatch):
         monkeypatch.setattr(fp, 'PARCELS_PATH', str(tmp_path / 'none.geojson'))
         monkeypatch.setattr(fp, 'SUMMARY_PATH', str(tmp_path / 'none.json'))

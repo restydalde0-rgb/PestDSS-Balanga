@@ -237,11 +237,6 @@
   .cat-gis           { background:#e0f6fb; color:#0a7d92; border:1px solid #c2ecf3; }
   .cat-dss           { background:#f3e8ff; color:#6b21a8; border:1px solid #e7d3ff; }
 
-  #gisMap            { height:460px; border-radius:.7rem; z-index:0; }
-  .map-legend-dot    { width:.85rem; height:.85rem; border-radius:3px; display:inline-block; flex:0 0 auto; }
-  .bgy-panel         { background:#f8f9fb; border:1px solid #e6e9ec; border-radius:.7rem; min-height:120px; }
-  .flood-note        { background:#e7f5ff; border:1px solid #b9defa; border-left:4px solid #1971c2;
-                       border-radius:.55rem; font-size:.84rem; color:#0b4a78; }
 
   .insight-tile      { background:#fff; border:1px solid #e6e9ec; border-radius:.6rem; padding:.7rem .85rem; height:100%; }
   .insight-tile .it-l{ font-size:.7rem; text-transform:uppercase; letter-spacing:.04em; color:#7a858f; }
@@ -376,7 +371,7 @@
        INTERACTIVE DECISION-SUPPORT LAYER (client-side; recomputes from filtered
        records). Everything below this banner down to "EXECUTIVE SUMMARY" is the
        new interactive dashboard. Charts are HISTORICAL observations; the ML
-       Outlook calls the existing trained models (read-only); the map is GIS.
+       Outlook calls the existing trained models (read-only).
        ══════════════════════════════════════════════════════════════════════════ -->
 
   <!-- ── STEP 1: Global filter panel ──────────────────────────────────────── -->
@@ -397,8 +392,6 @@
         <select id="f-otype" class="form-select form-select-sm"></select></div>
       <div class="col-6 col-md-4 col-lg-2"><label class="form-label" for="f-pest">Specific Outbreak</label>
         <select id="f-pest" class="form-select form-select-sm"></select></div>
-      <div class="col-6 col-md-4 col-lg-2"><label class="form-label" for="f-barangay">Barangay</label>
-        <select id="f-barangay" class="form-select form-select-sm"></select></div>
       <div class="col-6 col-md-4 col-lg-2"><label class="form-label" for="f-month">Month
           <i class="bi bi-info-circle text-muted" title="Season is derived automatically from the month (Jun–Nov = Wet, Dec–May = Dry)."></i></label>
         <select id="f-month" class="form-select form-select-sm"></select></div>
@@ -413,9 +406,9 @@
       <button id="btn-export-xls" class="btn btn-outline-success btn-sm"><i class="bi bi-file-earmark-excel me-1"></i>Export Excel</button>
     </div>
     <div class="small text-muted mt-2"><i class="bi bi-info-circle me-1"></i>Lists follow a central
-      <strong>Crop → Type → Specific</strong> taxonomy (invalid combos never appear). The <strong>Barangay</strong>
-      filter drives the GIS map / prediction history only — pest and disease records aren't geo-tagged per barangay, so charts
-      aren't split by barangay (nothing fabricated).
+      <strong>Crop → Type → Specific</strong> taxonomy (invalid combos never appear). Pest and disease records
+      aren't geo-tagged per barangay, so charts aren't split by barangay (nothing fabricated); barangay views are on the
+      Farm Map.
       {# Computed by routes._crop_year_coverage from the prepared tables. This
          sentence used to be a literal ("Rice 2019-2023") and was wrong for
          weeks after the Rice table was rebuilt; a figure that describes a file
@@ -563,53 +556,15 @@
     </div>
   </div></div>
 
-  <!-- ── STEP 3 & 4: Interactive GIS map (moved below the core charts) ─────── -->
-  <div class="d-flex align-items-center gap-2 mb-1 mt-2 section-head" style="color:#0a7d92">
-    <span class="badge module-badge" style="background:#0a7d92">GIS</span>
-    <h5 class="fw-bold mb-0 text-dark">Barangay Map &amp; Flood Hazard Overlays</h5>
-    <span class="cat-chip cat-gis ms-1"><i class="bi bi-geo-alt me-1"></i>Spatial</span>
-  </div>
-  <div class="section-sub mb-1">Official Balanga barangay boundaries. Polygons are coloured only by <strong>genuine logged prediction history</strong> — barangays with no records stay grey.</div>
-  <div class="module-rule mb-3" style="color:#0a7d92"></div>
-
-  <div class="row g-4 mb-4">
-    <div class="col-12 col-xl-8">
-      <div class="card chart-card shadow-sm h-100"><div class="card-body">
-        <div id="gisMap"></div>
-        <div class="d-flex flex-wrap align-items-center gap-3 mt-3">
-          <div class="d-flex align-items-center gap-2 small">
-            <span class="fw-semibold">Latest risk:</span>
-            <span class="d-inline-flex align-items-center gap-1"><span class="map-legend-dot dot-low"></span>Low</span>
-            <span class="d-inline-flex align-items-center gap-1"><span class="map-legend-dot dot-mod"></span>Moderate</span>
-            <span class="d-inline-flex align-items-center gap-1"><span class="map-legend-dot dot-high"></span>High</span>
-            <span class="d-inline-flex align-items-center gap-1"><span class="map-legend-dot" style="background:#adb5bd"></span>No records</span>
-          </div>
-          <div class="ms-auto d-flex flex-wrap gap-3 small">
-            <span class="fw-semibold"><i class="bi bi-water text-primary me-1"></i>Flood hazard:</span>
-            <div class="form-check form-check-inline m-0"><input class="form-check-input" type="checkbox" id="flood-5yr"><label class="form-check-label" for="flood-5yr">5-year</label></div>
-            <div class="form-check form-check-inline m-0"><input class="form-check-input" type="checkbox" id="flood-25yr"><label class="form-check-label" for="flood-25yr">25-year</label></div>
-            <div class="form-check form-check-inline m-0"><input class="form-check-input" type="checkbox" id="flood-100yr"><label class="form-check-label" for="flood-100yr">100-year</label></div>
-          </div>
-        </div>
-        <div class="flood-note p-2 px-3 mt-2" id="floodNote" style="display:none">
-          <i class="bi bi-exclamation-triangle-fill me-1"></i><strong>Decision support:</strong> where a high pest-risk
-          barangay overlaps a flood-hazard zone, increase field monitoring — flood-prone conditions can add crop stress and
-          complicate access. Flood data is shown as context only and is <strong>never used by the prediction models</strong>.
-        </div>
-        <p class="graph-help mb-0 mt-2"><strong>What this map shows:</strong> the official barangay boundaries of Balanga City.
-          Click any barangay to see its latest recorded prediction. Toggle the flood layers (DENR/Project NOAH hazard maps,
-          clipped to Balanga) to see flood-prone areas. <strong>Key takeaway:</strong> use the map to spot which barangays have
-          recent high-risk predictions and whether they also sit in flood-prone zones.</p>
-      </div></div>
-    </div>
-    <div class="col-12 col-xl-4">
-      <div class="card chart-card shadow-sm h-100"><div class="card-body">
-        <h6 class="chart-title mb-2"><i class="bi bi-pin-map text-danger me-1"></i>Barangay Details</h6>
-        <div class="bgy-panel p-3" id="bgyPanel">
-          <div class="text-muted small"><i class="bi bi-hand-index me-1"></i>Click a barangay on the map, or pick one in the filter, to see its recorded prediction history here.</div>
-        </div>
-      </div></div>
-    </div>
+  <!-- The barangay map that used to sit here moved to the Farm Map page
+       (RSBSA farm parcels, flood zones) and the Predict page's Local impact
+       card. A pointer stays so nobody hunts for it. -->
+  <div class="alert alert-light border d-flex flex-wrap align-items-center gap-2 mb-4 small">
+    <i class="bi bi-map text-success fs-5"></i>
+    <span class="me-auto">Barangay maps now live on the <strong>Farm Map</strong>: every RSBSA farm parcel,
+      flood-hazard zones and saved predictions per barangay.</span>
+    <a class="btn btn-sm btn-outline-success" href="{{ url_for('main.farm_map_view') }}">
+      <i class="bi bi-map me-1"></i>Open Farm Map</a>
   </div>
 
   <!-- ── STEP 8: Compare mode (Month A vs Month B) — collapsed (niche) ─────── -->
@@ -1561,15 +1516,8 @@
 <!-- Central Crop → Outbreak Type → Specific taxonomy (drives the filter cascade). -->
 <script type="application/json" id="taxonomy-data">{{ crop_outbreaks | tojson }}</script>
 <script type="application/json" id="records-data">{{ crop_records | tojson }}</script>
-<script type="application/json" id="barangay-history-data">{{ barangay_history | tojson }}</script>
 <script type="application/json" id="gis-config">
 {{ {
-  "barangays":     gis_barangays,
-  "barangaysUrl":  url_for('static', filename='gis/balanga_barangays.geojson'),
-  "cityUrl":       url_for('static', filename='gis/balanga_city.geojson'),
-  "flood5Url":     url_for('static', filename='gis/flood_5yr.geojson'),
-  "flood25Url":    url_for('static', filename='gis/flood_25yr.geojson'),
-  "flood100Url":   url_for('static', filename='gis/flood_100yr.geojson'),
   "predictApiUrl": url_for('main.api_predict'),
   "cropModulesUrl": url_for('main.api_crop_modules')
 } | tojson }}
@@ -1780,8 +1728,6 @@ if ($('dtDonut') && dtData && dtData.available && dtData.risk_counts) {
 </script>
 
 <!-- Leaflet (interactive GIS map) — loaded only on this page -->
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" />
-<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
 <!-- Interactive Decision-Support engine (filtering, dynamic charts, GIS, ML outlook) -->
 <script src="{{ url_for('static', filename='js/analytics_dashboard.js') }}"></script>
 <script>

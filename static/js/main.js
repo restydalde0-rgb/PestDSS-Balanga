@@ -61,6 +61,11 @@ var TRANSLATIONS = {
     'fm-col-tenure': 'Tenure',
     'fm-col-predictions': 'Saved predictions',
     'fm-cal-help': 'Each cell shows hectares. "Planted" and "Harvested" count the month a crop cycle starts and ends; "In the field" counts every month in between. From the RSBSA planting and harvest months recorded for each parcel. Wet season is June–November; dry season is December–May.',
+    'fm-flood-label': 'Flood hazard:',
+    'fm-flood-5': '5-year',
+    'fm-flood-25': '25-year',
+    'fm-flood-100': '100-year',
+    'fm-flood-note': 'Areas that flood in a 5-, 25- or 100-year rain (DENR / Project NOAH). Where a high-risk barangay overlaps a flood zone, monitor more often. Flood data is context only and is never used by the prediction models.',
     'fm-cal-pest-note': '"Pests usually seen" comes from the model reference data (mostly generated, not field records) — a guide to typical pressure, not a measurement.',
     // ── Reports ─────────────────────────────────────────────────────────────
     'rep-title': 'Reports',
@@ -844,6 +849,11 @@ var TRANSLATIONS = {
     'fm-col-tenure': 'Pagmamay-ari',
     'fm-col-predictions': 'Naitalang prediksyon',
     'fm-cal-help': 'Ektarya ang ipinapakita ng bawat kahon. Ang "Itinanim" at "Inani" ay ang buwan ng simula at katapusan ng tanim; ang "Nasa bukid" ay bawat buwan sa pagitan. Mula sa mga buwan ng pagtatanim at pag-aani na naitala sa RSBSA para sa bawat parsela. Tag-ulan ay Hunyo–Nobyembre; tag-araw ay Disyembre–Mayo.',
+    'fm-flood-label': 'Panganib ng baha:',
+    'fm-flood-5': '5 taon',
+    'fm-flood-25': '25 taon',
+    'fm-flood-100': '100 taon',
+    'fm-flood-note': 'Mga lugar na binabaha sa ulan na minsan sa 5, 25 o 100 taon (DENR / Project NOAH). Kung ang barangay na mataas ang panganib ay sakop ng lugar ng baha, dalasan ang pagsusuri. Konteksto lamang ang datos ng baha at hindi kailanman ginagamit ng mga modelo ng prediksyon.',
     'fm-cal-pest-note': 'Ang "Karaniwang peste" ay mula sa datos na sanggunian ng modelo (kadalasang binuo, hindi tala ng bukid) — gabay sa karaniwang panganib, hindi sukat.',
     // ── Reports ─────────────────────────────────────────────────────────────
     'rep-title': 'Mga Ulat',

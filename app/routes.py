@@ -1131,14 +1131,6 @@ def _crop_risk_summary(barangay_filter='All', crop_filter='All',
     return scores
 
 
-def _norm_bgy(name: str) -> str:
-    """Normalise a barangay name for matching DB values against GeoJSON ADM4_EN
-    (handles 'Puerto'⇄'Pto.', punctuation, spacing, casing)."""
-    s = str(name or '').lower()
-    s = s.replace('puerto', 'pto').replace('pto.', 'pto')
-    return ''.join(ch for ch in s if ch.isalnum())
-
-
 def _load_gis_barangay_names() -> list:
     """Official barangay names from the prepared GeoJSON (single source for the
     map + the Barangay filter). Falls back to the app BARANGAYS list if the
@@ -1163,65 +1155,6 @@ def get_barangays() -> list:
     only if the GeoJSON layer is missing."""
     names = _load_gis_barangay_names()
     return names if names else sorted(BARANGAYS)
-
-
-def _prediction_recommendation(severity: str) -> str:
-    """Plain-language, severity-based action note for the map popup / barangay
-    panel. Decision support only — derived from the logged prediction's risk."""
-    return {
-        'High':     'High risk on record — scout the affected fields now, verify against '
-                    'action thresholds, and coordinate with the Balanga City Agriculture Office.',
-        'Moderate': 'Moderate risk on record — increase scouting to weekly and prepare '
-                    'preventive measures.',
-        'Low':      'Low risk on record — maintain routine weekly monitoring.',
-    }.get(severity, 'Maintain routine field monitoring.')
-
-
-def _barangay_prediction_history() -> dict:
-    """Per-barangay LOGGED prediction history from predictions.db, keyed by the
-    official GeoJSON barangay name so the map can colour/click each polygon.
-
-    These are GENUINE recorded predictions (or empty) — never fabricated outbreak
-    statistics. Barangays with no records are simply omitted, and the UI shows an
-    explicit 'no records' message for them (academic-honesty requirement)."""
-    gis_names = _load_gis_barangay_names()
-    norm_to_gis = {_norm_bgy(n): n for n in gis_names}
-
-    conn = get_db()
-    rows = conn.execute(
-        'SELECT barangay, crop_type, month, predicted_pest, severity, confidence, '
-        'created_at FROM predictions ORDER BY id DESC'
-    ).fetchall()
-    conn.close()
-
-    out = {}
-    for row in rows:
-        gis_name = norm_to_gis.get(_norm_bgy(row['barangay']))
-        if not gis_name:
-            continue  # logged barangay has no matching official polygon
-        try:
-            ts = datetime.fromisoformat(row['created_at']).strftime('%b %d, %Y %H:%M')
-        except Exception:
-            ts = row['created_at'] or ''
-        rec = {
-            'crop':       row['crop_type'],
-            'month':      MONTH_NAMES[int(row['month'])] if row['month'] else '—',
-            'pest':       row['predicted_pest'],
-            'severity':   row['severity'],
-            'confidence': row['confidence'],
-            'created_at': ts,
-        }
-        entry = out.setdefault(gis_name, {'predictions': [], 'count': 0})
-        entry['predictions'].append(rec)
-        entry['count'] += 1
-
-    # First row per barangay is the latest (query is id DESC); attach a derived
-    # latest summary + plain-language recommendation for the popup.
-    for name, entry in out.items():
-        latest = entry['predictions'][0]
-        entry['latest'] = latest
-        entry['recommendation'] = _prediction_recommendation(latest['severity'])
-    return out
 
 
 def _build_outbreak_summary() -> dict:
@@ -1660,14 +1593,11 @@ def analytics_view():
     dt_outlook = _build_dt_outbreak_outlook()
     executive  = _build_executive_summary(data, dt_outlook)
 
-    # ── Interactive layer (client-side filtering / GIS / insights) ────────────
-    # Unified descriptive records across all 3 crops (cached parse), the official
-    # barangay names from the prepared GeoJSON, and the GENUINE per-barangay
-    # prediction history from predictions.db. No model is touched; nothing is
-    # fabricated — barangays without records are simply absent from the history.
+    # ── Interactive layer (client-side filtering / insights) ──────────────────
+    # Unified descriptive records across all 3 crops (cached parse). No model is
+    # touched; nothing is fabricated. (The barangay map and its per-barangay
+    # prediction history moved to the Farm Map page.)
     crop_records      = analytics.build_crop_records()
-    gis_barangays     = _load_gis_barangay_names()
-    barangay_history  = _barangay_prediction_history()
 
     # Which crop observation datasets are still on disk, and what years they
     # actually cover. This page asserts both in prose — "the yearly rhythm seen
@@ -1698,8 +1628,6 @@ def analytics_view():
         sarima_forecast=data.get('sarima_forecast', {}),
         dt_outlook=dt_outlook,
         crop_records=crop_records,
-        gis_barangays=gis_barangays,
-        barangay_history=barangay_history,
         # Central Crop → Outbreak Type → Specific taxonomy (single source for the
         # filter cascade; only model-predictable classes — see pest_taxonomy.py).
         crop_outbreaks=crop_outbreaks(),

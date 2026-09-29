@@ -468,11 +468,12 @@ def test_jump_navigation_targets_exist(admin_client):
 
 
 def test_existing_page_features_are_still_present(admin_client):
-    """CASE 13: charts, GIS map, ML Outlook, exports and filters."""
+    """CASE 13: charts, ML Outlook, exports and filters. (The GIS map moved to
+    the Farm Map page -- see test_trends_page_points_to_the_farm_map.)"""
     html = admin_client.get('/analytics').get_data(as_text=True)
     for element in ('id="dynPestChart"', 'id="dynMonthlyChart"',
                     'id="dynYearlyChart"', 'id="dynWetDryChart"',
-                    'id="dynHeatmap"', 'id="gisMap"', 'id="ml-body"',
+                    'id="dynHeatmap"', 'id="ml-body"',
                     'id="riskChart"', 'id="lrChart"', 'id="sarimaChart"',
                     'id="btn-export-csv"', 'id="btn-export-xls"',
                     'id="btn-apply"', 'id="btn-reset"',
@@ -503,3 +504,13 @@ def test_staff_can_still_read_the_analytics_api(staff_client):
         resp = staff_client.get(path)
         assert resp.status_code == 200
         assert resp.get_json()['status'] == 'success'
+
+
+def test_trends_page_points_to_the_farm_map(admin_client):
+    """The barangay map left Trends & Forecast for the Farm Map (parcels, flood
+    zones). Its filter, data and Leaflet went with it; a link stays."""
+    html = admin_client.get('/analytics').get_data(as_text=True)
+    for gone in ('id="gisMap"', 'id="bgyPanel"', 'id="f-barangay"', 'id="floodNote"',
+                 'barangay-history-data', 'leaflet.js', 'flood5Url'):
+        assert gone not in html, gone
+    assert 'href="/farm-map"' in html

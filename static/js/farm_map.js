@@ -42,6 +42,7 @@
       preds: 'Saved predictions for {crop} in {bgy}', predsLine: '{n} saved, {high} high severity; most often {pest}',
       predsMonth: 'for {month}', predsNone: 'None saved yet.',
       noModel: 'The system has no pest model for this crop.',
+      floodZone: 'In the {y}-year flood zone', floodNone: 'Outside the mapped flood zones',
       other: 'Other crops', legendParcels: '{n} parcels',
       loading: 'Loading parcels…', loaded: 'Showing {shown} of {total} parcels.',
       failed: 'The parcel map could not be loaded. Reload the page to try again.',
@@ -72,6 +73,7 @@
       preds: 'Mga naitalang prediksyon para sa {crop} sa {bgy}', predsLine: '{n} naitala, {high} mataas ang tindi; kadalasang {pest}',
       predsMonth: 'para sa {month}', predsNone: 'Wala pang naitala.',
       noModel: 'Walang modelo ng peste ang sistema para sa pananim na ito.',
+      floodZone: 'Nasa lugar na binabaha minsan sa {y} taon', floodNone: 'Labas sa mga nakamapang lugar ng baha',
       other: 'Ibang pananim', legendParcels: '{n} parsela',
       loading: 'Nilo-load ang mga parsela…', loaded: 'Ipinapakita ang {shown} sa {total} na parsela.',
       failed: 'Hindi ma-load ang mapa ng parsela. I-reload ang pahina para subukang muli.',
@@ -190,6 +192,38 @@
     setTimeout(function () { try { map.invalidateSize(); } catch (e) {} }, 250);
   }
 
+  // ── Flood hazard overlays (lazy: ~1.4 MB, fetched only when switched on) ──
+  var FLOOD_COLORS = { 5: '#1971c2', 25: '#4dabf7', 100: '#a5d8ff' };
+  var floodLayers = {};
+  function syncFloodNote() {
+    var any = Object.keys(floodLayers).some(function (k) { return map && map.hasLayer(floodLayers[k]); });
+    var note = document.getElementById('fmFloodNote');
+    if (note) note.classList.toggle('d-none', !any);
+  }
+  function bindFloods() {
+    document.querySelectorAll('#fmFloods input[data-years]').forEach(function (cb) {
+      var years = cb.getAttribute('data-years'), url = URLS['flood' + years];
+      if (!url) { cb.disabled = true; return; }
+      cb.addEventListener('change', function () {
+        if (!map) return;
+        if (!cb.checked) {
+          if (floodLayers[years]) map.removeLayer(floodLayers[years]);
+          syncFloodNote();
+          return;
+        }
+        if (floodLayers[years]) { floodLayers[years].addTo(map).bringToBack(); syncFloodNote(); return; }
+        cb.disabled = true;
+        fetch(url).then(function (r) { return r.json(); }).then(function (gj) {
+          cb.disabled = false;
+          floodLayers[years] = L.geoJSON(gj, { interactive: false,
+            style: { color: FLOOD_COLORS[years], weight: 1, fillColor: FLOOD_COLORS[years], fillOpacity: 0.3 } });
+          if (cb.checked) floodLayers[years].addTo(map).bringToBack();
+          syncFloodNote();
+        }).catch(function () { cb.disabled = false; cb.checked = false; });
+      });
+    });
+  }
+
   function bgyStyle() {
     var sat = document.getElementById('fmBaseSat') && document.getElementById('fmBaseSat').checked;
     return { color: sat ? '#ffffff' : '#0d2a4d', weight: 1.5, fill: false, dashArray: '4 3', opacity: 0.8 };
@@ -234,6 +268,8 @@
          esc(fmt(t.area, { ha: p.area_ha === null ? '—' : num(p.area_ha, 2) })) + '</div>';
     h += '<div class="fm-muted">' + esc(t.parcel) + ' #' + esc(p.pid) +
          (p.parcel_no ? ' · ' + esc(fmt(t.farmerParcel, { n: p.parcel_no })) : '') + '</div>';
+    h += '<div class="fm-muted"><i class="bi bi-water me-1"></i>' +
+         esc(p.flood_yr ? fmt(t.floodZone, { y: p.flood_yr }) : t.floodNone) + '</div>';
 
     if ((p.cycles || []).length) {
       h += '<ul>';
@@ -456,6 +492,7 @@
     started = true;
     applyQuery();
     initMap();
+    bindFloods();
     renderLegend();
     renderTenure();
     if (firstPill) setCalCrop(firstPill.getAttribute('data-crop'));

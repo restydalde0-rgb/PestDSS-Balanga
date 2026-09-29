@@ -4,8 +4,7 @@
  * recomputes every HISTORICAL chart/insight from the FILTERED records (never
  * fabricates anything). The "Machine Learning Outlook" calls the existing,
  * read-only /api/predict endpoint — it does NOT retrain or modify any model.
- * The GIS map renders official boundary GeoJSON + flood overlays and colours
- * barangays only from GENUINE logged prediction history.
+ * (The barangay map that was here moved to the Farm Map page.)
  */
 (function () {
   'use strict';
@@ -17,7 +16,6 @@
     try { return JSON.parse(el.textContent); } catch (e) { return fallback; }
   }
   var RECORDS  = readJSON('records-data', []);
-  var BGYHIST  = readJSON('barangay-history-data', {});
   var GIS      = readJSON('gis-config', {});
   // Central Crop → Outbreak Type → Specific taxonomy (single source for the cascade).
   var TAXONOMY = readJSON('taxonomy-data', {});
@@ -58,7 +56,6 @@
                  'not operational deployment.';
 
   var SEV_LABEL = ['Low','Moderate','High'];
-  var SEV_COLOR = { Low: '#198754', Moderate: '#ffc107', High: '#dc3545', '—': '#adb5bd' };
   var PALETTE = ['#198754','#0d6efd','#fd7e14','#dc3545','#6610f2','#0dcaf0','#20c997','#6c757d','#d63384'];
   var $ = function (id) { return document.getElementById(id); };
 
@@ -102,7 +99,9 @@
     return {
       crop:     $('f-crop').value,
       otype:    $('f-otype') ? $('f-otype').value : 'All',
-      barangay: $('f-barangay').value,
+      // No Barangay filter here any more (its only job was the barangay map,
+      // now on the Farm Map); 'All' keeps the forecast API call unchanged.
+      barangay: 'All',
       month:    month,
       season:   seasonForMonth(month),
       year:     $('f-year').value,
@@ -137,8 +136,6 @@
   function buildFilterOptions() {
     fillSelect($('f-crop'), uniqueSorted(RECORDS.map(function (r) { return r.crop; }))
       .map(function (c) { return { value: c, label: c }; }), 'All Crops');
-    fillSelect($('f-barangay'), (GIS.barangays || [])
-      .map(function (b) { return { value: b, label: b }; }), 'All Barangays');
     fillSelect($('f-month'), MONTHS.map(function (m, i) { return { value: String(i + 1), label: MONTHS_FULL[i] }; }), 'All Months');
     fillSelect($('f-year'), uniqueSorted(RECORDS.map(function (r) { return r.year; }))
       .map(function (y) { return { value: String(y), label: String(y) }; }), 'All Years');
@@ -567,123 +564,6 @@
     });
     html += '</tbody></table>';
     setHTML('cmp-table', html);
-  }
-
-  // ── GIS map ─────────────────────────────────────────────────────────────────
-  var mapObj = null, floodLayers = {}, bgyLayers = {}, bgyGroup = null;
-  function initMap() {
-    if (!window.L || !$('gisMap')) return;
-    mapObj = L.map('gisMap', { scrollWheelZoom: false }).setView([14.68, 120.53], 12);
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 18, attribution: '&copy; OpenStreetMap contributors'
-    }).addTo(mapObj);
-    setTimeout(function () { try { mapObj.invalidateSize(); } catch (e) {} }, 250);
-
-    // City outline
-    if (GIS.cityUrl) {
-      fetch(GIS.cityUrl).then(function (r) { return r.json(); }).then(function (gj) {
-        L.geoJSON(gj, { style: { color: '#0d2a4d', weight: 2.5, fill: false, dashArray: '4 3' } }).addTo(mapObj);
-      }).catch(function () {});
-    }
-    // Barangay polygons coloured by GENUINE latest prediction (or grey = no record)
-    if (GIS.barangaysUrl) {
-      fetch(GIS.barangaysUrl).then(function (r) { return r.json(); }).then(function (gj) {
-        var layer = L.geoJSON(gj, {
-          style: styleBarangay,
-          onEachFeature: function (feat, lyr) {
-            bgyLayers[feat.properties.name] = lyr;
-            lyr.bindPopup(popupForBarangay(feat.properties.name));
-            lyr.on('click', function () {
-              showBarangayPanel(feat.properties.name);
-              try { mapObj.fitBounds(lyr.getBounds(), { maxZoom: 14 }); } catch (e) {}
-            });
-            lyr.on('mouseover', function () { lyr.setStyle({ weight: 2.5, fillOpacity: .75 }); });
-            lyr.on('mouseout', function () { if (lyr !== window.__selectedBgy) layer.resetStyle(lyr); });
-          }
-        }).addTo(mapObj);
-        bgyGroup = layer;
-        try { mapObj.fitBounds(layer.getBounds(), { padding: [10, 10] }); } catch (e) {}
-        // Honour a barangay already chosen in the filter at first paint.
-        var fb = $('f-barangay') && $('f-barangay').value;
-        if (fb && fb !== 'All') focusBarangay(fb);
-      }).catch(function () {});
-    }
-    // Flood overlays (toggleable) — decision-support context, never fed to a
-    // model. Lazy-loaded on first toggle so the ~1.4 MB of hazard GeoJSON is only
-    // fetched when a farmer actually asks for it (performance).
-    var floods = [['flood5Url', '5yr', '#74c0fc'], ['flood25Url', '25yr', '#4dabf7'], ['flood100Url', '100yr', '#1971c2']];
-    floods.forEach(function (fl) {
-      var url = GIS[fl[0]]; var cb = $('flood-' + fl[1]);
-      if (!url || !cb) return;
-      cb.addEventListener('change', function () {
-        if (cb.checked) {
-          if (floodLayers[fl[1]]) { floodLayers[fl[1]].addTo(mapObj); updateFloodNote(); return; }
-          cb.disabled = true;
-          fetch(url).then(function (r) { return r.json(); }).then(function (gj) {
-            cb.disabled = false;
-            if (!gj.features || !gj.features.length) { cb.checked = false; return; }
-            floodLayers[fl[1]] = L.geoJSON(gj, { style: { color: fl[2], weight: 1, fillColor: fl[2], fillOpacity: .35 } });
-            if (cb.checked) floodLayers[fl[1]].addTo(mapObj);
-            updateFloodNote();
-          }).catch(function () { cb.disabled = false; cb.checked = false; });
-        } else if (floodLayers[fl[1]]) {
-          mapObj.removeLayer(floodLayers[fl[1]]); updateFloodNote();
-        }
-      });
-    });
-  }
-  function styleBarangay(feat) {
-    var h = BGYHIST[feat.properties.name];
-    var sev = h && h.latest ? h.latest.severity : null;
-    return { color: '#495057', weight: 1, fillColor: SEV_COLOR[sev] || SEV_COLOR['—'], fillOpacity: .55 };
-  }
-  function popupForBarangay(name) {
-    var h = BGYHIST[name];
-    if (!h || !h.latest) {
-      return '<strong>' + name + '</strong><br><span class="text-muted small">No prediction records available.</span>';
-    }
-    var L0 = h.latest;
-    return '<strong>' + name + '</strong><br>' +
-      '<span class="small">Latest: <strong>' + L0.crop + ' · ' + L0.pest + '</strong></span><br>' +
-      '<span class="small">Risk: <strong>' + L0.severity + '</strong> · ' + L0.created_at + '</span><br>' +
-      '<span class="small text-muted">' + h.recommendation + '</span>';
-  }
-  function showBarangayPanel(name) {
-    var h = BGYHIST[name];
-    var html = '<div class="fw-bold mb-1"><i class="bi bi-geo-alt-fill text-danger me-1"></i>' + name + '</div>';
-    if (!h || !h.latest) {
-      html += '<div class="alert alert-secondary small mb-0"><i class="bi bi-info-circle me-1"></i>' +
-        'No prediction records available for this barangay yet. ' +
-        '<span class="text-muted">Barangay-level history appears here once predictions are logged for it — no figures are fabricated.</span></div>';
-    } else {
-      var L0 = h.latest;
-      html += '<div class="small mb-2">Latest prediction: <strong>' + L0.crop + ' — ' + L0.pest +
-        '</strong> · <span class="badge bg-' + ({ Low: 'success', Moderate: 'warning text-dark', High: 'danger' }[L0.severity] || 'secondary') + '">' +
-        L0.severity + '</span> <span class="text-muted">(' + L0.created_at + ')</span></div>';
-      html += '<div class="small text-muted mb-2">' + h.recommendation + '</div>';
-      html += '<div class="small fw-semibold mb-1">Recorded predictions (' + h.count + ')</div><div class="table-responsive" style="max-height:180px;overflow:auto"><table class="table table-sm mb-0"><thead><tr><th>When</th><th>Crop</th><th>Pest</th><th>Risk</th></tr></thead><tbody>';
-      h.predictions.slice(0, 12).forEach(function (p) {
-        html += '<tr><td class="small text-muted">' + p.created_at + '</td><td class="small">' + p.crop + '</td><td class="small">' + p.pest + '</td><td class="small">' + p.severity + '</td></tr>';
-      });
-      html += '</tbody></table></div>';
-    }
-    setHTML('bgyPanel', html);
-  }
-  // Highlight + zoom to a barangay chosen in the filter (Step 9).
-  function focusBarangay(name) {
-    var lyr = bgyLayers[name];
-    if (!lyr || !mapObj) return;
-    if (window.__selectedBgy && bgyGroup) bgyGroup.resetStyle(window.__selectedBgy);
-    lyr.setStyle({ weight: 3, color: '#0a2540', fillOpacity: .8 });
-    if (lyr.bringToFront) lyr.bringToFront();
-    window.__selectedBgy = lyr;
-    try { mapObj.fitBounds(lyr.getBounds(), { maxZoom: 14, padding: [20, 20] }); } catch (e) {}
-    lyr.openPopup();
-  }
-  function updateFloodNote() {
-    var any = Object.keys(floodLayers).some(function (k) { return mapObj.hasLayer(floodLayers[k]); });
-    var note = $('floodNote');
-    if (note) note.style.display = any ? '' : 'none';
   }
 
   // ── Per-crop ML Risk Outlook + Forecast modules (read-only API) ─────────────
@@ -1792,13 +1672,10 @@
     renderCompare(f);
     runMLOutlook(f);
     maybeFetchCropModules(f);
-    // Barangay note: if a barangay is chosen, focus the map + panel on it.
-    if (f.barangay !== 'All') { showBarangayPanel(f.barangay); focusBarangay(f.barangay); }
-    else if (window.__selectedBgy && bgyGroup) { bgyGroup.resetStyle(window.__selectedBgy); window.__selectedBgy = null; }
   }
 
   function resetFilters() {
-    ['f-crop', 'f-otype', 'f-barangay', 'f-month', 'f-year', 'f-pest'].forEach(function (id) {
+    ['f-crop', 'f-otype', 'f-month', 'f-year', 'f-pest'].forEach(function (id) {
       var el = $(id); if (el) el.value = 'All';
     });
     rebuildOutbreakCascade(true);
@@ -1848,7 +1725,7 @@
     // Crop drives the whole cascade; Outbreak Type drives the Specific list.
     $('f-crop').addEventListener('change', function () { rebuildOutbreakCascade(true); render(); });
     if ($('f-otype')) $('f-otype').addEventListener('change', function () { rebuildOutbreakCascade(false); render(); });
-    ['f-barangay', 'f-month', 'f-year', 'f-pest'].forEach(function (id) {
+    ['f-month', 'f-year', 'f-pest'].forEach(function (id) {
       $(id).addEventListener('change', render);
     });
     $('cmp-a').addEventListener('change', function () { renderCompare(currentFilters()); });
@@ -1872,7 +1749,6 @@
       });
     }
 
-    initMap();
     render();
   });
 })();
