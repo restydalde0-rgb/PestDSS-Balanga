@@ -182,7 +182,7 @@
         }
       }).addTo(map);
       try { map.fitBounds(parcelLayer.getBounds(), { padding: [12, 12] }); } catch (e) {}
-      refresh();
+      if ($bgy.value) zoomToBarangay($bgy.value); else refresh();
     }).catch(function () {
       status.textContent = T().failed;
       status.classList.add('text-danger');
@@ -438,10 +438,23 @@
   }
   document.addEventListener('pestdss:language', renderAll);
 
+  // "Open in Farm Map" from the Predict page passes the prediction's
+  // barangay, crop and month; preselect them (only values the lists offer).
+  function applyQuery() {
+    var q = new URLSearchParams(location.search);
+    function pick(sel, value) {
+      if (value && [].some.call(sel.options, function (o) { return o.value === value; })) sel.value = value;
+    }
+    pick($bgy, q.get('barangay'));
+    pick($crop, q.get('crop'));
+    pick($month, q.get('month'));
+  }
+
   var started = false;
   function start() {
     if (started) return;
     started = true;
+    applyQuery();
     initMap();
     renderLegend();
     renderTenure();

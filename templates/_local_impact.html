@@ -1,0 +1,33 @@
+{#- Local Impact card on the Predict page (app/local_impact.py).
+    The numbers and sentences are drawn by static/js/predict_map.js from the
+    JSON below, in the language the site is shown in. The card shows where
+    the prediction applies and what is exposed; it never estimates damage. -#}
+{% set li = result.local_impact %}
+{% if li %}
+<div class="card border-0 shadow-sm mb-3" id="localImpact">
+  <div class="card-header bg-white border-bottom py-3 d-flex align-items-center justify-content-between flex-wrap gap-2">
+    <h6 class="fw-bold mb-0">
+      <i class="bi bi-geo-alt-fill text-success me-2"></i><span data-i18n="li-title">Local impact</span>
+      — {{ li.barangay }}
+    </h6>
+    <a class="btn btn-sm btn-outline-success" id="liFarmLink"
+       href="{{ url_for('main.farm_map_view', barangay=li.barangay, crop=li.crop, month=li.month) }}">
+      <i class="bi bi-map me-1"></i><span data-i18n="li-open-farm-map">Open in Farm Map</span>
+    </a>
+  </div>
+  <div class="card-body p-3">
+    <div id="liMap" class="li-map mb-2" role="region" aria-label="Map of {{ li.barangay }}"></div>
+    <div id="liLegend" class="li-legend small mb-3"></div>
+    <div id="liBody" aria-live="polite"></div>
+    <p class="text-muted small mb-0 mt-2 d-flex gap-2 align-items-start">
+      <i class="bi bi-info-circle flex-shrink-0 mt-1"></i>
+      <span data-i18n="li-note">Shows where this prediction applies and what is exposed, from the RSBSA farm parcels (registered farmers only), the Agriculture Office's records and the DENR / Project NOAH flood maps. It is not an estimate of damage: the prediction covers the whole barangay.</span>
+    </p>
+  </div>
+</div>
+<script type="application/json" id="liData">{{ li | tojson }}</script>
+<script type="application/json" id="liUrls">{{ {
+  'parcels': url_for('main.farm_map_parcels'),
+  'barangays': url_for('static', filename='gis/balanga_barangays.geojson')
+} | tojson }}</script>
+{% endif %}

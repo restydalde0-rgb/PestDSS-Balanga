@@ -402,6 +402,9 @@
             </div>
           </div>
 
+          <!-- ══ LOCAL IMPACT: the barangay's farms on a map ══ -->
+          {% include '_local_impact.html' %}
+
           <!-- ══ PREDICTION DETAILS (transparency) ══
                How this result was produced: the algorithm is read from the model
                artifact that actually answered, the version from the model registry,
@@ -845,6 +848,27 @@
 {% endblock %}
 
 {% block scripts %}
+{% if result and result.local_impact %}
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" />
+<style>
+  .li-map { height: 340px; border-radius: .6rem; z-index: 0; background: #eef2ef; }
+  .li-legend { display: flex; flex-wrap: wrap; gap: .35rem 1rem; color: #1d2723; }
+  .li-legend > span { display: inline-flex; align-items: center; gap: .35rem; }
+  .li-swatch { width: .9rem; height: .9rem; border-radius: 3px; display: inline-block; border: 1px solid rgba(0,0,0,.35); }
+  .li-pin { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px;
+            border-radius: 50%; background: #fff; color: #1d2723; border: 2px solid #1d2723;
+            font: 700 12px/1 system-ui, sans-serif; box-shadow: 0 1px 3px rgba(0,0,0,.35); }
+  .li-pin-legend { width: 18px; height: 18px; font-size: 10px; }
+  .li-tile { background: #f4f7f5; border-radius: .6rem; padding: .6rem .75rem; }
+  .li-tile-head { font-size: .72rem; text-transform: uppercase; letter-spacing: .03em; color: #5f6b66; font-weight: 600; }
+  .li-tile-big { font-size: 1.25rem; font-weight: 700; color: #1d2723; line-height: 1.2; margin: .1rem 0; }
+  .li-tile-sub { font-size: .78rem; color: #3f4a45; }
+  .li-inspect li { cursor: pointer; }
+  .li-inspect li:hover, .li-inspect li:focus { text-decoration: underline; }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="{{ url_for('static', filename='js/predict_map.js') }}"></script>
+{% endif %}
 <script>
 // Set probability-bar widths from their data-pct attribute (keeps Jinja out of
 // inline style attributes per the project convention).

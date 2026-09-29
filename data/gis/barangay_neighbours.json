@@ -1,0 +1,172 @@
+{
+ "Bagong Silang": [
+  "Camacho",
+  "Cataning",
+  "Dangcol (Bernabe)",
+  "Munting Batangas (Cadre)",
+  "Tenejero"
+ ],
+ "Bagumbayan": [
+  "Poblacion",
+  "Talisay"
+ ],
+ "Cabog-Cabog": [
+  "Cupang Proper",
+  "Tanato"
+ ],
+ "Camacho": [
+  "Bagong Silang",
+  "Munting Batangas (Cadre)",
+  "Tenejero",
+  "Tuyo"
+ ],
+ "Cataning": [
+  "Bagong Silang",
+  "Central",
+  "Cupang North",
+  "Cupang Proper",
+  "Cupang West",
+  "Dangcol (Bernabe)",
+  "Poblacion",
+  "San Jose",
+  "Tenejero"
+ ],
+ "Central": [
+  "Cataning",
+  "Cupang Proper",
+  "Cupang West"
+ ],
+ "Cupang North": [
+  "Cataning",
+  "Cupang Proper",
+  "Cupang West",
+  "Poblacion"
+ ],
+ "Cupang Proper": [
+  "Cabog-Cabog",
+  "Cataning",
+  "Central",
+  "Cupang North",
+  "Cupang West",
+  "Dangcol (Bernabe)",
+  "Tanato"
+ ],
+ "Cupang West": [
+  "Cataning",
+  "Central",
+  "Cupang North",
+  "Cupang Proper"
+ ],
+ "Dangcol (Bernabe)": [
+  "Bagong Silang",
+  "Cataning",
+  "Cupang Proper",
+  "Munting Batangas (Cadre)",
+  "Tanato",
+  "Tuyo"
+ ],
+ "Doña Francisca": [
+  "Ibayo",
+  "Malabia",
+  "Poblacion",
+  "Sibacan",
+  "Talisay",
+  "Tuyo"
+ ],
+ "Ibayo": [
+  "Doña Francisca",
+  "Malabia",
+  "Poblacion",
+  "San Jose",
+  "Tenejero",
+  "Tuyo"
+ ],
+ "Lote": [
+  "Pto. Rivas Itaas",
+  "Sibacan",
+  "Talisay"
+ ],
+ "Malabia": [
+  "Doña Francisca",
+  "Ibayo",
+  "Poblacion"
+ ],
+ "Munting Batangas (Cadre)": [
+  "Bagong Silang",
+  "Camacho",
+  "Dangcol (Bernabe)",
+  "Tenejero",
+  "Tuyo"
+ ],
+ "Poblacion": [
+  "Bagumbayan",
+  "Cataning",
+  "Cupang North",
+  "Doña Francisca",
+  "Ibayo",
+  "Malabia",
+  "San Jose",
+  "Talisay"
+ ],
+ "Pto. Rivas Ibaba": [
+  "Pto. Rivas Itaas",
+  "Tortugas",
+  "Tuyo"
+ ],
+ "Pto. Rivas Itaas": [
+  "Lote",
+  "Pto. Rivas Ibaba",
+  "Sibacan",
+  "Tortugas",
+  "Tuyo"
+ ],
+ "San Jose": [
+  "Cataning",
+  "Ibayo",
+  "Poblacion",
+  "Tenejero"
+ ],
+ "Sibacan": [
+  "Doña Francisca",
+  "Lote",
+  "Pto. Rivas Itaas",
+  "Talisay",
+  "Tuyo"
+ ],
+ "Talisay": [
+  "Bagumbayan",
+  "Doña Francisca",
+  "Lote",
+  "Poblacion",
+  "Sibacan"
+ ],
+ "Tanato": [
+  "Cabog-Cabog",
+  "Cupang Proper",
+  "Dangcol (Bernabe)"
+ ],
+ "Tenejero": [
+  "Bagong Silang",
+  "Camacho",
+  "Cataning",
+  "Ibayo",
+  "Munting Batangas (Cadre)",
+  "San Jose",
+  "Tuyo"
+ ],
+ "Tortugas": [
+  "Pto. Rivas Ibaba",
+  "Pto. Rivas Itaas"
+ ],
+ "Tuyo": [
+  "Camacho",
+  "Dangcol (Bernabe)",
+  "Doña Francisca",
+  "Ibayo",
+  "Munting Batangas (Cadre)",
+  "Pto. Rivas Ibaba",
+  "Pto. Rivas Itaas",
+  "Sibacan",
+  "Tenejero"
+ ]
+}

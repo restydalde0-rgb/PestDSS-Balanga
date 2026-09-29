@@ -1818,6 +1818,18 @@ def predict_view():
             # exists, so it cannot take part in the prediction.
             result['prediction_details'] = model_metadata.build_prediction_details(result)
 
+            # LOCAL IMPACT: what the prediction means for this barangay's farms
+            # (RSBSA parcels, exposure window, official records, neighbours).
+            # Built after the prediction exists, from it -- it cannot change it
+            # -- and never allowed to break the page.
+            try:
+                from app import local_impact
+                result['local_impact'] = local_impact.build(
+                    crop_type, barangay, month,
+                    result.get('predicted_pest'), result.get('severity'))
+            except Exception:                                   # noqa: BLE001
+                result['local_impact'] = None
+
             _save_prediction(
                 crop_type, barangay, month, temp, tempmax, tempmin,
                 humidity, rainfall, growth_stage,

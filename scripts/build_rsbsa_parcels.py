@@ -27,10 +27,15 @@ OUTPUT (committed; the app reads only these)
           parcel_no  1..6 -- the farmer's parcel number (the last part of the
                      RSBSA number); alone it identifies nobody
           cycles     up to three [planting month, harvest month] pairs (1-12)
+          flood_yr   5 / 25 / 100 -- the most frequent flood-hazard extent
+                     (static/gis/flood_*.geojson) the parcel touches, or null
         Tenure (tenant / registered owner / lessee) is deliberately NOT per
         parcel: a parcel's location plus its tenure points at a person.
     data/gis/rsbsa_summary.json
         Per-barangay totals only: parcels, hectares per crop, tenure shares.
+    data/gis/barangay_neighbours.json
+        {barangay: [neighbouring barangays]} from the official boundaries, for
+        the Predict page's "watch the neighbours" panel.
 
 GEOMETRY
     The parcels are GPS tracks, so many rings cross themselves or run the
@@ -55,6 +60,15 @@ OUT_DIR = os.path.join(BASE_DIR, 'data', 'gis')
 PARCELS_OUT = os.path.join(OUT_DIR, 'rsbsa_parcels.geojson')
 SUMMARY_OUT = os.path.join(OUT_DIR, 'rsbsa_summary.json')
 BOUNDARIES = os.path.join(BASE_DIR, 'static', 'gis', 'balanga_barangays.geojson')
+NEIGHBOURS_OUT = os.path.join(OUT_DIR, 'barangay_neighbours.json')
+#: DENR / Project NOAH flood-hazard extents already in the app, most frequent
+#: flood first: a parcel's flood_yr is the SHORTEST return period that
+#: reaches it (5 = floods in a 5-year rain, the most exposed).
+FLOOD_FILES = ((5, os.path.join(BASE_DIR, 'static', 'gis', 'flood_5yr.geojson')),
+               (25, os.path.join(BASE_DIR, 'static', 'gis', 'flood_25yr.geojson')),
+               (100, os.path.join(BASE_DIR, 'static', 'gis', 'flood_100yr.geojson')))
+#: Barangays whose (simplified) boundaries come within ~30 m are neighbours.
+NEIGHBOUR_GAP_DEG = 0.0003
 
 SIMPLIFY_DEG = 0.00002       # ~2 m: invisible at farm-map zoom, 1/3 of the size
 ROUND_DP = 5                 # ~1 m
@@ -62,7 +76,7 @@ ROUND_DP = 5                 # ~1 m
 #: The only properties allowed in the published file. tests/test_farm_map.py
 #: checks the committed file against this list.
 PUBLIC_PROPERTIES = ('pid', 'barangay', 'crop', 'other_crop', 'area_ha',
-                     'parcel_no', 'cycles')
+                     'parcel_no', 'cycles', 'flood_yr')
 
 #: Source column names (the .dbf truncates them to 10 characters).
 COL_BARANGAY = 'FARM LOCAT'
@@ -208,6 +222,34 @@ def _boundaries():
     return [(f['properties']['name'], shape(f['geometry'])) for f in gj['features']]
 
 
+def _floods():
+    """[(return period, geometry)] for the flood layers that exist."""
+    from shapely.geometry import shape
+    out = []
+    for years, path in FLOOD_FILES:
+        if not os.path.isfile(path):
+            continue
+        with open(path, encoding='utf-8') as fh:
+            gj = json.load(fh)
+        for f in gj.get('features') or []:
+            out.append((years, shape(f['geometry'])))
+    return out
+
+
+def flood_level(geom, floods):
+    """The shortest return period whose flood extent the parcel touches."""
+    hits = [years for years, zone in floods if zone.intersects(geom)]
+    return min(hits) if hits else None
+
+
+def neighbours():
+    """{barangay: sorted neighbouring barangays}."""
+    bounds = _boundaries()
+    return {a: sorted(b for b, pb in bounds
+                      if b != a and pa.buffer(NEIGHBOUR_GAP_DEG).intersects(pb))
+            for a, pa in bounds}
+
+
 def build(source=DEFAULT_SOURCE):
     """(features, summary, report) from the private shapefile. Writes nothing."""
     import logging
@@ -220,6 +262,7 @@ def build(source=DEFAULT_SOURCE):
     reader = shapefile.Reader(os.path.splitext(source)[0], encoding='utf-8')
     boundaries = _boundaries()
     official = {name for name, _ in boundaries}
+    floods = _floods()
 
     features, report = [], Counter()
     tenure = defaultdict(Counter)
@@ -267,6 +310,7 @@ def build(source=DEFAULT_SOURCE):
                 'area_ha': area,
                 'parcel_no': parcel_number(rec.get(COL_REF)),
                 'cycles': cycles,
+                'flood_yr': flood_level(geom, floods),
             },
             'geometry': _round_coords(mapping(geom)),
         })
@@ -308,6 +352,8 @@ def write(features, summary):
                   ensure_ascii=False, separators=(',', ':'))
     with open(SUMMARY_OUT, 'w', encoding='utf-8') as fh:
         json.dump(summary, fh, ensure_ascii=False, indent=1)
+    with open(NEIGHBOURS_OUT, 'w', encoding='utf-8') as fh:
+        json.dump(neighbours(), fh, ensure_ascii=False, indent=1)
 
 
 def main(argv):

@@ -26,6 +26,10 @@ var TRANSLATIONS = {
     'nav-history':     'History',
     'nav-about':       'About',
     'nav-reports':     'Reports',
+    // ── Predict: local impact ──────────────────────────────────────────────
+    'li-title': 'Local impact',
+    'li-open-farm-map': 'Open in Farm Map',
+    'li-note': "Shows where this prediction applies and what is exposed, from the RSBSA farm parcels (registered farmers only), the Agriculture Office's records and the DENR / Project NOAH flood maps. It is not an estimate of damage: the prediction covers the whole barangay.",
     // ── Farm Map ────────────────────────────────────────────────────────────
     'nav-farm': 'Farm Map',
     'fm-title': 'Farm Map',
@@ -805,6 +809,10 @@ var TRANSLATIONS = {
     'nav-history':     'Kasaysayan',
     'nav-about':       'Tungkol',
     'nav-reports':     'Mga Ulat',
+    // ── Predict: local impact ──────────────────────────────────────────────
+    'li-title': 'Epekto sa lugar',
+    'li-open-farm-map': 'Buksan sa Mapa ng Bukid',
+    'li-note': 'Ipinapakita kung saan tumutukoy ang prediksyong ito at kung ano ang nanganganib, mula sa mga parsela ng RSBSA (mga rehistradong magsasaka lamang), sa tala ng Tanggapan ng Agrikultura at sa mapa ng baha ng DENR / Project NOAH. Hindi ito tantiya ng pinsala: ang prediksyon ay para sa buong barangay.',
     // ── Farm Map ────────────────────────────────────────────────────────────
     'nav-farm': 'Mapa ng Bukid',
     'fm-title': 'Mapa ng Bukid',
