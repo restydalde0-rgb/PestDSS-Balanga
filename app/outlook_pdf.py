@@ -111,6 +111,10 @@ def _crop_block(c, report, s):
     fc = c['forecast']
     out.append(_p(t['forecast'], s['h3']))
     out.append(_p(fc.get('text', ''), s['body']))
+    if fc.get('seasons'):
+        out += _bullets(fc['seasons']['lines'], s)
+        if fc['seasons'].get('tested'):
+            out.append(_p(fc['seasons']['tested'], s['small']))
     if fc.get('note'):
         out.append(_p(fc['note'], s['small']))
 

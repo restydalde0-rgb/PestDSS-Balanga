@@ -44,7 +44,7 @@ import pandas as pd
 
 # ── Identity ──────────────────────────────────────────────────────────────────
 
-ENGINE_VERSION = '1.0.0'
+ENGINE_VERSION = '1.1.0'
 
 #: Managed forecast tracks. Crop-level only — one track per crop, covering all
 #: recorded pests and diseases for that crop. Pest-specific projections stay
@@ -737,6 +737,75 @@ class LinearTrend(BaseCandidate):
 
 
 @register
+class MonthlyAverage(BaseCandidate):
+    key = 'monthly_average'
+    label = 'Monthly Average (recent 5 years)'
+    family = 'seasonal_mean'
+    complexity = 1
+    supports_intervals = True
+    min_months = MIN_MONTHS
+    YEARS = 5
+    description = (
+        'Forecasts each month as the average of that same calendar month over '
+        'the most recent five years (fewer if the history is shorter). It '
+        'follows the usual yearly pattern without chasing a trend, which suits '
+        'a small, noisy count series. Intervals come from how far past months '
+        'fell from their month average.')
+
+    def fit(self, s):
+        t0 = time.perf_counter()
+        with _capture_warnings() as w:
+            warnings.simplefilter('always')
+            n_all = len(s)
+            if n_all < self.min_months:
+                raise ValueError(f'Monthly Average needs >= {self.min_months} '
+                                 f'months (got {n_all}).')
+            win = s.iloc[-self.YEARS * SEASONAL_PERIOD:]
+            y = np.asarray(win.values, dtype=float)
+            months = np.array([d.month for d in win.index])
+            means, counts = {}, {}
+            for mo in range(1, SEASONAL_PERIOD + 1):
+                vals = y[months == mo]
+                counts[mo] = int(len(vals))
+                means[mo] = float(vals.mean()) if len(vals) else float(y.mean())
+            fitted_vals = np.array([means[mo] for mo in months])
+            resid = y - fitted_vals
+            dof = max(len(y) - SEASONAL_PERIOD, 1)
+            sigma = float(np.sqrt(resid @ resid / dof))
+            msgs = [str(x.message) for x in w]
+        return FitResult(
+            model={'means': means, 'counts': counts, 'sigma': sigma,
+                   'dof': dof, 'resid': resid},
+            fit_seconds=time.perf_counter() - t0, converged=True, warnings=msgs,
+            meta={'r2_insample': _r2(y, fitted_vals),
+                  'residual_sigma': round(sigma, 4),
+                  'window_months': int(len(y)), 'n_train': int(n_all)})
+
+    def predict(self, fitted, horizon, index=None):
+        m = fitted.model
+        mos = [d.month for d in index]
+        point = np.array([m['means'][mo] for mo in mos], dtype=float)
+        # A new month's value = its month mean (estimated from k past years)
+        # plus fresh noise, so se = sigma * sqrt(1 + 1/k).
+        k = np.array([max(m['counts'][mo], 1) for mo in mos], dtype=float)
+        se = m['sigma'] * np.sqrt(1.0 + 1.0 / k)
+        t80, t95 = _t_quantiles(m['dof'])
+        return ForecastResult(
+            index=index, point=point,
+            lo80=point - t80 * se, hi80=point + t80 * se,
+            lo95=point - t95 * se, hi95=point + t95 * se,
+            meta={'r2_insample': fitted.meta.get('r2_insample')})
+
+    def diagnostics(self, fitted, s):
+        d = _residual_diagnostics(fitted.model['resid'], aic=None)
+        d['r2_insample'] = fitted.meta.get('r2_insample')
+        d['specification'] = ('Mean of each calendar month over the last '
+                              f'{fitted.meta.get("window_months")} months')
+        d['differencing'] = 'None (no trend term)'
+        return d
+
+
+@register
 class Sarima(BaseCandidate):
     key = 'sarima'
     label = 'SARIMA (1,1,0)(1,1,0)[12]'
@@ -1077,6 +1146,66 @@ def fold_metrics(actual, fc, train):
     }
 
 
+#: Wet season = June-November, Dry = the other six months -- the rule used by
+#: every page. Seasons are counted inside a calendar year (Dry = Jan-May plus
+#: Dec of that year), the same way the Dashboard and Crop Intelligence count
+#: per season, and the same way the 12-month backtest windows (Jan-Dec) fall.
+WET_MONTHS = (6, 7, 8, 9, 10, 11)
+
+
+def _season_key(ts):
+    ts = pd.Timestamp(ts)
+    return ('Wet' if ts.month in WET_MONTHS else 'Dry', ts.year)
+
+
+def season_totals(index, point, lo80=None, hi80=None, actual=None):
+    """Totals per Wet / Dry season, for seasons whose six months ALL fall in
+    `index` (a half-covered season is left out rather than shown short).
+
+    The point total adds the monthly estimates, each floored at zero (a
+    count). The 80% range treats the months' errors as independent:
+    half-width = sqrt(sum of squared monthly half-widths). Whether that is
+    honest is exactly what the backtest's season coverage checks.
+    """
+    groups = {}
+    for i, ts in enumerate(pd.DatetimeIndex(index)):
+        groups.setdefault(_season_key(ts), []).append(i)
+    p = np.maximum(np.asarray(point, dtype=float), 0.0)
+    out = []
+    for (season, year), idx in sorted(groups.items(),
+                                      key=lambda kv: (kv[0][1], kv[0][0] != 'Dry')):
+        if len(idx) != 6:
+            continue
+        row = {'season': season, 'year': int(year), 'point': float(p[idx].sum())}
+        if lo80 is not None and hi80 is not None:
+            half = (np.asarray(hi80, float)[idx] - np.asarray(lo80, float)[idx]) / 2.0
+            h = float(np.sqrt(np.sum(np.maximum(half, 0.0) ** 2)))
+            row['lo80'] = max(0.0, row['point'] - h)
+            row['hi80'] = row['point'] + h
+        if actual is not None:
+            row['actual'] = float(np.asarray(actual, float)[idx].sum())
+        out.append(row)
+    return out
+
+
+def _season_metrics(rows):
+    """MAE, sMAPE and 80% coverage over backtested season totals."""
+    rows = [r for r in rows if 'actual' in r]
+    if not rows:
+        return {'season_n': 0, 'season_mae': None, 'season_smape': None,
+                'season_coverage80': None, 'season_mean_actual': None}
+    a = np.array([r['actual'] for r in rows])
+    p = np.array([r['point'] for r in rows])
+    ranged = [r for r in rows if 'lo80' in r]
+    cov = (float(np.mean([r['lo80'] <= r['actual'] <= r['hi80'] for r in ranged]))
+           if ranged else None)
+    return {'season_n': int(len(rows)),
+            'season_mae': float(np.mean(np.abs(a - p))),
+            'season_smape': smape(a, p),
+            'season_coverage80': cov,
+            'season_mean_actual': float(np.mean(a))}
+
+
 def _mean_or_none(values):
     vals = [v for v in values if v is not None and np.isfinite(v)]
     return float(np.mean(vals)) if vals else None
@@ -1145,6 +1274,11 @@ def run_backtest(s, design, candidate_keys=None, progress=None):
                         raise ValueError('prediction interval contains NaN or '
                                          'infinite bounds')
                 row.update(fold_metrics(valid.values, fc, train.values))
+                row['seasons'] = [
+                    {k: (round(v, 3) if isinstance(v, float) else v)
+                     for k, v in r.items()}
+                    for r in season_totals(valid.index, point, fc.lo80, fc.hi80,
+                                           actual=valid.values)]
                 row['ok'] = True
                 fit_times.append(fitted.fit_seconds)
                 if not fitted.converged:
@@ -1167,6 +1301,8 @@ def run_backtest(s, design, candidate_keys=None, progress=None):
             'coverage80': _mean_or_none([f['coverage80'] for f in valid_folds]),
             'coverage95': _mean_or_none([f['coverage95'] for f in valid_folds]),
         }
+        agg.update(_season_metrics(
+            [r for f in valid_folds for r in f.get('seasons', [])]))
         seen, uniq = set(), []
         for m in warn_msgs:
             if m not in seen:

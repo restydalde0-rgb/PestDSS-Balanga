@@ -641,14 +641,21 @@ def dataset_page():
         t for t in ops.TRACKS if t not in order)
     for track in tracks:
         crop = ops.track_crop(track)
+        quality = None
         try:
-            active = _s12_active(track, ops.active_version(track))
+            row = ops.active_version(track)
+            active = _s12_active(track, row)
             why = _why_none(track)
             error = None
+            try:
+                from app import forecast_quality
+                quality = forecast_quality.for_version(row)
+            except Exception:                                   # noqa: BLE001
+                quality = None      # the accuracy card is extra; never fatal
         except Exception as exc:                                # noqa: BLE001
             active, why, error = {'available': False}, None, str(exc)
         crops.append({'track': track, 'crop': crop, 'active': active,
-                      'why': why, 'error': error})
+                      'why': why, 'error': error, 'quality': quality})
         try:
             for v in ops.list_versions(track, limit=50):
                 history.append({

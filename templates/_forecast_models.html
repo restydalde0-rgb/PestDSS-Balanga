@@ -92,6 +92,72 @@
   </div>
 </div>
 
+{# How good the live forecasts are, next to how good they COULD be. Context:
+   each crop's `quality` = forecast_quality.for_version(live version). #}
+{% set fq_crops = forecasts.crops | selectattr('quality') | list %}
+{% if fq_crops %}
+<div class="card border-0 shadow-sm mb-4 fade-rise-2" id="forecastQualityCard">
+  <div class="card-header bg-white py-3">
+    <h5 class="mb-0 fw-bold"><i class="bi bi-bullseye text-success me-2"></i><span data-i18n="ds-fq-title">How Close the Forecasts Are</span></h5>
+    <div class="small text-muted" data-i18n="ds-fq-sub">Scored on past years the forecast had not seen, next to the best any forecast could do.</div>
+  </div>
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table align-middle mb-0 small">
+        <thead class="table-light">
+          <tr>
+            <th class="ps-3" data-i18n="ds-fq-crop">Crop</th>
+            <th data-i18n="ds-fq-month">Off by, per month</th>
+            <th data-i18n="ds-fq-floor">Lowest possible</th>
+            <th data-i18n="ds-fq-season">Off by, per season</th>
+            <th class="pe-3" data-i18n="ds-fq-next">Season forecasts (80% range)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for c in fq_crops %}
+          {% set q = c.quality %}
+          <tr data-fq-crop="{{ c.track }}">
+            <td class="ps-3 fw-semibold">{{ c.crop }}
+              <div class="text-muted fw-normal">{{ q.method_label }}</div></td>
+            <td>
+              {% if q.mae is not none %}<strong>{{ '%.1f'|format(q.mae) }}</strong> <span data-i18n="ds-fq-records">records</span>
+              {% if q.hist_mean %}<div class="text-muted"><span data-i18n="ds-fq-of-about">of about</span> {{ '%.0f'|format(q.hist_mean) }} <span data-i18n="ds-fq-a-month">a month</span></div>{% endif %}
+              {% else %}—{% endif %}
+            </td>
+            <td>
+              {% if q.floor is not none %}≈ <strong>{{ '%.1f'|format(q.floor) }}</strong> <span data-i18n="ds-fq-records">records</span>
+              {% if q.above_floor is not none %}
+              <div class="text-muted">{% if q.above_floor <= 0.05 %}<span data-i18n="ds-fq-at-floor">already at the limit</span>{% else %}<span data-i18n="ds-fq-only">only</span> {{ '%.1f'|format(q.above_floor) }} <span data-i18n="ds-fq-above">above it</span>{% endif %}</div>
+              {% endif %}
+              {% else %}—{% endif %}
+            </td>
+            <td>
+              {% set st = q.season_test %}
+              {% if st %}<strong>{{ '%.0f'|format(st.mae) }}</strong> <span data-i18n="ds-fq-of">of</span> ~{{ '%.0f'|format(st.mean_actual) }}{% if st.pct is not none %} ({{ st.pct }}%){% endif %}
+              {% if st.held is not none %}<div class="text-muted"><span data-i18n="ds-fq-range-held">range held in</span> {{ st.held }} / {{ st.n }} <span data-i18n="ds-fq-seasons">seasons</span></div>{% endif %}
+              {% else %}<span class="text-muted" data-i18n="ds-fq-season-later">Scored on the next forecast run</span>{% endif %}
+            </td>
+            <td class="pe-3">
+              {% for r in q.seasons %}
+              <div class="text-nowrap"><span class="badge {{ 'bg-primary-subtle text-primary' if r.season == 'Wet' else 'bg-warning-subtle text-warning-emphasis' }} border me-1"
+                    data-i18n="{{ 'ds-fq-wet' if r.season == 'Wet' else 'ds-fq-dry' }}">{{ 'Wet' if r.season == 'Wet' else 'Dry' }}</span>{{ r.year }}:
+                <strong>{{ '%.0f'|format(r.point) }}</strong>{% if r.lo80 is defined %} <span class="text-muted">({{ '%.0f'|format(r.lo80) }}–{{ '%.0f'|format(r.hi80) }})</span>{% endif %}</div>
+              {% else %}—{% endfor %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <div class="card-footer bg-white small text-muted py-3">
+    <p class="mb-1"><i class="bi bi-info-circle me-1"></i><strong data-i18n="ds-fq-why-h">Why no forecast can be exact.</strong>
+      <span data-i18n="ds-fq-why">Pest records arrive by chance, like raindrops. Even if we knew each month's true usual level, the real count would still land this far away on average. "Lowest possible" is that unavoidable error (an estimate that treats the chance part as random, Poisson counts).</span></p>
+    <p class="mb-0"><span data-i18n="ds-fq-season-note">Seasons: Wet = June–November, Dry = the other six months of the same year (January–May and December). Chance ups and downs partly cancel over a season, so season totals are steadier than single months. "Range held" counts past seasons whose real total fell inside the 80% range.</span></p>
+  </div>
+</div>
+{% endif %}
+
 <div class="card border-0 shadow-sm mb-4 fade-rise-3" id="forecastVersionsCard">
   <div class="card-header bg-white py-3">
     <h5 class="mb-0 fw-bold"><i class="bi bi-clock-history text-success me-2"></i><span data-i18n="ds-fc-history-title">Forecast Version History</span></h5>

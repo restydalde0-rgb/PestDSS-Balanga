@@ -102,6 +102,13 @@ TEXT = {
         'forecast_outside': ('{when} is outside the live forecast\'s window '
                              '({start} to {end}).'),
         'forecast_none': 'No live forecast for this crop.',
+        'forecast_season': '{season}: about {point} (80% range: {lo}–{hi}).',
+        'forecast_season_wet': 'Wet season (June–November)',
+        'forecast_season_dry': 'Dry season months (January–May and December)',
+        'forecast_season_test': ('Tested on {n} past seasons, season totals were '
+                                 'off by about {mae} records ({pct}%) on average, '
+                                 'and the real total fell inside the 80% range in '
+                                 '{held} of them.'),
         'forecast_note': ('The forecast projects how many observations are '
                           'likely to be recorded, not whether an outbreak will '
                           'happen. Method: {method}.'),
@@ -196,6 +203,13 @@ TEXT = {
         'forecast_outside': ('Ang {when} ay labas sa saklaw ng kasalukuyang '
                              'forecast ({start} hanggang {end}).'),
         'forecast_none': 'Walang live na forecast para sa pananim na ito.',
+        'forecast_season': '{season}: mga {point} (saklaw na 80%: {lo}–{hi}).',
+        'forecast_season_wet': 'Tag-ulan (Hunyo–Nobyembre)',
+        'forecast_season_dry': 'Mga buwan ng tag-araw (Enero–Mayo at Disyembre)',
+        'forecast_season_test': ('Sinubok sa {n} nakaraang panahon: lumayo ang '
+                                 'kabuuan bawat panahon nang mga {mae} tala ({pct}%) '
+                                 'sa karaniwan, at pumasok ang tunay na kabuuan sa '
+                                 'saklaw na 80% sa {held} sa mga ito.'),
         'forecast_note': ('Tinataya ng forecast kung ilang obserbasyon ang '
                           'maaaring maitala, hindi kung magkakaroon ng outbreak. '
                           'Paraan: {method}.'),
@@ -447,6 +461,7 @@ def _active_forecast(crop):
         fc['method_label'] = (payload.get('method_label')
                               or version.get('champion_method'))
         fc['version_label'] = version.get('version_label')
+        fc['_backtest'] = fops.read_artifact_json(version, 'backtest_results.json') or {}
         return fc
     except Exception:                                           # noqa: BLE001
         return None
@@ -485,7 +500,37 @@ def _forecast(crop, year, month, lang):
     return {'available': True, 'note': note, 'version': fc['version_label'],
             'point': total, 'months': len(idx),
             'text': _t(lang, 'forecast_year', point=_fmt_num(total, 0),
-                       n=len(idx), year=year)}
+                       n=len(idx), year=year),
+            'seasons': _forecast_seasons(fc, year, lang)}
+
+
+def _forecast_seasons(fc, year, lang):
+    """Wet / Dry totals for a year report, with the tested season error.
+
+    Only seasons whose six months all lie in the forecast are listed
+    (forecast_quality.season_forecasts); a report must not present part of a
+    season as the whole.
+    """
+    try:
+        from app import forecast_quality as fq
+        rows = fq.season_forecasts(fc, years={year})
+        test = fq.season_test(fc.get('_backtest') or {}, fc.get('candidate'))
+    except Exception:                                           # noqa: BLE001
+        return None
+    if not rows:
+        return None
+    lines = []
+    for r in rows:
+        name = _t(lang, 'forecast_season_' + r['season'].lower())
+        lines.append(_t(lang, 'forecast_season', season=name,
+                        point=_fmt_num(r['point'], 0),
+                        lo=_fmt_num(r.get('lo80'), 0), hi=_fmt_num(r.get('hi80'), 0)))
+    tested = None
+    if test and test.get('pct') is not None and test.get('held') is not None:
+        tested = _t(lang, 'forecast_season_test', n=test['n'],
+                    mae=_fmt_num(test['mae'], 0), pct=test['pct'],
+                    held=test['held'])
+    return {'lines': lines, 'tested': tested}
 
 
 def _weather(month, lang):

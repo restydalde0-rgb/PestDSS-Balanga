@@ -230,9 +230,10 @@ def main():
     log(f'[Forecast] Final fit complete in {final["fit_seconds"]}s '
         f'(converged: {final["converged"]})')
 
-    # Persist the fitted artifact where it is meaningful. Seasonal Naive needs
-    # only its configuration, so no pickle is written for it.
-    if champion['champion'] != 'seasonal_naive':
+    # Persist the fitted artifact where it is meaningful. Seasonal Naive and
+    # Monthly Average are fully described by their forecast output (last year's
+    # values / the month averages), so no pickle is written for them.
+    if champion['champion'] not in ('seasonal_naive', 'monthly_average'):
         try:
             import joblib
             artifact = ('sarima_model.pkl' if champion['champion'] == 'sarima'

@@ -96,6 +96,12 @@
 
       <h3>{{ t.forecast }}</h3>
       <p class="mb-1">{{ c.forecast.text }}</p>
+      {% if c.forecast.seasons %}
+      <ul class="mb-1">
+        {% for line in c.forecast.seasons.lines %}<li>{{ line }}</li>{% endfor %}
+      </ul>
+      {% if c.forecast.seasons.tested %}<div class="muted mb-1">{{ c.forecast.seasons.tested }}</div>{% endif %}
+      {% endif %}
       {% if c.forecast.note %}<div class="muted">{{ c.forecast.note }}</div>{% endif %}
 
       <h3>{{ t.predictions }}</h3>
