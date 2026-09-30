@@ -52,52 +52,7 @@
   </div>
 </div>
 
-<!-- ══════════════ What the scores mean ══════════════
-     Each score beside the guessing baseline and the most any model could score
-     on the same data (app/model_limits.py). Answers "why is Rice lower than
-     Mango?" with facts measured on the training data. -->
-{% if score_limits %}
-<div class="card border-0 shadow-sm mb-4" id="scoreLimitsCard">
-  <div class="card-header bg-white py-3">
-    <h5 class="mb-0 fw-bold"><i class="bi bi-rulers text-success me-2"></i><span data-i18n="ml-limits-title">What These Scores Mean</span></h5>
-    <div class="small text-muted mt-1" data-i18n="ml-limits-sub">Each model's score beside what simple guessing gets and the most any model could get on the same data.</div>
-  </div>
-  <div class="card-body p-0">
-    <div class="table-responsive">
-      <table class="table align-middle mb-0 small">
-        <thead class="table-light">
-          <tr>
-            <th class="ps-3" data-i18n="ml-th-model">Model</th>
-            <th class="text-end" data-i18n="ml-limits-guess">Guessing</th>
-            <th class="text-end" data-i18n="ml-limits-score">Model score</th>
-            <th class="text-end" data-i18n="ml-limits-max">Most possible</th>
-            <th data-i18n="ml-limits-meaning">What it means</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for r in score_limits %}
-          <tr>
-            <td class="ps-3 fw-semibold">{{ r.name }}</td>
-            {% if r.available %}
-            <td class="text-end text-muted" title="Always answering &quot;{{ r.baseline_label }}&quot;">{{ '%.0f%%'|format(r.baseline * 100) }}</td>
-            <td class="text-end fw-bold">{{ '%.0f%%'|format(r.score * 100) if r.score is not none else '—' }}</td>
-            <td class="text-end">{% if r.ceiling < 0.995 %}≤ {% endif %}{{ '%.0f%%'|format(r.ceiling * 100) }}</td>
-            <td class="text-muted" style="min-width:18rem">{{ r.meaning }}</td>
-            {% else %}
-            <td colspan="4" class="text-muted">This crop's dataset is not on the system.</td>
-            {% endif %}
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-    <p class="small text-muted px-3 py-2 mb-0 border-top">
-      <strong>Guessing</strong> = always giving the most common answer.
-      <strong>Most possible</strong> = records with exactly the same month, growth stage and weather but different answers cannot all be predicted right, so no model can score higher than this. It is an upper limit; the true one can be lower.
-    </p>
-  </div>
-</div>
-{% endif %}
+{% include '_ml_scores.html' %}
 
 <!-- ══════════════ Model versions ══════════════ -->
 <div class="card border-0 shadow-sm fade-rise-3" id="versionsCard">

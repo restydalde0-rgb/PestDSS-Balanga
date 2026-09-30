@@ -101,7 +101,11 @@ def _compute_metrics(model, X_test, y_test,
     prec = precision_score(y_test, y_pred, average='weighted', zero_division=0)
     rec  = recall_score(y_test, y_pred,    average='weighted', zero_division=0)
     f1   = f1_score(y_test, y_pred,        average='weighted', zero_division=0)
-    cm   = confusion_matrix(y_test, y_pred)
+    # Explicit labels: one row and column per class, in class_names order, even
+    # for a class absent from this test split -- so the per-class scores on
+    # Dataset Management (app/class_scores.py) can never pair a row with the
+    # wrong name.
+    cm   = confusion_matrix(y_test, y_pred, labels=list(range(len(class_names))))
 
     print(f"\n{'='*52}")
     print(f"  {label}")
@@ -112,7 +116,8 @@ def _compute_metrics(model, X_test, y_test,
     print(f"  F1 Score  : {f1:.4f}")
     print(f"\n  Confusion Matrix:\n{cm}\n")
     print(classification_report(
-        y_test, y_pred, target_names=class_names, zero_division=0
+        y_test, y_pred, labels=list(range(len(class_names))),
+        target_names=class_names, zero_division=0
     ))
 
     return {
@@ -121,6 +126,7 @@ def _compute_metrics(model, X_test, y_test,
         'recall':            round(rec,  4),
         'f1_score':          round(f1,   4),
         'confusion_matrix':  cm.tolist(),
+        'class_names':       [str(c) for c in class_names],
     }
 
 

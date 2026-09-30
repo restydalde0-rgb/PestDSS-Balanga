@@ -1434,6 +1434,28 @@ _STATUS_BADGE = {
 }
 
 
+def _scores_context(metrics=None):
+    """What _ml_scores.html needs: what the scores mean (baseline and upper
+    limit) and the per-class scores against 0.5. Each part is optional -- a
+    failure in either leaves the rest of the page intact."""
+    from app import mlops
+    if metrics is None:
+        metrics = mlops.current_metrics()
+    try:
+        from app import model_limits
+        score_limits = model_limits.explain(metrics)
+    except Exception:                                           # noqa: BLE001
+        score_limits = []
+    try:
+        from app import class_scores
+        class_models = class_scores.all_models()
+        class_summary = class_scores.summary(class_models)
+    except Exception:                                           # noqa: BLE001
+        class_models, class_summary = [], {'passing': 0, 'count': 0}
+    return {'score_limits': score_limits, 'class_models': class_models,
+            'class_summary': class_summary}
+
+
 def _ml_context():
     """What the model section of Dataset Management renders: the live console's
     starting state, the scores table and the version history.
@@ -1457,15 +1479,10 @@ def _ml_context():
     metrics = mlops.current_metrics()
     # What the scores mean (baseline and the data's own upper limit). Never
     # allowed to break the page: the scores table stands on its own.
-    try:
-        from app import model_limits
-        score_limits = model_limits.explain(metrics)
-    except Exception:                                           # noqa: BLE001
-        score_limits = []
     return {
         'algos': algos,
         'metrics': metrics,
-        'score_limits': score_limits,
+        **_scores_context(metrics),
         'last_trained': mlops.last_trained(),
         'versions': mlops.list_versions(),
         'active_versions': mlops.active_versions(),
@@ -1483,6 +1500,16 @@ def _forecasts_context():
         # The dataset page must render even if the forecast registry cannot
         # be read; the section then says so instead of taking the page down.
         return {'crops': [], 'history': [], 'unavailable': True}
+
+
+@admin.route('/datasets/model-scores-panel')
+def datasets_model_scores_panel():
+    """Just the model score cards, from the same template the page includes.
+
+    Fetched by admin_ml.js when a pipeline run ends, so the per-class scores
+    and the score limits of a freshly trained model appear without a reload.
+    """
+    return render_template('_ml_scores.html', **_scores_context())
 
 
 @admin.route('/datasets/forecasts-panel')

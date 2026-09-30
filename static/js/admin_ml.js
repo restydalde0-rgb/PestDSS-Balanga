@@ -547,6 +547,32 @@ document.addEventListener('DOMContentLoaded', () => {
       renderReadiness(data.readiness);
     } catch (e) { /* the next page load repaints them */ }
     refreshForecasts();
+    refreshScores();
+  }
+
+  // Repaint the model score cards (what the scores mean + score per pest)
+  // from the server's own template (GET /admin/datasets/model-scores-panel
+  // renders _ml_scores.html, the file the page includes). A run that just
+  // retrained a model has written its new evaluation, so the cards change now.
+  async function refreshScores() {
+    const panel = $('mlScoresPanel');
+    if (!panel) return;
+    try {
+      const res = await fetch('/admin/datasets/model-scores-panel',
+        { credentials: 'same-origin' });
+      if (!res.ok || res.redirected) return;   // session ended: keep what is shown
+      const tpl = document.createElement('template');
+      tpl.innerHTML = (await res.text()).trim();
+      const fresh = tpl.content.querySelector('#mlScoresPanel');
+      if (fresh) panel.replaceWith(fresh);
+    } catch (e) {
+      return;   // the next page load draws it
+    }
+    try {
+      if (typeof applyLanguage === 'function') {
+        applyLanguage(localStorage.getItem('pestdss-lang') || 'en');
+      }
+    } catch (e) { /* storage unavailable: English stays */ }
   }
 
   // Repaint the Forecasts section from the server's own template

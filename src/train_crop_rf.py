@@ -97,15 +97,21 @@ CROP_FEATURE_COLS = ['Month', 'temp', 'tempmax', 'tempmin', 'humidity', 'rainfal
 SEV_NAMES = ['Low', 'Moderate', 'High']
 
 
-def _heldout(model, X_te, y_te) -> dict:
+def _heldout(model, X_te, y_te, class_names=None) -> dict:
+    """Held-out scores. With ``class_names`` the confusion matrix has one row
+    and column per class in that order (app/class_scores.py reads it)."""
     yp = model.predict(X_te)
-    return {
+    labels = list(range(len(class_names))) if class_names else None
+    out = {
         'accuracy':  round(float(accuracy_score(y_te, yp)), 4),
         'precision': round(float(precision_score(y_te, yp, average='weighted', zero_division=0)), 4),
         'recall':    round(float(recall_score(y_te, yp, average='weighted', zero_division=0)), 4),
         'f1_score':  round(float(f1_score(y_te, yp, average='weighted', zero_division=0)), 4),
-        'confusion_matrix': confusion_matrix(y_te, yp).tolist(),
+        'confusion_matrix': confusion_matrix(y_te, yp, labels=labels).tolist(),
     }
+    if class_names:
+        out['class_names'] = [str(c) for c in class_names]
+    return out
 
 
 def _cv(X, y) -> dict:
@@ -141,7 +147,7 @@ def _importance(model, cols) -> list:
             for f, i in sorted(zip(cols, imp), key=lambda x: x[1], reverse=True)]
 
 
-def _train_target(df, target, label_desc):
+def _train_target(df, target, label_desc, class_names=None):
     X = df[CROP_FEATURE_COLS]
     y = df[target]
     X_tr, X_te, y_tr, y_te = train_test_split(
@@ -159,7 +165,7 @@ def _train_target(df, target, label_desc):
     ll_after    = round(float(log_loss(y_te, cal_proba, labels=model.classes_)), 4)
     brier_after = round(_multiclass_brier(y_te, cal_proba, model.classes_), 4)
 
-    held = _heldout(model, X_te, y_te)
+    held = _heldout(model, X_te, y_te, class_names)
     cv = _cv(X, y)
     calib = {'method': CALIBRATION_METHOD,
              'log_loss_before': ll_before, 'log_loss_after': ll_after,
@@ -244,8 +250,8 @@ def _train_mango(mango) -> dict:
     mango['pest_label'] = mango['Pest'].map(pest_map)
     joblib.dump(pest_cats, os.path.join(_models_out(), 'mango_pest_categories.pkl'))
 
-    m_pest_model, m_pest_rep = _train_target(mango, 'pest_label', 'Mango pest')
-    m_sev_model, m_sev_rep = _train_target(mango, 'severity', 'Mango severity')
+    m_pest_model, m_pest_rep = _train_target(mango, 'pest_label', 'Mango pest', pest_cats)
+    m_sev_model, m_sev_rep = _train_target(mango, 'severity', 'Mango severity', SEV_NAMES)
     joblib.dump(m_pest_model, os.path.join(_models_out(), 'mango_pest_rf.pkl'))
     joblib.dump(m_sev_model, os.path.join(_models_out(), 'mango_severity_rf.pkl'))
     return {
@@ -276,9 +282,9 @@ def _train_eggplant(egg) -> dict:
         egg['pest_label'] = egg['Pest'].map(egg_pest_map)
         joblib.dump(egg_cats,
                     os.path.join(_models_out(), 'eggplant_pest_categories.pkl'))
-        e_pest_model, e_pest_rep = _train_target(egg, 'pest_label', 'Eggplant pest')
+        e_pest_model, e_pest_rep = _train_target(egg, 'pest_label', 'Eggplant pest', egg_cats)
         joblib.dump(e_pest_model, os.path.join(_models_out(), 'eggplant_pest_rf.pkl'))
-        e_sev_model, e_sev_rep = _train_target(egg, 'severity', 'Eggplant severity')
+        e_sev_model, e_sev_rep = _train_target(egg, 'severity', 'Eggplant severity', SEV_NAMES)
         joblib.dump(e_sev_model, os.path.join(_models_out(), 'eggplant_severity_rf.pkl'))
         return {
             'n_rows': len(egg), 'n_real_anchors': int(egg['is_real'].sum()),
@@ -289,7 +295,7 @@ def _train_eggplant(egg) -> dict:
         }
 
     print("\n[Eggplant] single pest class detected — training severity RF only")
-    e_sev_model, e_sev_rep = _train_target(egg, 'severity', 'Eggplant severity')
+    e_sev_model, e_sev_rep = _train_target(egg, 'severity', 'Eggplant severity', SEV_NAMES)
     joblib.dump(e_sev_model, os.path.join(_models_out(), 'eggplant_severity_rf.pkl'))
     return {
         'n_rows': len(egg), 'n_real_anchors': int(egg['is_real'].sum()),

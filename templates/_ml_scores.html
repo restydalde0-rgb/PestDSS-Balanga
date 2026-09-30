@@ -1,0 +1,136 @@
+{#- Model score cards, redrawn after every training run.
+    Included by _ml_history.html and served alone by
+    admin.datasets_model_scores_panel, which admin_ml.js fetches when a run
+    ends -- one template, so the page and the refresh can never differ.
+    Context: score_limits (app/model_limits), class_models + class_summary
+    (app/class_scores). -#}
+<div id="mlScoresPanel">
+<!-- ══════════════ What the scores mean ══════════════
+     Each score beside the guessing baseline and the most any model could score
+     on the same data (app/model_limits.py). Answers "why is Rice lower than
+     Mango?" with facts measured on the training data. -->
+{% if score_limits %}
+<div class="card border-0 shadow-sm mb-4" id="scoreLimitsCard">
+  <div class="card-header bg-white py-3">
+    <h5 class="mb-0 fw-bold"><i class="bi bi-rulers text-success me-2"></i><span data-i18n="ml-limits-title">What These Scores Mean</span></h5>
+    <div class="small text-muted mt-1" data-i18n="ml-limits-sub">Each model's score beside what simple guessing gets and the most any model could get on the same data.</div>
+  </div>
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table align-middle mb-0 small">
+        <thead class="table-light">
+          <tr>
+            <th class="ps-3" data-i18n="ml-th-model">Model</th>
+            <th class="text-end" data-i18n="ml-limits-guess">Guessing</th>
+            <th class="text-end" data-i18n="ml-limits-score">Model score</th>
+            <th class="text-end" data-i18n="ml-limits-max">Most possible</th>
+            <th data-i18n="ml-limits-meaning">What it means</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in score_limits %}
+          <tr>
+            <td class="ps-3 fw-semibold">{{ r.name }}</td>
+            {% if r.available %}
+            <td class="text-end text-muted" title="Always answering &quot;{{ r.baseline_label }}&quot;">{{ '%.0f%%'|format(r.baseline * 100) }}</td>
+            <td class="text-end fw-bold">{{ '%.0f%%'|format(r.score * 100) if r.score is not none else '—' }}</td>
+            <td class="text-end">{% if r.ceiling < 0.995 %}≤ {% endif %}{{ '%.0f%%'|format(r.ceiling * 100) }}</td>
+            <td class="text-muted" style="min-width:18rem">{{ r.meaning }}</td>
+            {% else %}
+            <td colspan="4" class="text-muted">This crop's dataset is not on the system.</td>
+            {% endif %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="small text-muted px-3 py-2 mb-0 border-top">
+      <strong>Guessing</strong> = always giving the most common answer.
+      <strong>Most possible</strong> = records with exactly the same month, growth stage and weather but different answers cannot all be predicted right, so no model can score higher than this. It is an upper limit; the true one can be lower.
+    </p>
+  </div>
+</div>
+{% endif %}
+
+<!-- ══════════════ Score per pest and severity level (0.5 line) ══════════════
+     Read LIVE from each training run's held-out evaluation (app/class_scores.py),
+     so a new dataset -- which retrains automatically -- updates it. -->
+{% if class_models %}
+<div class="card border-0 shadow-sm mb-4" id="classScoresCard">
+  <div class="card-header bg-white py-3 d-flex flex-wrap align-items-center gap-2">
+    <div class="me-auto">
+      <h5 class="mb-0 fw-bold"><i class="bi bi-list-check text-success me-2"></i><span data-i18n="ml-class-title">Score per Pest and Severity Level</span></h5>
+      <div class="small text-muted mt-1" data-i18n="ml-class-sub">Every pest, disease and severity level each model predicts, checked against 0.5. Updates by itself after every training run.</div>
+    </div>
+    <span class="badge rounded-pill {{ 'text-bg-success' if class_summary.passing == class_summary.count else 'text-bg-warning' }} px-3 py-2" id="classScoresSummary">
+      {{ class_summary.passing }} / {{ class_summary.count }} <span data-i18n="ml-class-pass">pass 0.5</span>
+    </span>
+  </div>
+  <div class="card-body pt-2">
+    <ul class="nav nav-pills nav-sm mb-2 flex-wrap gap-1" role="tablist">
+      {% for m in class_models %}
+      {% set sid = 'cls-' ~ m.crop|lower ~ '-' ~ m.target %}
+      <li class="nav-item" role="presentation">
+        <button class="nav-link py-1 px-2 small {% if loop.first %}active{% endif %}" data-bs-toggle="pill"
+                data-bs-target="#{{ sid }}" type="button" role="tab" aria-controls="{{ sid }}"
+                aria-selected="{{ 'true' if loop.first else 'false' }}">
+          {{ m.label }}
+          {% if m.scores %}<span class="ms-1 badge {{ 'bg-success' if m.scores.passing == m.scores.count else 'bg-warning text-dark' }}">{{ m.scores.passing }}/{{ m.scores.count }}</span>{% endif %}
+        </button>
+      </li>
+      {% endfor %}
+    </ul>
+    <div class="tab-content">
+      {% for m in class_models %}
+      {% set sid = 'cls-' ~ m.crop|lower ~ '-' ~ m.target %}
+      <div class="tab-pane fade {% if loop.first %}show active{% endif %}" id="{{ sid }}" role="tabpanel" data-model="{{ m.crop }}-{{ m.target }}">
+        {% if not m.scores %}
+        <p class="small text-muted mb-0 py-2" data-i18n="ml-class-none">Retrain this model once to see its per-class scores.</p>
+        {% else %}
+        <div class="table-responsive">
+          <table class="table table-sm align-middle mb-1 small">
+            <thead class="table-light"><tr>
+              <th data-i18n="ml-class-name">Pest / level</th>
+              <th class="text-end" data-i18n="ml-class-recall">Caught</th>
+              <th class="text-end" data-i18n="ml-class-precision">Right when named</th>
+              <th class="text-end">F1</th>
+              <th class="text-end" data-i18n="ml-class-cases">Test cases</th>
+              <th data-i18n="ml-class-result">Result</th>
+            </tr></thead>
+            <tbody>
+              {% for c in m.scores.classes %}
+              <tr data-class="{{ c.name }}" data-passes="{{ 'yes' if c.passes else 'no' }}">
+                <td class="fw-semibold">{{ c.name }}</td>
+                {% for v in [c.recall, c.precision, c.f1] %}
+                <td class="text-end {{ 'text-danger fw-semibold' if v is not none and v < 0.5 }}">{{ '%.0f%%'|format(v * 100) if v is not none else '—' }}</td>
+                {% endfor %}
+                <td class="text-end text-muted">{{ c.support }}</td>
+                <td>
+                  {% if c.passes %}<span class="text-success"><i class="bi bi-check-circle me-1"></i><span data-i18n="ml-class-ok">Passes</span></span>
+                  {% else %}
+                  <span class="text-danger"><i class="bi bi-x-circle me-1"></i><span data-i18n="ml-class-below">Below 0.5</span></span>
+                  {% if c.reason and c.reason[0] == 'rare' %}
+                  <span class="text-muted"> — rare: {{ c.reason[1].n }} of {{ c.reason[1].total }} test cases</span>
+                  {% elif c.reason and c.reason[0] == 'confused' %}
+                  <span class="text-muted"> — mostly taken for {{ c.reason[1]['with'] }} ({{ c.reason[1].n }} of {{ c.reason[1].of }})</span>
+                  {% endif %}
+                  {% endif %}
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+    <p class="small text-muted mb-0 mt-2">
+      <strong data-i18n="ml-class-recall">Caught</strong> = of the real cases in the test, how many the model named correctly.
+      <strong data-i18n="ml-class-precision">Right when named</strong> = of the times the model named it, how often it was right.
+      A class passes when both are at least 50%. A class that is rare in the data, or whose weather looks like another's, gets too few clear examples to learn from; real field records (Reports → Field Observations) are what can fix that.
+    </p>
+  </div>
+</div>
+{% endif %}
+</div>
