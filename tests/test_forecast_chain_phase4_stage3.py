@@ -194,6 +194,22 @@ def _train(task='train_mango', lock_token=None):
     return mlops._job['last_result']
 
 
+def test_batch_runs_synchronously_and_keeps_its_lock(box, monkeypatch):
+    _install_popen(monkeypatch, _popen_returning(1))
+    calls = _record_chain_calls(monkeypatch)
+    token = _upload_token()
+    try:
+        ok, msg = mlops.start_task('train_mango', 'pytest', lock_token=token,
+                                  batch=True)
+        assert ok, msg
+        assert not mlops._job['running']
+        assert pipeline_lock.status()['token'] == token
+        assert len(calls) == 1
+        assert mlops._job['last_result']['forecast']['status'] == 'Success'
+    finally:
+        pipeline_lock.release(token)
+
+
 def _upload_token(crop='mango'):
     """A lock taken exactly as a dataset import takes it before handing over."""
     return pipeline_lock.acquire('import', crop=crop, owner='pytest')

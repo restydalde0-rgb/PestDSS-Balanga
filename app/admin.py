@@ -28,6 +28,7 @@ admin = Blueprint('admin', __name__, url_prefix='/admin')
 #: the poller once per second. str.startswith accepts a tuple, so adding a path
 #: here costs nothing.
 _JSON_POLL_PREFIXES = ('/admin/ml/status',
+                       '/admin/datasets/overall/status/',
                        '/admin/datasets/pipeline-status')
 
 
@@ -580,6 +581,42 @@ def dataset_remove(key):
     # The banner offers one-click restore of the snapshot just taken.
     return redirect(url_for('admin.datasets_page',
                             removed=key, snapshot=snapshot))
+
+
+@admin.route('/datasets/overall/template')
+def overall_template():
+    from app import overall_import
+    return send_file(overall_import.template(), as_attachment=True,
+                     download_name='all_crops.xlsx',
+                     mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+
+
+@admin.route('/datasets/overall/import', methods=['POST'])
+def overall_dataset_import():
+    from flask import current_app
+    from app import overall_import, pipeline_lock
+    upload = request.files.get('file')
+    if not upload or not upload.filename:
+        flash('Choose an all-crop workbook.', 'warning')
+        return redirect(url_for('admin.datasets_page'))
+    try:
+        run_id = overall_import.start(upload, g.user['username'],
+                                      current_app._get_current_object())
+    except (ds.DatasetError, pipeline_lock.PipelineBusy) as exc:
+        flash(str(exc), 'danger')
+        return redirect(url_for('admin.datasets_page'))
+    log_action('Overall Dataset Import', target=run_id,
+               details='All-crop workbook accepted; automatic processing started.')
+    return redirect(url_for('admin.datasets_page', overall_run=run_id))
+
+
+@admin.route('/datasets/overall/status/<run_id>')
+def overall_import_status(run_id):
+    from app import overall_import
+    result = overall_import.read(run_id)
+    if result is None:
+        return jsonify({'error': 'Run not found.'}), 404
+    return jsonify(result)
 
 
 @admin.route('/datasets/<key>/import', methods=['POST'])
