@@ -1411,6 +1411,12 @@ def _build_risk_outlook(crop: str) -> dict:
     predict_proba."""
     from collections import Counter
 
+    if crop in _crops_without_data():
+        return {'available': False,
+                'reason': ('There is no %s data in the current dataset, so no %s '
+                           'model is active. Import a dataset that includes %s '
+                           'rows.' % (crop, crop, crop))}
+
     if crop == 'Rice':
         out = _build_dt_outbreak_outlook()
         out['model'] = 'Decision Tree'

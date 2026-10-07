@@ -368,3 +368,27 @@ class TestPage:
         opt = html.split('value="Mango"')[1].split('</option>')[0]
         assert 'disabled' in opt and 'no data' in opt
         assert 'id="cropNoData"' in html
+
+
+class TestCropsWithoutData:
+    """Only the crops in the dataset are active anywhere: a crop with no data
+    shows no forecast and no model outlook, even if something were left over."""
+
+    def test_no_forecast_package_without_data(self, monkeypatch):
+        from app import forecast_active as fa
+        monkeypatch.setattr(fa, '_active_row', lambda track: pytest.fail(
+            'a crop without data must not even look for an active forecast'))
+        os.remove(ds.DATASETS['mango']['path'])
+        assert fa.get_active_package('Mango') is None
+
+    def test_no_risk_outlook_without_data(self):
+        from app import routes
+        os.remove(ds.DATASETS['eggplant']['path'])
+        out = routes._build_risk_outlook('Eggplant')
+        assert out['available'] is False and 'no Eggplant data' in out['reason']
+
+    def test_trends_page_data_for_a_crop_without_data(self, staff_client):
+        os.remove(ds.DATASETS['mango']['path'])
+        j = staff_client.get('/api/analytics/crop-modules?crop=Mango').get_json()
+        assert j['package'] is None and j['package_state'] == 'none'
+        assert j['risk_outlook']['available'] is False

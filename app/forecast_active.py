@@ -59,6 +59,12 @@ def _dataset_fingerprint(track):
         return None
 
 
+def _crop_has_data(crop):
+    from app import datasets as ds
+    meta = ds.DATASETS.get(str(crop or '').lower())
+    return bool(meta) and os.path.exists(meta['path'])
+
+
 def get_active_package(crop, horizon=None):
     """The active approved forecast package for a crop, or None.
 
@@ -74,6 +80,11 @@ def get_active_package(crop, horizon=None):
     """
     track = _track_for(crop)
     if not track:
+        return None
+    if not _crop_has_data(crop):
+        # One dataset: a crop with no rows in it has nothing active -- not even
+        # a forecast left over from before (the import clears it, and this
+        # keeps every page saying so even if a leftover were still on record).
         return None
     row = _active_row(track)
     if not row:
