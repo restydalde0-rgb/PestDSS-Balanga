@@ -169,6 +169,90 @@ def test_the_page_script_repaints_the_overview_while_running():
                            'static', 'js', 'admin_datasets.js'), encoding='utf-8').read()
     assert 'function swapOverview' in js and 'swapOverview(payload.overview)' in js
     body = js[js.index('function swapOverview'):js.index('function swap(key')]
-    assert "'dsOverviewPipeline'" in body and "'dsOverviewResults'" in body
+    for part in ("'dsOverviewPipeline'", "'dsOverviewFiles'", "'dsOverviewDatasets'"):
+        assert part in body
     # Remove Dataset buttons are repainted too, so their handler is delegated.
     assert "ev.target.closest('.ds-remove-btn')" in js
+
+
+# ── Imported files ───────────────────────────────────────────────────────────
+
+@pytest.fixture
+def state(tmp_path, monkeypatch):
+    monkeypatch.setattr(ds, 'STATE_DIR', str(tmp_path / 'state'))
+    return tmp_path
+
+
+SUMMARY = {'uploaded_rows': 10, 'final_row_count': 8, 'rows_corrected': 3,
+           'duplicates_removed': 1, 'rows_rejected': 1,
+           'corrections': [{'kind': 'spaces', 'cells': 2, 'columns': {'Pest': 2}}],
+           'rejection_reasons': {'reasons': [{'reason': 'Month=13', 'count': 1}],
+                                 'shown': 1, 'total_reasons': 1}}
+
+
+def test_every_import_is_listed_newest_first(state, monkeypatch):
+    from app import mlops
+    monkeypatch.setattr(mlops, 'list_versions', lambda: [])
+    ov.record_import('mango', 'C:\\fakepath\\mango_jan.csv', SUMMARY, 'admin')
+    ov.record_import('rice', 'rice.csv', SUMMARY, 'staff')
+    files = [f for f in ov.history() if f['filename']]
+    assert [f['filename'] for f in files[:2]] == ['rice.csv', 'mango_jan.csv']
+    m = files[1]
+    assert m['short'] == 'Mango' and m['removed'] == 2 and m['by'] == 'admin'
+    assert m['cleaning'][0]['columns'] == 'Pest (2)'
+    assert m['reasons'][0]['reason'] == 'Month=13' and m['newest']
+
+
+def test_the_model_trained_from_a_file_is_found_by_its_fingerprint(state, monkeypatch):
+    from app import mlops
+    monkeypatch.setattr(ds, 'fingerprint', lambda key: 'FP-' + key)
+    monkeypatch.setattr(mlops, 'list_versions', lambda: [
+        {'version_label': 'mango_v2', 'active': 1,
+         'dataset_fingerprint': '{"mango": "FP-mango"}',
+         'metrics': {'mango': {'pest': {'accuracy': 0.97}, 'severity': {'accuracy': 0.91}}}},
+        {'version_label': 'mango_v1', 'active': 0,
+         'dataset_fingerprint': '{"mango": "OLD"}', 'metrics': {}}])
+    ov.record_import('mango', 'm.csv', SUMMARY, 'admin')
+    f = next(x for x in ov.history() if x['filename'] == 'm.csv')
+    assert f['version'] == {'label': 'mango_v2', 'live': True}
+    assert f['accuracy'] == {'pest': 0.97, 'severity': 0.91}
+    assert f['in_use']
+    # A file no model was trained from gets no borrowed accuracy.
+    monkeypatch.setattr(ds, 'fingerprint', lambda key: 'NEVER-TRAINED')
+    ov.record_import('mango', 'm2.csv', SUMMARY, 'admin')
+    g = next(x for x in ov.history() if x['filename'] == 'm2.csv')
+    assert g['version'] is None and g['accuracy'] is None
+
+
+def test_a_file_whose_crop_is_training_says_so(state, monkeypatch):
+    from app import mlops
+    monkeypatch.setattr(mlops, 'list_versions', lambda: [])
+    ov.record_import('eggplant', 'e.csv', SUMMARY, 'admin')
+    f = next(x for x in ov.history({'eggplant': {'model_state': 'running'}})
+             if x['filename'] == 'e.csv')
+    assert f['training'] == 'running' and f['accuracy'] is None
+
+
+def test_history_keeps_only_the_newest(state, monkeypatch):
+    monkeypatch.setattr(ov, 'HISTORY_KEEP', 3)
+    for i in range(5):
+        ov.record_import('rice', 'r%d.csv' % i, SUMMARY, 'admin')
+    assert [e['filename'] for e in ov._read_history()] == ['r4.csv', 'r3.csv', 'r2.csv']
+
+
+def test_datasets_imported_before_the_history_still_appear(state, monkeypatch):
+    from app import mlops
+    monkeypatch.setattr(mlops, 'list_versions', lambda: [])
+    real = ds.all_meta
+
+    def meta():
+        out = []
+        for m in real():
+            m = dict(m, last_summary=SUMMARY if m['key'] == 'weather' else None,
+                     summary_updated='Jul 20, 2026 11:45 PM')
+            out.append(m)
+        return out
+    monkeypatch.setattr(ds, 'all_meta', meta)
+    files = ov.history()
+    assert len(files) == 1 and files[0]['key'] == 'weather'
+    assert files[0]['filename'] is None and files[0]['at_label'] == 'Jul 20, 2026 11:45 PM'

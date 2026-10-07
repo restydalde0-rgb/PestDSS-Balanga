@@ -309,7 +309,7 @@ def _overview_html():
                pipeline_busy=holder,
                pipeline_busy_note=pipeline_lock.describe(holder) if holder else None)
     return {part: render_template('_ds_overview.html', ov_part=part, **ctx)
-            for part in ('pipeline', 'results')}
+            for part in ('pipeline', 'files', 'datasets')}
 
 
 @admin.route('/dataset-intelligence')
@@ -573,6 +573,9 @@ def datasets_import_all():
                                 f"{summary['rows_rejected']} rejected, "
                                 f"backup={summary.get('backup') or '(none)'}")[:900])
             done.append((key, summary))
+            from app import dataset_overview
+            dataset_overview.record_import(key, up.filename, summary,
+                                           g.user['username'])
 
         if done:
             from app import dataset_overview
@@ -802,6 +805,9 @@ def dataset_import(key):
         # written — a "backed up as None" would send an administrator hunting for a
         # snapshot that does not exist at exactly the moment they need one.
         backed_up = summary.get('backup')
+        from app import dataset_overview
+        dataset_overview.record_import(key, file.filename, summary,
+                                       g.user['username'])
         log_action('CSV Import', target=key,
                    details=(f"{summary['final_row_count']} imported, "
                             f"{summary['rows_corrected']} cleaned, "

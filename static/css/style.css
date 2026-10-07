@@ -1601,3 +1601,52 @@ a.ds-next:hover { filter: brightness(0.97); }
   .ds-ov-table tr.ds-ov-detail-row, .ds-ov-table tr.ds-ov-detail-row > td { display: block; }
   .ds-ov-table, .ds-ov-table tbody { display: block; }
 }
+
+/* ── Dataset Management tabs and tables (reference: a clean file register) ── */
+.ds-tabs { border-bottom: 1px solid var(--bs-border-color, #dee2e6); gap: .25rem; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; }
+.ds-tabs .nav-link { border: 0; border-bottom: 3px solid transparent; color: var(--bs-secondary-color, #6c757d);
+  font-weight: 600; padding: .6rem .9rem; white-space: nowrap; background: none; }
+.ds-tabs .nav-link:hover { color: var(--green-dark, #1a4731); }
+.ds-tabs .nav-link.active { color: var(--green-dark, #1a4731); border-bottom-color: var(--green-dark, #1a4731); background: none; }
+.ds-files { font-size: .9rem; }
+.ds-files thead th { background: var(--green-dark, #1a4731); color: #fff; font-weight: 600; font-size: .8rem;
+  letter-spacing: .02em; padding-top: .8rem; padding-bottom: .8rem; border: 0; white-space: nowrap; }
+.ds-files tbody tr.ds-file-row > td, .ds-list tbody tr > td { padding-top: .9rem; padding-bottom: .9rem; }
+.ds-file-name { max-width: 220px; }
+.ds-files tbody td { white-space: nowrap; }
+.ds-files tbody td.ds-cell-name { white-space: normal; }
+.ds-files .ds-ov-detail-row td, .ds-files .ds-ov-detail { white-space: normal; }
+/* Specific enough to beat Bootstrap's .table cell colour. */
+.ds-files > tbody > tr > td.ds-num-kept { color: #198754; font-weight: 600; }
+.ds-files > tbody > tr > td.ds-num-cleaned { color: #b7791f; font-weight: 600; }
+.ds-files > tbody > tr > td.ds-num-removed { color: #dc3545; font-weight: 600; }
+.ds-files > tbody > tr > td.ds-num-removed.is-zero { color: var(--bs-secondary-color, #6c757d); font-weight: 400; }
+.ds-acc { display: inline-block; border-radius: .4rem; padding: .15rem .5rem; font-size: .78rem; font-weight: 600; white-space: nowrap; }
+.ds-acc-success { background: #d1f4e0; color: #146c43; }
+.ds-acc-warning { background: #fff1c2; color: #8a5a00; }
+.ds-acc-danger  { background: #fbd5d8; color: #a52834; }
+@media (max-width: 767.98px) {
+  /* On a phone each file / dataset becomes a small card. */
+  .ds-files thead { display: none; }
+  .ds-files, .ds-files tbody { display: block; }
+  .ds-files tr.ds-file-row, .ds-list tbody tr[data-ds-row] { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: .4rem .75rem;
+    padding: .85rem 1rem; border-top: 1px solid var(--bs-border-color, #dee2e6); }
+  .ds-files tr.ds-file-row > td, .ds-list tbody tr[data-ds-row] > td { display: block; border: 0; padding: 0 !important; text-align: left !important; }
+  .ds-files td.ds-cell-name, .ds-files td.ds-cell-action,
+  .ds-files tr > td[data-label="Accuracy"], .ds-files tr > td[data-label="Imported"],
+  .ds-list tr > td[data-label="Live model"], .ds-list tr > td[data-label="Forecast"] { grid-column: 1 / -1; }
+  .ds-files tr > td[data-label]::before { content: attr(data-label); display: block; font-size: .66rem; font-weight: 700;
+    letter-spacing: .04em; text-transform: uppercase; color: var(--bs-secondary-color, #6c757d); }
+  .ds-files td.ds-cell-name::before { display: none !important; }
+  .ds-files tr.ds-ov-detail-row, .ds-files tr.ds-ov-detail-row > td { display: block; }
+  .ds-file-name { max-width: 100%; }
+}
+/* The tab panes sit in a flex column (.card): without min-width:0 a wide
+   table inside a pane widens the whole page instead of scrolling in place. */
+.ds-tabs-card, .ds-tabs-card > .tab-content, .ds-tabs-card .tab-pane { min-width: 0; max-width: 100%; }
+/* Screen-reader-only labels inside a scrolled table are absolutely positioned;
+   with the scroll box as their containing block they no longer stick out of
+   the page on a phone. */
+.ds-tabs-card .table-responsive { position: relative; }
+
+.ds-files .ds-why { white-space: normal; max-width: 260px; }

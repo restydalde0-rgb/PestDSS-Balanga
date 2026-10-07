@@ -181,8 +181,9 @@ def test_the_card_shows_them_after_an_import(admin_client, sandbox):
     html = admin_client.get('/admin/datasets').get_data(as_text=True)
     assert 'data-ds-reject-why="%s"' % KEY in html
     assert 'Why rows were rejected' in html
-    # The row's details open on their own when rows were rejected.
-    assert 'collapse show" id="ovd-%s"' % KEY in html
+    # The newest import's details open on their own when rows were rejected.
+    files = html[html.index('id="dsOverviewFiles"'):html.index('id="dsOverviewDatasets"')]
+    assert 'collapse show" id="fd-' in files
     # The download is still offered beside it.
     assert 'Download rejected rows' in html
 

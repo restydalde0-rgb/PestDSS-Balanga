@@ -356,8 +356,9 @@ def test_a_blocked_card_states_the_refusal_exactly_once(admin_client, box):
     assert 'data-ov-line="mango"' in html
     assert pipeline_view.BLOCKED_NOTE in html
     assert 'data-training-blocked' not in html
-    row = html[html.index('data-ov-row="mango"'):html.index('id="ovd-mango"')]
-    assert 'ds-ov-blocked' in row
+    tab = html[html.index('id="dsOverviewDatasets"'):]
+    row = tab[tab.index('data-ds-row="mango"'):tab.index('data-ds-row="eggplant"')]
+    assert 'data-ov-line="mango"' in row and 'Training was not started' in row
 
 
 def test_a_candidate_line_counts_its_readiness_notes(box):
@@ -472,9 +473,10 @@ def test_the_endpoint_returns_views_and_rendered_fragments(admin_client, box):
     assert r.status_code == 200
     body = r.get_json()
     assert set(body) == {'running', 'crops', 'overview'}
-    # The overview halves the page repaints while a run is in flight.
+    # The overview parts the page repaints while a run is in flight.
     assert 'id="dsOverviewPipeline"' in body['overview']['pipeline']
-    assert 'id="dsOverviewResults"' in body['overview']['results']
+    assert 'id="dsOverviewFiles"' in body['overview']['files']
+    assert 'id="dsOverviewDatasets"' in body['overview']['datasets']
     assert set(body['crops']) == {'rice', 'mango', 'eggplant'}
     html = body['crops']['mango']['html']
     assert 'data-pipe-line="mango"' in html['line']
@@ -516,14 +518,13 @@ def test_the_endpoint_fragment_matches_the_first_paint(admin_client, box):
 def test_the_page_renders_the_three_pieces(admin_client, box):
     candidate(box, warnings=['a', 'b'])
     html = admin_client.get('/admin/datasets').get_data(as_text=True)
-    res = html[html.index('id="dsOverviewResults"'):]
-    row = res[res.index('data-ov-row="mango"'):res.index('id="ovd-eggplant"')]
-    # A trained version that is not live is said in its details, which open
-    # on their own, with the EDA snapshot one click away.
+    tab = html[html.index('id="dsOverviewDatasets"'):]
+    row = tab[tab.index('data-ds-row="mango"'):tab.index('data-ds-row="eggplant"')]
+    # A trained version that is not live is said under its row in the
+    # Datasets tab, with the EDA snapshot in its Actions menu.
     assert 'data-ov-line="mango"' in row and 'was trained but is not live' in row
-    assert 'collapse show" id="ovd-mango"' in row
     assert '/admin/ml/version/' in row and 'View EDA' in row
-    steps = html[html.index('id="dsOverviewPipeline"'):html.index('id="dsOverviewResults"')]
+    steps = html[html.index('id="dsOverviewPipeline"'):html.index('id="dsResultsCard"')]
     for key in ('import', 'validation', 'cleaning', 'features', 'eda', 'models', 'forecast'):
         assert 'data-ov-step="%s"' % key in steps
 

@@ -156,6 +156,11 @@ class TestImportAll:
         batch = dataset_overview.last_batch()
         assert batch['keys'] == ['rice', 'mango', 'eggplant', 'weather']
         assert batch['files'][0]['filename'] == 'rice.csv'
+        # Each file is in the imported-files history, with what its import did.
+        hist = dataset_overview._read_history()
+        assert sorted(e['filename'] for e in hist[:4]) == sorted(n for n, _ in files)
+        assert all(e['final_row_count'] == ROWS for e in hist[:3] if e['key'] != 'weather')
+        assert all(e['fingerprint'] == ds.fingerprint(e['key']) for e in hist[:4])
 
     def test_one_bad_file_imports_nothing(self, admin_client, spy):
         before = _hashes()
@@ -235,7 +240,13 @@ class TestPage:
         assert '/import"' not in html                   # no per-dataset import form
         # Order: import, then the pipeline, then results, then the datasets.
         assert (html.index('id="importAllCard"') < html.index('id="dsPipelineCard"')
-                < html.index('id="dsResultsCard"') < html.index('id="dsListCard"'))
+                < html.index('id="dsResultsCard"'))
+        # One tabbed card: imported files (first, shown), datasets, models,
+        # forecasts.
+        tabs = html[html.index('id="dsResultsCard"'):]
+        order = [tabs.index('id="dsTab%s"' % n) for n in ('Files', 'Datasets', 'Models', 'Forecasts')]
+        assert order == sorted(order)
+        assert 'tab-pane fade show active" id="dsTabFiles"' in html
 
     def test_import_is_disabled_while_a_pipeline_runs(self, admin_client):
         token = pipeline_lock.acquire('train', crop='rice', owner='other')

@@ -292,16 +292,15 @@ def test_the_card_renders_the_strip_and_the_why_link(app, admin_client,
     html = admin_client.get('/admin/datasets').get_data(as_text=True)
     # The one-pipeline overview (templates/_ds_overview.html) states both
     # outcomes and their reasons, and opens the row's details on its own.
-    res = html[html.index('id="dsOverviewResults"'):]
-    row = res[res.index('id="ovd-rice"') - 200:res.index('id="ovd-mango"')]
-    assert 'collapse show" id="ovd-rice"' in row
+    tab = html[html.index('id="dsOverviewDatasets"'):]
+    row = tab[tab.index('data-ds-row="rice"'):tab.index('data-ds-row="mango"')]
+    # The Datasets tab: both outcomes as badges, the forecast's reason beside
+    # it, and the classifier's refusal with every failed check under the row.
+    assert 'ds-ov-notmade' in row and '36 months' in row
+    assert 'data-ov-line="rice"' in row
     assert 'Training was blocked by the readiness gate.' in row
-    assert 'No forecast was produced from this data.' in row
     assert 'Rice Blast has 1 row' in row
-    assert '36 months' in row           # the forecast's reason
     assert '/admin/forecast?' not in html
-    main = res[res.index('data-ov-row="rice"'):res.index('id="ovd-rice"')]
-    assert 'ds-ov-blocked' in main and 'ds-ov-notmade' in main
 
 
 def test_the_status_endpoint_ships_the_strip_for_the_repaint(app, admin_client,

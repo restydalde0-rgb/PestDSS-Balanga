@@ -162,7 +162,10 @@ def test_the_dataset_page_carries_the_moved_sections(admin_client):
     # The console sits right under the pipeline strip, above the results: an
     # import redirects back here.
     assert (html.index('id="dsOverviewPipeline"') < html.index('id="runConsole"')
-            < html.index('id="dsOverviewResults"'))
+            < html.index('id="dsResultsCard"'))
+    # Models and forecasts are tabs of that card.
+    assert html.index('id="dsTabModels"') < html.index('id="models"')
+    assert html.index('id="dsTabForecasts"') < html.index('id="forecasts"')
 
 
 def test_the_removed_sections_are_gone(admin_client):

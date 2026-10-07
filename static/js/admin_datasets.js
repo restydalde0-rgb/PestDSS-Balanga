@@ -627,9 +627,12 @@ function wirePipelineStatus() {
   // stay open across a repaint.
   function swapOverview(ov) {
     if (!ov) return;
-    const open = Array.from(document.querySelectorAll('#dsOverviewResults .collapse.show'))
+    const open = Array.from(document.querySelectorAll('#dsOverviewFiles .collapse.show'))
       .map((el) => el.id);
-    [['dsOverviewPipeline', ov.pipeline], ['dsOverviewResults', ov.results]].forEach(([id, html]) => {
+    // Never repaint the dataset list under an open Actions menu.
+    const menuOpen = !!document.querySelector('#dsOverviewDatasets .dropdown-menu.show');
+    [['dsOverviewPipeline', ov.pipeline], ['dsOverviewFiles', ov.files],
+     ['dsOverviewDatasets', menuOpen ? null : ov.datasets]].forEach(([id, html]) => {
       const el = document.getElementById(id);
       if (el && html) el.outerHTML = html;
     });
@@ -694,7 +697,37 @@ function wirePipelineStatus() {
   timer = setTimeout(poll, INTERVAL_MS);
 }
 
+// ── Tabs: a link or a page address pointing INTO a hidden tab (#forecasts,
+// #versionsCard, #classScoresCard...) opens that tab first, then scrolls.
+function showTabFor(hash) {
+  if (!hash || hash.length < 2 || typeof bootstrap === 'undefined') return false;
+  let el = null;
+  try { el = document.querySelector(hash); } catch (e) { return false; }
+  const pane = el && el.closest('.tab-pane');
+  if (!pane) return false;
+  const btn = document.querySelector(`[data-bs-target="#${pane.id}"]`);
+  if (btn && !pane.classList.contains('active')) bootstrap.Tab.getOrCreateInstance(btn).show();
+  setTimeout(() => el.scrollIntoView({ behavior: 'smooth', block: 'start' }), 180);
+  return true;
+}
+
+function wireTabs() {
+  if (!document.getElementById('dsResultsCard')) return;
+  document.addEventListener('click', (ev) => {
+    const go = ev.target.closest('[data-ds-show-tab]');
+    if (go) {
+      const nav = document.querySelector(`.ds-tabs [data-bs-target="${go.dataset.dsShowTab}"]`);
+      if (nav) bootstrap.Tab.getOrCreateInstance(nav).show();
+      return;
+    }
+    const a = ev.target.closest('a[href^="#"]');
+    if (a && showTabFor(a.getAttribute('href'))) ev.preventDefault();
+  });
+  showTabFor(window.location.hash);
+}
+
 document.addEventListener('DOMContentLoaded', () => {
+  wireTabs();
   wireDatasetCards();
   wireRecordTable();
   wirePipelineStatus();

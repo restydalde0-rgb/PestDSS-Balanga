@@ -151,15 +151,23 @@ def _open_restore_panel(page, key):
     dialog body (id restore-<key>)."""
     panel = page.locator(f'#restore-{key}')
     if not panel.is_visible():
+        _open_datasets_tab(page)
         page.locator(f'[data-ds-row="{key}"] .dropdown-toggle').click()
         page.locator(f'[data-bs-target="#restoreModal-{key}"]').click()
         panel.wait_for(state='visible', timeout=5000)
     return panel
 
 
+def _open_datasets_tab(page):
+    page.locator('[data-bs-target="#dsTabDatasets"]').click()
+    page.locator('#dsTabDatasets').wait_for(state='visible', timeout=5000)
+
+
 def _open_remove(page):
-    """The first dataset's Remove item sits in its Actions menu."""
-    page.locator('#dsListCard .dropdown-toggle').first.click()
+    """The first dataset's Remove item sits in its Actions menu, in the
+    Datasets tab."""
+    _open_datasets_tab(page)
+    page.locator('#dsOverviewDatasets .dropdown-toggle').first.click()
     page.locator('.ds-remove-btn').first.click()
 
 

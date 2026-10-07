@@ -89,7 +89,35 @@
      its result is fresh), then the results and the dataset list. #}
   {% set ov_part = 'pipeline' %}{% include '_ds_overview.html' %}
   {% include '_ml_console.html' %}
-  {% set ov_part = 'results' %}{% include '_ds_overview.html' %}
+  {# Everything else in tabs, so the page stays short: the imported files
+     (default), the datasets with their tools, the models, the forecasts. #}
+  <div class="card border-0 shadow-sm mb-4 ds-tabs-card" id="dsResultsCard">
+    <div class="card-header bg-white pb-0 border-0">
+      <ul class="nav nav-tabs ds-tabs" role="tablist">
+        <li class="nav-item" role="presentation"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#dsTabFiles" type="button" role="tab"><i class="bi bi-file-earmark-spreadsheet me-1"></i><span data-i18n="ds-tab-files">Imported Files</span></button></li>
+        <li class="nav-item" role="presentation"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#dsTabDatasets" type="button" role="tab"><i class="bi bi-database me-1"></i><span data-i18n="ds-tab-datasets">Datasets</span></button></li>
+        <li class="nav-item" role="presentation"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#dsTabModels" type="button" role="tab"><i class="bi bi-cpu me-1"></i><span data-i18n="ds-tab-models">Models</span></button></li>
+        <li class="nav-item" role="presentation"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#dsTabForecasts" type="button" role="tab"><i class="bi bi-graph-up-arrow me-1"></i><span data-i18n="ds-tab-forecasts">Forecasts</span></button></li>
+      </ul>
+    </div>
+    <div class="tab-content">
+      <div class="tab-pane fade show active" id="dsTabFiles" role="tabpanel">
+        {% set ov_part = 'files' %}{% include '_ds_overview.html' %}
+      </div>
+      <div class="tab-pane fade" id="dsTabDatasets" role="tabpanel">
+        {% set ov_part = 'datasets' %}{% include '_ds_overview.html' %}
+      </div>
+      <div class="tab-pane fade p-3 p-md-4" id="dsTabModels" role="tabpanel">
+        {# Model scores, version history and rollback (formerly ML Management). #}
+        {% include '_ml_history.html' %}
+      </div>
+      <div class="tab-pane fade p-3 p-md-4" id="dsTabForecasts" role="tabpanel">
+        {# Each crop's live forecast, why none was produced, and forecast
+           version history with rollback (formerly Forecast Model Management). #}
+        {% include '_forecast_models.html' %}
+      </div>
+    </div>
+  </div>
   <div id="dsPipelineRoot" hidden
        data-running="{{ 1 if pipeline_running else 0 }}"
        data-status-url="{{ url_for('admin.datasets_pipeline_status') }}"></div>
@@ -147,12 +175,6 @@
   </div>
   {% endfor %}
 
-  {# Model scores, version history and rollback (formerly ML Management). #}
-  {% include '_ml_history.html' %}
-
-  {# Each crop's live forecast, why none was produced, and forecast version
-     history with rollback (formerly Forecast Model Management). #}
-  {% include '_forecast_models.html' %}
 </div>
 
 <!-- ── Remove Dataset modal (shared; context filled in by JS) ─────────────
