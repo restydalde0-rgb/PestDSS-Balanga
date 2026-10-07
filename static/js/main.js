@@ -330,6 +330,12 @@ var TRANSLATIONS = {
     'ds-ov-clean-labels': 'label spelling or case fixed',
     'ds-ov-clean-months': 'month names turned into numbers',
     'ds-ov-clean-numbers': 'numbers written the same way (e.g. 25 → 25.0)',
+    'ds-ov-clean-weather': 'empty weather filled from NASA POWER (that month in Balanga)',
+    'ds-wx-title': 'Weather reference', 'ds-wx-src': 'NASA POWER daily weather for Balanga',
+    'ds-wx-days': 'days', 'ds-wx-to': 'complete months to', 'ds-wx-updated': 'updated',
+    'ds-wx-use': "Fills Predict's weather, and any empty weather cell in an import with that month's values.",
+    'ds-wx-update': 'Update from NASA', 'ds-wx-load': 'Load NASA file…',
+    'ds-ia-weather-filled': 'row(s) had empty weather, filled from NASA POWER for that month in Balanga',
     'ds-ov-no-import': 'Shown after this dataset\'s first import here.',
     'ds-ov-rows-cleaned': 'rows cleaned (this import did not record the details).',
     'ds-ov-nothing-cleaned': 'Nothing needed cleaning.',
@@ -608,7 +614,7 @@ var TRANSLATIONS = {
     'predict-wsrc-historical-desc': '&mdash; load a month from the built-in reference (or the dataset, for newer years)',
     'predict-wsrc-year':    'Reference Year',
     'predict-wsrc-load':    'Load Month',
-    'predict-wsrc-historical-note': 'Uses the <strong>Month</strong> selected above. The values come from the <strong>built-in NASA POWER monthly reference for Balanga (2014&ndash;2024)</strong>, built from <strong>every day of each month</strong> (28&ndash;31 daily readings per month) and validated against PAGASA normals; it stays available even when the dataset is removed. Newer years appear when the imported dataset covers all twelve months; their values are averaged from the dataset&rsquo;s records. Every value stays editable &mdash; review the rainfall in particular.',
+    'predict-wsrc-historical-note': 'Uses the <strong>Month</strong> selected above. The values come from the system&rsquo;s <strong>NASA POWER daily weather for Balanga ({weatherspan})</strong>: each month is built from <strong>every day of that month</strong> (temperature and humidity averaged, rainfall totalled) and checked against PAGASA normals. It is updated from NASA as new months come out and stays available even when the dataset is removed. A year newer than that appears when the imported dataset covers all twelve of its months. Every value stays editable &mdash; review the rainfall in particular.',
     'predict-label-rainfall-mtd': 'Rainfall from the 1st of the month to the selected date (mm)',
     'predict-rainfall-partial-note': 'This is a partial-month rainfall total. Review and adjust it if you are testing a full-month scenario.',
     'predict-wsrc-loading': 'Retrieving weather&hellip;',
@@ -1347,6 +1353,12 @@ var TRANSLATIONS = {
     'ds-ov-clean-labels': 'inayos ang baybay o laki ng titik ng label',
     'ds-ov-clean-months': 'ginawang numero ang pangalan ng buwan',
     'ds-ov-clean-numbers': 'pare-pareho na ang pagsulat ng numero (hal. 25 → 25.0)',
+    'ds-ov-clean-weather': 'pinunan ang walang lamang panahon mula sa NASA POWER (buwang iyon sa Balanga)',
+    'ds-wx-title': 'Sanggunian ng panahon', 'ds-wx-src': 'araw-araw na panahon ng NASA POWER para sa Balanga',
+    'ds-wx-days': 'araw', 'ds-wx-to': 'kumpletong buwan hanggang', 'ds-wx-updated': 'na-update',
+    'ds-wx-use': 'Pinupunan nito ang panahon sa Predict, at ang anumang walang lamang cell ng panahon sa import gamit ang halaga ng buwang iyon.',
+    'ds-wx-update': 'I-update mula sa NASA', 'ds-wx-load': 'Mag-load ng file ng NASA…',
+    'ds-ia-weather-filled': 'na row ang walang laman na panahon, pinunan mula sa NASA POWER para sa buwang iyon sa Balanga',
     'ds-ov-no-import': 'Makikita pagkatapos ng unang import ng dataset na ito dito.',
     'ds-ov-rows-cleaned': 'row ang nilinis (hindi naitala ng import na ito ang detalye).',
     'ds-ov-nothing-cleaned': 'Walang kailangang linisin.',
@@ -1622,7 +1634,7 @@ var TRANSLATIONS = {
     'predict-wsrc-historical-desc': '&mdash; kumuha ng buwan mula sa built-in na sanggunian (o sa dataset, para sa mas bagong taon)',
     'predict-wsrc-year':    'Taon ng Sanggunian',
     'predict-wsrc-load':    'Kunin ang Buwan',
-    'predict-wsrc-historical-note': 'Ginagamit ang <strong>Buwan</strong> na napili sa itaas. Ang mga halaga ay mula sa <strong>built-in na NASA POWER buwanang sanggunian para sa Balanga (2014&ndash;2024)</strong>, na binuo mula sa <strong>bawat araw ng buwan</strong> (28&ndash;31 araw-araw na tala bawat buwan) at na-validate laban sa mga normal ng PAGASA; nananatili ito kahit alisin ang dataset. Lumalabas ang mas bagong taon kapag kumpleto ang labindalawang buwan nito sa na-import na dataset; ang mga halaga nito ay katamtaman ng mga tala ng dataset. Nananatiling nae-edit ang lahat ng halaga &mdash; suriin lalo na ang ulan.',
+    'predict-wsrc-historical-note': 'Ginagamit ang <strong>Buwan</strong> na napili sa itaas. Ang mga halaga ay mula sa <strong>araw-araw na panahon ng NASA POWER para sa Balanga ({weatherspan})</strong> ng sistema: bawat buwan ay binuo mula sa <strong>bawat araw ng buwang iyon</strong> (katamtaman ang temperatura at halumigmig, kabuuan ang ulan) at sinuri laban sa mga normal ng PAGASA. Ina-update ito mula sa NASA habang lumalabas ang mga bagong buwan at nananatili kahit alisin ang dataset. Lumalabas ang mas bagong taon kapag kumpleto ang labindalawang buwan nito sa na-import na dataset. Nananatiling nae-edit ang lahat ng halaga &mdash; suriin lalo na ang ulan.',
     'predict-label-rainfall-mtd': 'Ulan mula ika-1 ng buwan hanggang sa napiling petsa (mm)',
     'predict-rainfall-partial-note': 'Ito ay bahagyang kabuuan ng ulan sa buwan. Suriin at ayusin ito kung buong buwan ang gusto mong subukan.',
     'predict-wsrc-loading': 'Kinukuha ang datos ng panahon&hellip;',
@@ -2127,8 +2139,14 @@ function yearSpan() {
   return m ? (m.getAttribute('content') || '') : '';
 }
 
+function weatherSpan() {
+  var m = document.querySelector('meta[name="weather-span"]');
+  return (m && m.content) || '';
+}
+
 function fillTokens(text) {
-  return String(text).replace(/\{yearspan\}/g, yearSpan());
+  return String(text).replace(/\{yearspan\}/g, yearSpan())
+                     .replace(/\{weatherspan\}/g, weatherSpan());
 }
 
 function applyLanguage(lang) {

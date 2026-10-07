@@ -9,6 +9,7 @@
   <meta name="csrf-token" content="{{ csrf_token() }}" />
   {# Crops the current dataset has no rows for: main.js greys their crop
      buttons out on every page (one dataset -- only the crops in it are active). #}
+  <meta name="weather-span" content="{{ weather_span or '' }}" />
   <meta name="crops-without-data" content="{{ (crops_without_data or [])|join(',') }}" />
   {# Recorded year span of the project's pest datasets, computed from the files
      themselves (routes._crop_year_coverage). Pre-wrapped as " (2014-2026)", or

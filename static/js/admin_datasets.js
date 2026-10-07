@@ -151,7 +151,8 @@ function renderImportCheck(data) {
     let result;
     if (c.ok) {
       result = `<i class="bi bi-check-circle-fill text-success me-1"></i><strong>${n(c.keep)}</strong> ${esc(iaT('ds-ia-kept', 'kept'))}`
-        + (c.reject ? `, <strong>${n(c.reject)}</strong> ${esc(iaT('ds-ia-rejected', 'rejected'))}` : '');
+        + (c.reject ? `, <strong>${n(c.reject)}</strong> ${esc(iaT('ds-ia-rejected', 'rejected'))}` : '')
+        + (c.weather_filled ? `<div class="small text-muted"><i class="bi bi-cloud-sun me-1"></i><strong>${n(c.weather_filled)}</strong> ${esc(iaT('ds-ia-weather-filled', 'row(s) had empty weather, filled from NASA POWER for that month in Balanga'))}</div>` : '');
     } else {
       result = `<i class="bi bi-x-circle-fill text-danger me-1"></i>${esc(c.error)}`;
     }
@@ -727,3 +728,16 @@ document.addEventListener('DOMContentLoaded', () => {
   wireRecordTable();
   wirePipelineStatus();
 });
+
+
+// Weather reference: picking a NASA file sends it straight away; Update shows
+// it is working (the download can take a few seconds).
+(function () {
+  const file = document.getElementById('weatherLoadFile');
+  if (file) file.addEventListener('change', () => { if (file.files.length) file.form.submit(); });
+  const upd = document.getElementById('weatherUpdateForm');
+  if (upd) upd.addEventListener('submit', () => {
+    const b = upd.querySelector('button');
+    if (b) { b.disabled = true; b.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>…'; }
+  });
+})();

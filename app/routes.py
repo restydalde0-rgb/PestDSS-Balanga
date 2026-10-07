@@ -1030,7 +1030,24 @@ def _inject_coverage():
     """
     # Crops the current dataset has no rows for (one dataset): every page
     # greys them out the same way. Overridden by a route that passes its own.
-    return {'coverage': _LazyCoverage(), 'crops_without_data': _crops_without_data()}
+    return {'coverage': _LazyCoverage(), 'crops_without_data': _crops_without_data(),
+            'weather_span': _weather_span()}
+
+
+def _weather_span():
+    """'January 1991 – September 2026': what the built-in NASA weather
+    reference covers (complete months), for the pages that describe it."""
+    try:
+        from app import weather_reference as wr
+        m = wr.monthly()
+        if m is None or m.empty:
+            return ''
+        import calendar as _cal
+        f, l = m.iloc[0], m.iloc[-1]
+        return '%s %d – %s %d' % (_cal.month_name[int(f['Month'])], int(f['Year']),
+                                  _cal.month_name[int(l['Month'])], int(l['Year']))
+    except Exception:                                           # noqa: BLE001
+        return ''
 
 
 #: What a dashboard date box accepts. The browser's own date input produces

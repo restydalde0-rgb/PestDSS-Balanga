@@ -191,11 +191,69 @@ def _canonical_flag(value):
 # ── Validation + cleaning ────────────────────────────────────────────────────
 
 #: What each kind of cleaning change is called on the page.
-CORRECTION_KINDS = ('spaces', 'labels', 'months', 'numbers')
+CORRECTION_KINDS = ('spaces', 'labels', 'months', 'numbers', 'weather')
+#: Weather columns a crop row may leave empty: they are filled from the
+#: built-in NASA POWER reference for that row's month (app/weather_reference).
+WEATHER_FILL_COLS = ('temp', 'tempmax', 'tempmin', 'humidity', 'rainfall')
+
+
+def _is_blank(value):
+    return value is None or (isinstance(value, float) and pd.isna(value)) \
+        or (isinstance(value, str) and not value.strip())
+
+
+def _fill_weather(original, work):
+    """Fill EMPTY weather cells with that month's NASA POWER values.
+
+    Only cells that were blank in the uploaded file -- a cell holding text
+    that is not a number is still rejected, never overwritten. Needs a valid
+    Year and Month on the row. Months newer than the reference are fetched
+    from NASA once (weather_reference.ensure_months); a month NASA does not
+    have is left empty, so the row is rejected with that reason.
+
+    Returns ({row index: [columns filled]}, {row index: 'YYYY-MM'} for rows
+    whose month the reference does not have).
+    """
+    cols = [c for c in WEATHER_FILL_COLS if c in work.columns]
+    if not cols or not {'Year', 'Month'} <= set(work.columns):
+        return {}, {}
+    year = pd.to_numeric(work['Year'], errors='coerce')
+    month = pd.to_numeric(work['Month'], errors='coerce')
+    blank = pd.DataFrame({c: original[c].map(_is_blank) for c in cols})
+    need = blank.any(axis=1) & year.notna() & month.between(1, 12)
+    if not need.any():
+        return {}, {}
+    try:
+        from app import weather_reference as wr
+    except Exception:                                           # noqa: BLE001
+        return {}, {}
+    months = sorted({(int(y), int(m)) for y, m in zip(year[need], month[need])})
+    try:
+        wr.ensure_months(months)
+    except Exception:                                           # noqa: BLE001
+        pass
+    filled, missing = {}, {}
+    cache = {}
+    for i in need[need].index:
+        ym = (int(year[i]), int(month[i]))
+        if ym not in cache:
+            cache[ym] = wr.month_values(*ym)
+        vals = cache[ym]
+        if vals is None:
+            missing[i] = '%d-%02d' % ym
+            continue
+        done = []
+        for c in cols:
+            if blank.at[i, c]:
+                work.at[i, c] = vals[c]
+                done.append(c)
+        if done:
+            filled[i] = done
+    return filled, missing
 _LABEL_COLS = ('Pest', 'Growth_Stage', 'Crop', 'is_real')
 
 
-def _corrections(original, work, kept, numeric, is_weather):
+def _corrections(original, work, kept, numeric, is_weather, filled=None):
     """WHAT cleaning changed, by kind, among the rows that were kept.
 
     [{'kind', 'cells', 'columns': {column: cells}}] in CORRECTION_KINDS order,
@@ -207,7 +265,9 @@ def _corrections(original, work, kept, numeric, is_weather):
                  standard spelling or case
       months  -- a month name was turned into its number
       numbers -- a number was written in the standard form (e.g. 25 -> 25.0)
+      weather -- an empty weather cell was filled from NASA POWER for that month
     """
+    filled = filled or {}
     out = {k: {} for k in CORRECTION_KINDS}
     for c in original.columns:
         if c not in work.columns:
@@ -218,6 +278,13 @@ def _corrections(original, work, kept, numeric, is_weather):
         if not changed.any():
             continue
         b, a = before[changed], after[changed]
+        if c in WEATHER_FILL_COLS and filled:
+            weather = [i for i in b.index if c in filled.get(i, ())]
+            for _ in weather:
+                out['weather'][c] = out['weather'].get(c, 0) + 1
+            b = b.drop(weather)
+            if b.empty:
+                continue
         if c in numeric:
             kind_of = ['months' if (c == 'Month' and not is_weather
                                     and not str(x).strip().replace('.', '', 1).isdigit())
@@ -282,6 +349,9 @@ def clean_and_validate(key, df):
         if c in work.columns:
             work[c] = pd.to_numeric(work[c], errors='coerce')
 
+    # 4b) Empty weather -> that month's NASA POWER values (crop datasets).
+    filled, no_ref = ({}, {}) if is_weather else _fill_weather(original, work)
+
     # ── Per-row validation ──
     reasons, suggestions, corrected = [], [], []
     for i in range(len(work)):
@@ -296,7 +366,11 @@ def clean_and_validate(key, df):
             val = row[c]
             if pd.isna(val):
                 if not optional:
-                    errs.append(f'{c} is missing or not a number ({desc})')
+                    if c in WEATHER_FILL_COLS and i in no_ref:
+                        errs.append(f'{c} is missing and the NASA weather for '
+                                    f'{no_ref[i]} is not available yet')
+                    else:
+                        errs.append(f'{c} is missing or not a number ({desc})')
                 continue
             if lo is not None and val < lo:
                 errs.append(f'{c}={val} below minimum ({desc})')
@@ -400,7 +474,8 @@ def clean_and_validate(key, df):
         'valid_rows':         n_before_dedup,
         'rows_corrected':     rows_corrected,
         'corrections':        _corrections(original, work, ~bad_mask.values,
-                                           numeric, is_weather),
+                                           numeric, is_weather, filled),
+        'weather_filled':     sum(1 for i in filled if not bad_mask.iloc[i]),
         'duplicates_removed': duplicates_removed,
         'rows_rejected':      int(bad_mask.sum()),
         'final_row_count':    len(clean),

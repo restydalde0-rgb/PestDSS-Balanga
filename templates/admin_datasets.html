@@ -79,6 +79,29 @@
       {# Why the picker is disabled -- said in the card, in words that stay
          true for every crop of a several-crop run (the strip below names the
          crop being trained right now). #}
+      {# The built-in NASA weather reference: what fills Predict's weather and
+         any empty weather cell in an import (app/weather_reference). #}
+      {% if weather and weather.available %}
+      <div class="border-top mt-3 pt-3 d-flex flex-wrap align-items-center gap-2 small" id="weatherRefRow">
+        <i class="bi bi-cloud-sun text-primary fs-5"></i>
+        <div class="me-auto">
+          <strong data-i18n="ds-wx-title">Weather reference</strong> —
+          <span data-i18n="ds-wx-src">NASA POWER daily weather for Balanga</span>:
+          {{ weather.first_label }} – {{ weather.last_label }} · {{ '{:,}'.format(weather.days) }} <span data-i18n="ds-wx-days">days</span>
+          · <span data-i18n="ds-wx-to">complete months to</span> {{ weather.last_month_label }}{% if weather.updated_at %} · <span data-i18n="ds-wx-updated">updated</span> {{ weather.updated_at }}{% endif %}
+          <div class="text-muted" data-i18n="ds-wx-use">Fills Predict's weather, and any empty weather cell in an import with that month's values.</div>
+        </div>
+        <form method="POST" action="{{ url_for('admin.weather_update') }}" class="d-inline" id="weatherUpdateForm">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+          <button type="submit" class="btn btn-sm btn-outline-primary"><i class="bi bi-arrow-repeat me-1"></i><span data-i18n="ds-wx-update">Update from NASA</span></button>
+        </form>
+        <form method="POST" action="{{ url_for('admin.weather_load') }}" enctype="multipart/form-data" class="d-inline" id="weatherLoadForm">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+          <label class="btn btn-sm btn-outline-secondary mb-0"><i class="bi bi-file-earmark-arrow-up me-1"></i><span data-i18n="ds-wx-load">Load NASA file…</span>
+            <input type="file" name="file" accept=".csv" class="d-none" id="weatherLoadFile" /></label>
+        </form>
+      </div>
+      {% endif %}
       {% if pipeline_busy %}
       <div class="small text-info mt-3 mb-0" id="pipelineBusyBanner">
         <i class="bi bi-hourglass-split me-1"></i><strong data-i18n="ds-pipeline-running">A pipeline is running.</strong>

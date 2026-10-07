@@ -35,6 +35,7 @@ CORRECTION_TEXT = {
     'labels': 'label spelling or case fixed',
     'months': 'month names turned into numbers',
     'numbers': 'numbers written the same way (e.g. 25 → 25.0)',
+    'weather': 'empty weather filled from NASA POWER (that month in Balanga)',
 }
 
 

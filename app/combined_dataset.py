@@ -225,6 +225,7 @@ def check(uploads):
                     r['example_row'] = _where(origin, r['example_row'])
             row.update(ok=bool(pv.get('would_commit')), keep=pv['would_keep'],
                        reject=pv['would_reject'], corrected=pv['rows_corrected'],
+                       weather_filled=pv.get('weather_filled', 0),
                        rejection_reasons=reasons)
             if not pv.get('would_commit'):
                 row['error'] = 'No %s row passed the checks.' % CROP_NAME[key]

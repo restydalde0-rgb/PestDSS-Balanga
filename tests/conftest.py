@@ -228,6 +228,23 @@ def _sandbox_job_state(monkeypatch):
     yield
 
 
+@pytest.fixture(autouse=True)
+def _no_nasa_downloads(monkeypatch):
+    """No test reaches NASA or writes the real weather reference
+    (data/raw/weather ds/nasa_power_balanga_daily.csv). An update attempted
+    during a test fails like an offline server would; tests that exercise the
+    update itself point weather_reference at a temporary file and replace
+    fetch_from_nasa with their own fake."""
+    from app import weather_reference as wr
+
+    def _offline(*_a, **_k):
+        raise wr.WeatherReferenceError('NASA downloads are switched off in tests.')
+    monkeypatch.setattr(wr, 'fetch_from_nasa', _offline)
+    monkeypatch.setitem(wr._last_try, 'ok', None)
+    monkeypatch.setitem(wr._last_try, 'at', 0.0)
+    yield
+
+
 # ── Live-file guard ───────────────────────────────────────────────────────────
 #
 # WHY THIS EXISTS, AND WHY IT IS SEPARATE FROM EVERYTHING ELSE
