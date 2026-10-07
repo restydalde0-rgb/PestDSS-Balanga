@@ -626,3 +626,24 @@ class TestFarmMapReportsAndTheRest:
         ok, message = fo.add_to_dataset(1, 'admin')
         assert not ok and 'no Mango data in the current dataset' in message
         assert not os.path.exists(ds.DATASETS['mango']['path'])
+
+
+class TestPredictApi:
+    """/api/predict follows the same rule as the Predict page."""
+
+    BODY = {'crop_type': 'Mango', 'barangay': 'Central', 'month': 2, 'temp': 27.0,
+            'humidity': 75.0, 'rainfall': 20.0, 'growth_stage': 'Flowering'}
+
+    def test_a_crop_without_data_is_refused(self, staff_client, monkeypatch):
+        from app import routes
+        os.remove(ds.DATASETS['mango']['path'])
+        monkeypatch.setattr(routes, 'predict_mango_ml', lambda *a: pytest.fail('model must not run'))
+        r = staff_client.post('/api/predict', json=self.BODY,
+                              headers={'X-CSRFToken': 'x'})
+        if r.status_code == 400 and b'CSRF' in r.data:     # CSRF on: send a real token
+            html = staff_client.get('/predict').get_data(as_text=True)
+            import re
+            tok = re.search(r'name="csrf-token" content="([^"]+)"', html).group(1)
+            r = staff_client.post('/api/predict', json=self.BODY, headers={'X-CSRFToken': tok})
+        assert r.status_code == 409
+        assert 'no Mango data in the current dataset' in r.get_json()['message']

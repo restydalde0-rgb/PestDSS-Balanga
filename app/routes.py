@@ -2490,6 +2490,14 @@ def api_predict():
         tempmin  = float(data.get('tempmin', temp - 4))
         rainfall = float(data['rainfall'])
 
+        # Same rule as the Predict page: a crop with no data in the current
+        # dataset has no active model, so no prediction is made for it.
+        if crop_type in _crops_without_data():
+            return jsonify({'status': 'error',
+                            'message': ('There is no %s data in the current dataset, so no '
+                                        '%s model is active. Import a dataset that includes '
+                                        '%s rows.' % (crop_type, crop_type, crop_type))}), 409
+
         if crop_type == 'Rice':
             result  = rice_predict(month, temp, tempmax, tempmin, humidity, rainfall, growth_stage)
             result['method']        = 'Machine Learning (Decision Tree + Random Forest)'
