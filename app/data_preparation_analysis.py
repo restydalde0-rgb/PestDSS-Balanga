@@ -881,7 +881,7 @@ def get_preparation(key):
             return hit[1]
 
     if ds.fingerprint(key) is None:
-        return {'exists': False, 'key': key, 'error': 'Dataset file not found.'}
+        return {'exists': False, 'key': key, 'error': ds.missing_text(key)}
 
     payload = _py(_compute(key))
     with _lock:

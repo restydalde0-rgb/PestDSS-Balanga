@@ -10,7 +10,7 @@
    are -- no new rendering code, no duplicated markup -- and keeps a 12-section
    dashboard off the ML page for the majority of visits that never open it. #}
 {% block content %}
-<div class="container py-4" id="edaRoot">
+<div class="container py-4" id="edaRoot" data-eda-snapshot="1">
 
   <div class="mb-3 fade-rise">
     <a href="{{ url_for('admin.datasets_page') + '#models' }}" class="btn btn-sm btn-outline-secondary mb-3">
@@ -34,6 +34,19 @@
     it stands today. For the current dataset, see
     <a href="{{ url_for('admin.eda_page') }}">Data Understanding</a>.
   </div>
+
+  {% if dataset_state != 'current' %}
+  <div class="alert alert-warning py-2 px-3 small fade-rise-2" id="edaOtherDataset">
+    <i class="bi bi-exclamation-triangle me-1"></i>
+    <strong>This model was not trained on the dataset in use now.</strong>
+    {% if current_rows is not none %}The current {{ version.track|title }} data has
+    <strong>{{ '{:,}'.format(current_rows) }}</strong> rows; the figures below are from the
+    older data this model was trained on.{% elif version.track in ('rice', 'mango', 'eggplant') %}There is
+    no {{ version.track|title }} data in the current dataset; the figures below are from the
+    older data this model was trained on.{% else %}The figures below are from the older data
+    this model was trained on.{% endif %}
+  </div>
+  {% endif %}
 
   {# One button, so the existing switcher wiring loads this candidate's stored
      payload with no change to the JS. #}

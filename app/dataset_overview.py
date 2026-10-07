@@ -377,7 +377,8 @@ def _system_step(rows, field, done_word, label, verb):
         return 'warning', '%d of %d %s; none made for %s.' % (good, len(states), done_word,
                                                               names('not_produced'))
     if good == len(states):
-        return 'done', '%s %s.' % (label % len(states), done_word)
+        n = len(states)
+        return 'done', '%s %s.' % (label % (n, '' if n == 1 else 's'), done_word)
     return 'pending', 'Runs automatically after an import.'
 
 
@@ -413,9 +414,9 @@ def steps(rows, batch, holder):
     for r in eda_rows:
         if r.get('model_state') == 'waiting':
             r['eda_sys'] = 'waiting'
-    out.append(('eda',) + _system_step(eda_rows, 'eda_sys', 'taken', 'EDA for %d crops', 'Analysing'))
-    out.append(('models',) + _system_step(crop_rows, 'model_state', 'live', '%d models', 'Training'))
-    out.append(('forecast',) + _system_step(crop_rows, 'forecast_state', 'live', '%d forecasts', 'Forecasting'))
+    out.append(('eda',) + _system_step(eda_rows, 'eda_sys', 'taken', 'EDA for %d crop%s', 'Analysing'))
+    out.append(('models',) + _system_step(crop_rows, 'model_state', 'live', '%d model%s', 'Training'))
+    out.append(('forecast',) + _system_step(crop_rows, 'forecast_state', 'live', '%d forecast%s', 'Forecasting'))
     return [{'key': k, 'label': STEP_LABELS[k], 'state': st, 'detail': d} for k, st, d in out]
 
 

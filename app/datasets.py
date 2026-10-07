@@ -429,6 +429,17 @@ def _invalidate_caches():
 
 # ─────────────────────── fingerprint / status / state ───────────────────────
 
+def missing_text(key):
+    """Why a dataset has nothing to show. A crop the current dataset has no
+    rows for is a normal state (one dataset: an import holds only the crops
+    its file had), so it is said plainly rather than as a missing file."""
+    if key in ('rice', 'mango', 'eggplant'):
+        crop = key.title()
+        return ('There is no %s data in the current dataset. Import a dataset '
+                'that includes %s rows.' % (crop, crop))
+    return 'Dataset file not found.'
+
+
 def fingerprint(key):
     """SHA-256 of the active dataset file (short hex). Lets the system tell,
     truthfully, whether a model was trained from the file currently on disk."""

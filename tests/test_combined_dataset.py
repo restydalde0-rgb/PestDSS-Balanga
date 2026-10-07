@@ -470,3 +470,100 @@ class TestModelsOfCropsWithoutData:
         os.remove(ds.DATASETS['mango']['path'])
         out = routes.load_crop_models()
         assert 'mango_pest' not in out and 'eggplant_pest' in out
+
+
+class TestEveryPageFollowsTheDataset:
+    """After an import that leaves a crop with no data, admin pages say so
+    plainly: no stale scores, no 'Failed' for a crop the file did not have,
+    and nothing from an older dataset presented as current."""
+
+    def test_model_understanding(self):
+        from app import model_analysis as ma
+        os.remove(ds.DATASETS['mango']['path'])
+        out = ma.get_model_understanding('mango')
+        assert out['exists'] is False and 'no Mango data' in out['error']
+
+    def test_data_pages_say_there_is_no_data(self):
+        from app import data_preparation_analysis as dpa, dataset_profile as dp, eda_analysis as ea
+        os.remove(ds.DATASETS['eggplant']['path'])
+        for out in (ea.get_eda('eggplant'), dp.get_profile('eggplant'),
+                    dpa.get_preparation('eggplant')):
+            assert out['exists'] is False and 'no Eggplant data' in out['error']
+
+    def test_research_validation(self):
+        from app import research_analysis as ra
+        os.remove(ds.DATASETS['mango']['path'])
+        os.remove(ds.DATASETS['eggplant']['path'])
+        s = ra.get_research_report()['sections']
+        assert s['overview']['crops_modelled'] == ['Rice']
+        assert [m['crop'] for m in s['comparison']['models']] == ['Rice']
+        checks = {c['name']: c for c in s['validation']['checks']}
+        assert 'mango' not in checks['Model currency']['detail'].lower()
+        assert '836' not in str(s['limitations'])
+
+    def test_system_health_has_no_failure_for_a_crop_without_data(self, admin_client):
+        os.remove(ds.DATASETS['mango']['path'])
+        rep = admin_client.get('/admin/system-excellence/data').get_json()
+        checks = []
+
+        def walk(o):
+            if isinstance(o, dict):
+                if 'name' in o and 'status' in o:
+                    checks.append(o)
+                for v in o.values():
+                    walk(v)
+            elif isinstance(o, list):
+                for v in o:
+                    walk(v)
+        walk(rep)
+        mango = [c for c in checks if 'mango' in str(c['name']).lower()
+                 and 'model files' not in c['name']]
+        bad = [c for c in mango if c['status'] not in ('Passed', 'Healthy')]
+        assert mango and not bad, bad
+        named = {c['name']: c for c in checks if 'group' not in c}     # the check lists
+        for name in ('Datasets readable', 'Fingerprints', 'Datasets available',
+                     'Prepared datasets available'):
+            assert named[name]['status'] == 'Passed', named[name]
+            assert 'Mango: no data in the current dataset' in named[name]['detail']
+        cards = {c['name']: c for c in checks if 'group' in c}         # the health cards
+        assert cards['Fingerprints']['status'] == 'Healthy'
+
+    def test_pipeline_steps_say_one_crop(self):
+        from app import dataset_overview as ov
+        rows = [{'key': 'rice', 'is_crop': True, 'in_batch': True, 'model_state': 'succeeded',
+                 'eda_state': 'done', 'forecast_state': 'succeeded'}]
+        steps = {s['key']: s['detail'] for s in ov.steps(rows, None, None)}
+        assert steps['eda'] == 'EDA for 1 crop taken.'
+        assert steps['models'] == '1 model live.' and steps['forecast'] == '1 forecast live.'
+
+
+class TestOlderDatasetModels:
+    """A model trained on a different (older) dataset is never presented as
+    the current one."""
+
+    def _version(self, fp):
+        import json
+        return {'id': 7, 'track': 'rice', 'version_label': 'rice_v20260923_122539',
+                'created_at': '2026-09-23 04:25:43', 'status': 'candidate', 'active': 0,
+                'archive_dir': 'models/versions/none',
+                'dataset_fingerprint': json.dumps({'rice': fp})}
+
+    def test_its_data_profile_says_so(self, admin_client, monkeypatch):
+        from app import model_review
+        monkeypatch.setattr(model_review, 'get_version', lambda vid: self._version('0' * 16))
+        html = admin_client.get('/admin/ml/version/7/eda').get_data(as_text=True)
+        assert 'id="edaOtherDataset"' in html and 'data-eda-snapshot="1"' in html
+        assert '{:,}'.format(_rows('rice')) in html
+        current = self._version(ds.fingerprint('rice'))
+        monkeypatch.setattr(model_review, 'get_version', lambda vid: current)
+        html = admin_client.get('/admin/ml/version/7/eda').get_data(as_text=True)
+        assert 'id="edaOtherDataset"' not in html
+
+    def test_the_dataset_tab_does_not_offer_it(self, monkeypatch):
+        from app import pipeline_view as pv
+        old, now = self._version('0' * 16), self._version(ds.fingerprint('rice'))
+        monkeypatch.setattr(mlops, 'pending_candidates', lambda track=None: [old])
+        assert pv._newest_candidate('rice')[0] is None
+        monkeypatch.setattr(mlops, 'pending_candidates', lambda track=None: [now, old])
+        row, _, _, count = pv._newest_candidate('rice')
+        assert row is now and count == 1

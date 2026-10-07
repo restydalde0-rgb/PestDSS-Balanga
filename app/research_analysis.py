@@ -113,7 +113,7 @@ def _s1_overview(profiles, versions, readiness_score):
         'last_training': last,
         'research_status': status,
         'overall_readiness': readiness_score,
-        'crops_modelled': [c[0] for c in CROPS],
+        'crops_modelled': [c[0] for c in _active_crops()],
         'datasets': len(DATASET_KEYS),
     }
 
@@ -193,7 +193,7 @@ def _s3_experiments(versions, training_events):
 
 def _s4_comparison(models):
     rows = []
-    for label, dkey, track, algo in CROPS:
+    for label, dkey, track, algo in _active_crops():
         mu = models.get(dkey, {}).get('sections', {})
         perf = mu.get('performance', {}).get('models', {})
         cv = mu.get('cross_validation', {}).get('models', {})
@@ -259,13 +259,17 @@ def _s6_validation(profiles, preps, models, pred_conf):
         checks.append({'name': name, 'status': status, 'detail': detail})
 
     # Dataset validation (avg validity across the crop datasets).
-    vals = [profiles[k]['quality']['validity'] for k in ('rice', 'mango', 'eggplant')
+    # Only the crops in the current dataset count: a crop the imported file
+    # did not include is not a fault (one dataset -- it simply has no data).
+    in_data = [c[1] for c in _active_crops()]
+    vals = [profiles[k]['quality']['validity'] for k in in_data
             if profiles.get(k, {}).get('exists')]
     avg_val = round(sum(vals) / len(vals), 1) if vals else 0
     add('Dataset validation', 'Passed' if avg_val >= 95 else ('Warning' if avg_val >= 80 else 'Failed'),
-        f'Average validity {avg_val}% across {len(vals)} of 3 crop training tables.'
-        if len(vals) < 3 else
-        f'Average validity {avg_val}% across the three crop training tables.')
+        f'Average validity {avg_val}% across {len(vals)} of {len(in_data)} crop training tables.'
+        if len(vals) < len(in_data) else
+        f'Average validity {avg_val}% across the {_crop_words(in_data)} training table'
+        f'{"s" if len(in_data) != 1 else ""}.')
 
     # Preparation quality (readiness pass ratio).
     #
@@ -275,19 +279,19 @@ def _s6_validation(profiles, preps, models, pred_conf):
     # `if preps.get(k)` passed and the subscript raised KeyError: 'sections',
     # taking down the whole page and all seven exports.
     prep_scores = [preps[k].get('sections', {}).get('readiness', {}).get('score_pct')
-                   for k in ('rice', 'mango', 'eggplant')
+                   for k in in_data
                    if preps.get(k, {}).get('exists')]
     prep_scores = [s for s in prep_scores if s is not None]
     avg_prep = round(sum(prep_scores) / len(prep_scores)) if prep_scores else 0
     add('Preparation quality', 'Passed' if avg_prep >= 85 else ('Warning' if avg_prep >= 60 else 'Failed'),
-        f'Average dataset readiness {avg_prep}% over {len(prep_scores)} of 3 datasets '
+        f'Average dataset readiness {avg_prep}% over {len(prep_scores)} of {len(in_data)} datasets '
         f'(schema, target, features, leakage-safe checks); the rest could not be read.'
-        if len(prep_scores) < 3 else
+        if len(prep_scores) < len(in_data) else
         f'Average dataset readiness {avg_prep}% (schema, target, features, leakage-safe checks).')
 
     # Model quality (avg pest CV mean).
     cvs = []
-    for _, dkey, _, _ in CROPS:
+    for _, dkey, _, _ in _active_crops():
         cv = models.get(dkey, {}).get('sections', {}).get('cross_validation', {}).get('models', {}).get('pest', {})
         if cv.get('mean') is not None:
             cvs.append(cv['mean'])
@@ -303,7 +307,7 @@ def _s6_validation(profiles, preps, models, pred_conf):
     # Names each track's ACTUAL status rather than assuming the remedy is a
     # retrain: 'Dataset Removed' cannot be retrained away, there is nothing left
     # to train from. See mlops.model_status.
-    track_status = {t: mlops.model_status(t) for t in ('rice', 'mango', 'eggplant')}
+    track_status = {t: mlops.model_status(t) for t in in_data}
     stale = {t: st for t, st in track_status.items() if st != 'Active'}
     add('Model currency', 'Passed' if not stale else 'Warning',
         'All active models match their training datasets.' if not stale
@@ -312,7 +316,8 @@ def _s6_validation(profiles, preps, models, pred_conf):
 
     # Coverage.
     add('Local coverage', 'Passed',
-        'Localized to Balanga City, Bataan across Rice, Mango and Eggplant with real NASA POWER weather.')
+        'Localized to Balanga City, Bataan across %s with real NASA POWER weather.'
+        % (_crop_words(in_data) or 'no crop yet'))
 
     passed = sum(1 for c in checks if c['status'] == 'Passed')
     scored = len(checks)
@@ -336,7 +341,7 @@ def _s7_limitations(preps, models):
     ]
     # Fold in any distinct model-limitation titles the sub-engines surfaced.
     seen = {i['title'] for i in items}
-    for _, dkey, _, _ in CROPS:
+    for _, dkey, _, _ in _active_crops():
         for it in models.get(dkey, {}).get('sections', {}).get('limitations', {}).get('items', []):
             if it['title'] not in seen:
                 items.append({'title': it['title'], 'detail': it['detail']})
@@ -386,7 +391,7 @@ def _s10_thesis(overview, validation):
 # ── Public API ───────────────────────────────────────────────────────────────
 
 def _signature():
-    fps = tuple(ds.fingerprint(k) for k in DATASET_KEYS)
+    fps = tuple(ds.fingerprint(k) for k in DATASET_KEYS) + tuple(mlops.crops_without_data())
     try:
         vers = tuple(sorted((t, v.get('version_label')) for t, v in mlops.active_versions().items()))
     except Exception:                                     # noqa: BLE001
@@ -401,6 +406,18 @@ def _pred_confidence():
     vals = [float(r[0]) for r in rows]
     return {'count': len(vals),
             'avg': round(sum(vals) / len(vals), 1) if vals else 0}
+
+
+def _crop_words(keys):
+    names = [k.title() for k in keys]
+    return names[0] if len(names) == 1 else (', '.join(names[:-1]) + ' and ' + names[-1] if names else '')
+
+
+def _active_crops():
+    """CROPS without the crops that have no data in the current dataset: their
+    models are not active, so they are not reported as results."""
+    off = set(mlops.crops_without_data())
+    return [c for c in CROPS if c[1] not in off]
 
 
 def _compute():

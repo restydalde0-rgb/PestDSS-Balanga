@@ -725,11 +725,17 @@ def _signature():
                  P.CROP_REPORT_FILE['mango'], P.CROP_REPORT_FILE['eggplant']):
         p = os.path.join(MODELS_DIR, name)
         mtimes.append(os.path.getmtime(p) if os.path.exists(p) else 0)
-    return (versions, tuple(mtimes))
+    return (versions, tuple(mtimes), tuple(mlops.crops_without_data()))
 
 
 def _compute(track):
     cfg = TRACKS[track]
+    if track in mlops.crops_without_data():
+        crop = track.title()
+        return {'exists': False, 'track': track, 'no_data': True,
+                'error': ('There is no %s data in the current dataset, so no %s '
+                          'model is active. Import a dataset that includes %s '
+                          'rows.' % (crop, crop, crop))}
     full = (mlops._load_json(cfg['report']) if cfg['flat']
             else mlops.crop_report(track))
     report = full if cfg['flat'] else full.get(track, {})

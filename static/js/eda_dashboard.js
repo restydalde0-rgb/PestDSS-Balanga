@@ -139,8 +139,11 @@
       body.appendChild(el('div', 'mt-3', '<div class="small text-muted mb-1">Column data types</div>' + chips));
     }
     body.appendChild(el('div', 'text-muted small mt-2',
-      '<i class="bi bi-clock-history me-1"></i>Analysed from the file as it stands now'
-      + ' · last modified ' + esc(d.last_modified)
+      (root.dataset.edaSnapshot
+        ? '<i class="bi bi-pin-angle me-1"></i>Snapshot taken when this model was trained'
+          + ' · training file last modified ' + esc(d.last_modified)
+        : '<i class="bi bi-clock-history me-1"></i>Analysed from the file as it stands now'
+          + ' · last modified ' + esc(d.last_modified))
       + ' · <a href="' + esc(DI_URL) + '">quality, validation &amp; readiness →</a>'));
     setBadge('overview', d.total_rows + ' rows', 'success');
   }

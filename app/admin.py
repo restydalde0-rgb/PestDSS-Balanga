@@ -1809,11 +1809,16 @@ def ml_restore_version(vid):
 @admin.route('/ml/version/<int:vid>/eda')
 def ml_version_eda(vid):
     """The stored exploratory profile of the table one candidate trained on."""
-    from app import model_review
+    from app import datasets as ds, model_restore, model_review
     version = model_review.get_version(vid)
     if not version:
         abort(404)
+    # Said plainly when this is not the data in use now: a snapshot of an older
+    # dataset must not read as the current one.
+    rows = {m['key']: m['records'] for m in ds.all_meta() if m['exists']}
     return render_template('admin_ml_eda.html', version=version,
+                           dataset_state=model_restore.version_dataset_state(version),
+                           current_rows=rows.get(version.get('track')),
                            **_eda_context())
 
 

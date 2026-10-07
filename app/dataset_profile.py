@@ -366,7 +366,7 @@ def get_profile(key):
             return hit[2]
 
     if fp is None:
-        return {'exists': False, 'error': 'Dataset file not found.'}
+        return {'exists': False, 'error': ds.missing_text(key)}
 
     df = ds.read_df(key)
     meta = ds.get_meta(key)

@@ -875,26 +875,20 @@
            when it can read one. #}
         <p class="small text-muted mb-1">
           Gini importance <strong>as recorded in the stored training reports</strong> — how much each input feature
-          contributed to the model's splits when that model was last trained and evaluated. Read from
-          <code>{{ fi_reports.Rice.file if fi_reports else 'evaluation_results.json' }}</code> for Rice,
-          <code>{{ fi_reports.Mango.file if fi_reports else 'crop_models_report.json' }}</code> for Mango and
-          <code>{{ fi_reports.Eggplant.file if fi_reports else 'crop_models_report.json' }}</code> for Eggplant;
-          not recomputed from the deployed classifier at page load. Identical method for every crop's pest model
-          (Decision Tree for Rice, Random Forest for Mango/Eggplant).
+          contributed to the model's splits when that model was last trained and evaluated, read from each
+          crop's stored report and not recomputed from the deployed classifier at page load. Identical method
+          for every crop's pest model (Decision Tree for Rice, Random Forest for Mango/Eggplant).
         </p>
         <p class="small text-muted mb-2">
           <i class="bi bi-clock-history me-1"></i>
           <strong>Each crop's report was generated separately, so these figures are not from one run.</strong>
-          {#- Mango and Eggplant are trained independently, so each has its own
-              report date. A crop not yet retrained on its own still reads the
-              legacy combined report, and then shares its date with the other. #}
-          {%- if fi_reports and fi_reports.Rice.generated_at and fi_reports.Mango.generated_at and fi_reports.Eggplant.generated_at %}
-          Rice: {{ fi_reports.Rice.generated_at.strftime('%d %b %Y') }}.
-          Mango: {{ fi_reports.Mango.generated_at.strftime('%d %b %Y') }}.
-          Eggplant: {{ fi_reports.Eggplant.generated_at.strftime('%d %b %Y') }}.
-          {%- else %}
-          Report timestamps are unavailable at render time.
-          {%- endif %}
+          {#- Only the crops shown (a crop with no data in the current dataset has
+              no active model, so it is not listed). A crop not yet retrained on
+              its own reads the legacy combined report and shares its date. #}
+          {%- for crop in fi_by_crop %}
+          {{ crop }}: <code>{{ fi_reports[crop].file if fi_reports and fi_reports.get(crop) else '—' }}</code>
+          {%- if fi_reports and fi_reports.get(crop) and fi_reports[crop].generated_at %}, {{ fi_reports[crop].generated_at.strftime('%d %b %Y') }}{% endif %}.
+          {%- endfor %}
           Compare importances within a crop, not across crops.
         </p>
         <div class="chart-box" style="height:260px"><canvas id="fiChart"></canvas></div>

@@ -123,6 +123,16 @@ def _status_roll(statuses):
     return 'Healthy'
 
 
+def _no_data_note(off):
+    return (' (%s: no data in the current dataset)' % ', '.join(sorted(k.title() for k in off))
+            if off else '')
+
+
+#: A crop the current dataset has no rows for (one dataset: the import holds
+#: only the crops its file had).
+NO_DATA = 'No data in the current dataset'
+
+
 def _check(name, ok, detail, warn=False):
     return {'name': name, 'status': 'Passed' if ok else ('Warning' if warn else 'Failed'),
             'detail': detail}
@@ -189,9 +199,17 @@ def _s1_health(db_counts, integrity, storage_total, preds):
     cards = []
 
     # Datasets
+    # One dataset: a crop the imported file did not include simply has no
+    # data. That is a normal state, not a broken file.
+    off = set(mlops.crops_without_data())
     ds_statuses = []
     for meta in ds.all_meta():
         ok = meta['exists']
+        if not ok and meta['key'] in off:
+            ds_statuses.append('Healthy')
+            cards.append({'name': meta['label'], 'group': 'Dataset', 'status': 'Healthy',
+                          'detail': NO_DATA})
+            continue
         st = 'Healthy' if ok else 'Failed'
         ds_statuses.append(st)
         cards.append({'name': meta['label'], 'group': 'Dataset', 'status': st,
@@ -199,6 +217,10 @@ def _s1_health(db_counts, integrity, storage_total, preds):
 
     # Models
     for track in LIVE_TRACKS:
+        if track in off:
+            cards.append({'name': f'{track.title()} model', 'group': 'Model',
+                          'status': 'Healthy', 'detail': 'Not active — ' + NO_DATA.lower()})
+            continue
         st = mlops.model_status(track)
         status = 'Healthy' if st == 'Active' else ('Warning' if st == 'Needs Retraining' else 'Failed' if 'Failed' in st else 'Warning')
         detail = st
@@ -223,10 +245,12 @@ def _s1_health(db_counts, integrity, storage_total, preds):
                   'detail': f'{nver} archived model versions'})
 
     # Fingerprints
-    fp_ok = all(ds.fingerprint(k) for k in ('rice', 'mango', 'eggplant', 'weather'))
+    fp_ok = all(ds.fingerprint(k) for k in ('rice', 'mango', 'eggplant', 'weather')
+                if k not in off)
     cards.append({'name': 'Fingerprints', 'group': 'Integrity',
                   'status': 'Healthy' if fp_ok else 'Warning',
-                  'detail': 'All dataset fingerprints computable' if fp_ok else 'A fingerprint is unavailable'})
+                  'detail': ('All dataset fingerprints computable' if fp_ok
+                             else 'A fingerprint is unavailable') + _no_data_note(off)})
 
     # Database
     db_ok = integrity == 'ok'
@@ -328,18 +352,29 @@ def _s2_performance(preds, versions):
 
 def _s3_integrity():
     checks = []
+    off = set(mlops.crops_without_data())
     # Datasets present
     for meta in ds.all_meta():
+        if not meta['exists'] and meta['key'] in off:
+            checks.append(_check(f'Dataset: {meta["label"]}', True, NO_DATA.lower()))
+            continue
         checks.append(_check(f'Dataset: {meta["label"]}', meta['exists'],
                              meta['filename'] if meta['exists'] else 'missing'))
     # Prepared crop tables
     for f in P.CROP_TABLE_FILES:
+        if f in {P.CROP_TABLE_FILE[k] for k in off}:
+            checks.append(_check(f'Prepared: {f}', True, NO_DATA.lower()))
+            continue
         checks.append(_check(f'Prepared: {f}', _exists('data', 'processed', f), f))
     # Model files
     # Live tracks only, through the same legacy-aware rule model_status uses:
     # a crop still served by the shared pre-split files is deployed, not broken.
     from app import model_removal
     for track in LIVE_TRACKS:
+        if track in off:
+            checks.append(_check(f'{track.title()} model files', True,
+                                 'not active — ' + NO_DATA.lower()))
+            continue
         missing = model_removal.missing_required(track)
         legacy = model_removal.served_by_legacy(track)
         detail = ('all present' if not missing else 'missing: ' + ', '.join(missing))
@@ -352,6 +387,9 @@ def _s3_integrity():
         ok = bool(mlops._load_json(j)) if _exists('models', j) else False
         checks.append(_check(f'Report: {j}', ok, 'parsed OK' if ok else 'missing / unreadable'))
     for crop in P.RF_CROPS:
+        if crop in off:
+            checks.append(_check(f'Report: {crop} metrics', True, NO_DATA.lower()))
+            continue
         rpt = mlops.crop_report(crop)
         own = _exists('models', P.CROP_REPORT_FILE[crop])
         ok = crop in rpt
@@ -370,6 +408,10 @@ def _s3_integrity():
     checks.append(_check('Model comparison report', _exists('MODEL_COMPARISON_REPORT.md'), 'MODEL_COMPARISON_REPORT.md', warn=True))
     # Fingerprints + version currency
     for k in ('rice', 'mango', 'eggplant'):
+        if k in off:
+            checks.append(_check(f'Fingerprint: {k}', True, NO_DATA.lower()))
+            checks.append(_check(f'Version match: {k}', True, NO_DATA.lower()))
+            continue
         checks.append(_check(f'Fingerprint: {k}', ds.fingerprint(k) is not None, 'computable'))
         # Read the STATE, not the boolean: 'dataset changed since training' is
         # the wrong sentence for a file that was deleted, and a removed dataset
@@ -418,9 +460,11 @@ def _s4_diagnostics():
     # legacy shared files during the gap is not reported as missing artifacts --
     # the same rule the Predict page and model_status use.
     from app import model_removal
+    off = set(mlops.crops_without_data())
     problems = []
     for track in LIVE_TRACKS:
-        problems += model_removal.missing_required(track)
+        if track not in off:           # a crop with no data has no active model
+            problems += model_removal.missing_required(track)
     checks.append(_check('Models', not problems,
                          'all model artifacts present and non-empty (not executed)'
                          if not problems else f'issues: {problems}'))
@@ -447,14 +491,20 @@ def _s4_diagnostics():
         checks.append(_check('Active-version guard', False,
                              'could not be checked: %s' % _exc))
     # Datasets readable (header only)
-    readable = True
-    for k in ('rice', 'mango', 'eggplant', 'weather'):
+    # Only the datasets in use: a crop the imported file did not include has no
+    # file, and that is not a fault. The detail says what was actually checked.
+    keys = [k for k in ('rice', 'mango', 'eggplant', 'weather') if k not in off]
+    bad = []
+    for k in keys:
         try:
             import pandas as pd
             pd.read_csv(ds.DATASETS[k]['path'], nrows=1, encoding='utf-8-sig')
         except Exception:                                 # noqa: BLE001
-            readable = False
-    checks.append(_check('Datasets readable', readable, 'all four parse (header read only)'))
+            bad.append(k)
+    checks.append(_check('Datasets readable', not bad,
+                         ('%d/%d in use parse (header read only)' % (len(keys), len(keys))
+                          if not bad else 'cannot read: ' + ', '.join(bad))
+                         + _no_data_note(off)))
     # Prediction pipeline present (files only — no run)
     # `problems` is the legacy-aware missing-artifact list computed above (it
     # replaced a raw file check that also produced a `missing` list).
@@ -467,15 +517,19 @@ def _s4_diagnostics():
     # is still served by.
     crop_reports_ok = all(
         _exists('models', P.CROP_REPORT_FILE[c])
-        or _exists('models', P.LEGACY_CROP_REPORT_FILE) for c in P.RF_CROPS)
+        or _exists('models', P.LEGACY_CROP_REPORT_FILE) for c in P.RF_CROPS if c not in off)
     checks.append(_check('Training outputs', _exists('models', 'evaluation_results.json') and crop_reports_ok,
                          'evaluation reports present'))
     # Research reports
     checks.append(_check('Research documentation', _exists('AUTH_RBAC_DEVELOPER_AUDIT.md') and _exists('PROJECT_ROADMAP.md'),
                          'audit + roadmap present'))
     # Fingerprints
-    checks.append(_check('Fingerprints', all(ds.fingerprint(k) for k in ('rice', 'mango', 'eggplant')),
-                         'all crop dataset fingerprints available'))
+    fp_keys = [k for k in ('rice', 'mango', 'eggplant') if k not in off]
+    fp_missing = [k for k in fp_keys if not ds.fingerprint(k)]
+    checks.append(_check('Fingerprints', not fp_missing,
+                         ('fingerprints available for %s' % (', '.join(fp_keys) or 'no crop')
+                          if not fp_missing else 'not computable: ' + ', '.join(fp_missing))
+                         + _no_data_note(off)))
     # Permissions (readable)
     perm_ok = os.access(os.path.join(BASE_DIR, 'models'), os.R_OK) and os.access(DB_PATH, os.R_OK)
     checks.append(_check('File permissions', perm_ok, 'models/ and database readable'))
@@ -504,11 +558,18 @@ def _s4_diagnostics():
 
 def _s5_deployment(research, db_counts):
     checks = []
-    checks.append(_check('Datasets available', all(m['exists'] for m in ds.all_meta()), '4/4 managed datasets present'))
-    checks.append(_check('Prepared datasets available',
-                         all(_exists('data', 'processed', f) for f in P.CROP_TABLE_FILES),
-                         '3/3 prepared crop tables present'))
-    resolved = {t: mlops.resolve_active(t) for t in LIVE_TRACKS}
+    off = set(mlops.crops_without_data())
+    metas = [m for m in ds.all_meta() if m['key'] not in off]
+    present = sum(1 for m in metas if m['exists'])
+    checks.append(_check('Datasets available', present == len(metas),
+                         '%d/%d datasets in use present' % (present, len(metas))
+                         + _no_data_note(off)))
+    tables = [k for k in ('rice', 'mango', 'eggplant') if k not in off]
+    have = sum(1 for k in tables if os.path.isfile(ds.DATASETS[k]['path']))
+    checks.append(_check('Prepared datasets available', have == len(tables),
+                         '%d/%d prepared crop tables present' % (have, len(tables))
+                         + _no_data_note(off)))
+    resolved = {t: mlops.resolve_active(t) for t in LIVE_TRACKS if t not in off}
     shared = sorted(t for t, (row, leg) in resolved.items() if row and leg)
     detail = 'active versions: ' + ', '.join(
         '%s=%s' % (t, row['version_label']) for t, (row, _l) in resolved.items() if row)
@@ -605,13 +666,19 @@ def _s8_metrics(preds, versions, storage_by_dir):
 # ── Section 10 — Final Release Checklist ─────────────────────────────────────
 
 def _s10_release(s3, s4, s5, db_counts):
+    # Only the crops in the current dataset (one dataset: a crop the imported
+    # file did not include has no data, and that is not a missing item).
+    off = set(mlops.crops_without_data())
+    in_data = [k for k in ('rice', 'mango', 'eggplant') if k not in off]
+    names = ', '.join(k.title() for k in in_data) or 'No crop'
     items = [
         ('Authentication', (db_counts.get('users') or 0) > 0, 'Login + sessions active; admin seeded.'),
         ('RBAC', True, 'Admin-only guard on every admin route; staff → 403.'),
         ('Dataset', s3['overall'] != 'Failed', 'Managed datasets present and validated.'),
-        ('Preparation', all(_exists('data', 'processed', f) for f in P.CROP_TABLE_FILES),
-         'Prepared crop tables present.'),
-        ('Models', all(mlops.resolve_active(t)[0] for t in LIVE_TRACKS), 'Rice, Mango and Eggplant models trained & active.'),
+        ('Preparation', bool(in_data) and all(os.path.isfile(ds.DATASETS[k]['path']) for k in in_data),
+         'Prepared crop tables present (%s).' % names),
+        ('Models', bool(in_data) and all(mlops.resolve_active(t)[0] for t in in_data),
+         '%s model%s trained & active.' % (names, '' if len(in_data) == 1 else 's')),
         ('Prediction', (db_counts.get('predictions') or 0) > 0, 'Prediction pipeline in use (records present).'),
         ('Research validation', s5.get('research_readiness') is not None, 'Research Validation module composes all phases.'),
         ('Documentation', all(os.path.isfile(os.path.join(BASE_DIR, d)) for d in DOC_WHITELIST), 'Core documents present.'),

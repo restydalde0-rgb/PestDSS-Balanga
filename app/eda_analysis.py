@@ -670,7 +670,7 @@ def get_eda(key):
 
     if ds.fingerprint(key) is None:
         return {'exists': False, 'key': key,
-                'error': 'Dataset file not found.'}
+                'error': ds.missing_text(key)}
 
     payload = _py(_compute(key))
     with _lock:

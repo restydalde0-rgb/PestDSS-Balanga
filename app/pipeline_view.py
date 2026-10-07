@@ -285,7 +285,13 @@ def _newest_candidate(track):
 
     A candidate now exists only when a run's automatic activation did not
     happen (or for a version older than that change)."""
-    pending = mlops.pending_candidates(track)
+    # A candidate known to come from a different dataset is not offered: it
+    # would put a model live that does not match the data in use (it stays in
+    # the version history). Nor is one for a crop with no data at all.
+    if track in mlops.crops_without_data():
+        return None, None, False, 0
+    pending = [r for r in mlops.pending_candidates(track)
+               if model_restore.version_dataset_state(r) != 'changed']
     if not pending:
         return None, None, False, 0
     row = pending[0]
