@@ -19,7 +19,7 @@
    the live status vocabulary, which stays identical everywhere it appears. #}
 {% macro workflow_map(active='data') %}
 {% set steps = [
-     ('data',  'bi-upload',        'Import Dataset',      'wf-s-import',    'You choose a CSV',  'wf-k-choose'),
+     ('data',  'bi-upload',        'Import Datasets',     'wf-s-import',    'You choose the CSV files', 'wf-k-choose'),
      ('data',  'bi-shield-check',  'Validation',          'wf-s-validation','Automatic',         'wf-k-auto'),
      ('data',  'bi-eraser',        'Data Cleaning',       'wf-s-cleaning',  'Automatic',         'wf-k-auto'),
      ('data',  'bi-magic',         'Feature Engineering', 'wf-s-features',  'Automatic',         'wf-k-auto'),

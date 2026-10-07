@@ -456,6 +456,68 @@ def test_an_exception_in_the_run_frees_both_the_slot_and_the_lock(ml_box, monkey
     assert pipeline_lock.status() is None
 
 
+def test_a_chain_trains_each_crop_in_turn_under_one_lock(ml_box, monkeypatch):
+    """The one-step import retrains several crops: start_task(..., then=[...]).
+    Each crop runs only after the previous run has finished, all under the SAME
+    lock (no other write can land between crops), released after the last.
+    A failed crop does not stop the next one: the crops are independent."""
+    seen = []
+
+    def _popen(*a, **k):
+        seen.append((mlops._job.get('task'), (pipeline_lock.status() or {}).get('token')))
+        return _FakeProc(beats=0, rc=1)          # failing runs: nothing archived
+
+    forecasts = []
+    monkeypatch.setattr(mlops.subprocess, 'Popen', _popen)
+    monkeypatch.setattr(fops, 'run_chained',
+                        lambda track, *a, **k: forecasts.append(track) or {'status': 'ok'})
+    token = pipeline_lock.acquire('import', crop='rice', owner='pytest')
+    ok, _ = mlops.start_task('train_rice', 'pytest', lock_token=token,
+                             then=['train_mango', 'train_eggplant'])
+    assert ok is True
+    deadline = time.time() + 30
+    while time.time() < deadline and (pipeline_lock.status() or mlops._job['running']):
+        time.sleep(0.05)
+
+    assert [t for t, _ in seen] == ['train_rice', 'train_mango', 'train_eggplant']
+    assert all(tok == token for _, tok in seen), 'a crop ran under another lock'
+    assert forecasts == ['forecast_rice', 'forecast_mango', 'forecast_eggplant']
+    assert pipeline_lock.status() is None, 'the lock must be released after the last crop'
+    assert mlops._job['running'] is False
+
+
+def test_a_chain_that_cannot_continue_releases_the_lock(ml_box, monkeypatch):
+    """If the next crop cannot start, the lock is given back and the refusal
+    logged, never left held."""
+    monkeypatch.setattr(mlops.subprocess, 'Popen', lambda *a, **k: _FakeProc(beats=0, rc=1))
+    monkeypatch.setattr(fops, 'run_chained', lambda *a, **k: {'status': 'ok'})
+    real = mlops.start_task
+    calls = []
+
+    def _start(task, *a, **k):
+        calls.append(task)
+        if task == 'train_mango':
+            return False, 'refused for the test'
+        return real(task, *a, **k)
+
+    monkeypatch.setattr(mlops, 'start_task', _start)
+    token = pipeline_lock.acquire('import', crop='rice', owner='pytest')
+    ok, _ = real('train_rice', 'pytest', lock_token=token,
+                 then=['train_mango', 'train_eggplant'])
+    assert ok
+    deadline = time.time() + 15
+    while time.time() < deadline and (pipeline_lock.status() or mlops._job['running']):
+        time.sleep(0.05)
+    assert calls == ['train_mango']
+    assert pipeline_lock.status() is None
+
+
+def test_only_training_can_be_chained(monkeypatch):
+    monkeypatch.setattr(mlops, '_launch', lambda *a, **k: pytest.fail('launched'))
+    assert mlops.start_task('train_rice', 'pytest', then=['eda'])[0] is False
+    assert mlops.start_task('eda', 'pytest', then=['train_rice'])[0] is False
+
+
 def test_the_lock_is_released_if_launch_fails(ml_box, monkeypatch):
     def _explode(*a, **k):
         raise OSError('disk full')

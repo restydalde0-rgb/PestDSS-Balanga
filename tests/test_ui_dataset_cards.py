@@ -274,7 +274,7 @@ def test_import_and_remove_are_both_wired(page):
     shared callback. Asserting both in one test states the invariant: every
     cards-page handler is registered, regardless of where it appears in the file.
     """
-    page.locator('.ds-import-btn').first.click()
+    page.locator('#importAllBtn').click()
     page.locator('#importModal').wait_for(state='visible', timeout=5000)
     page.locator('#importModal .btn-close').click()
     page.locator('#importModal').wait_for(state='hidden', timeout=5000)

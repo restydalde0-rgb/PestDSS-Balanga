@@ -1355,8 +1355,15 @@ def get_status():
 
 
 def start_task(task, username, candidate=True, lock_token=None, run_id=None,
-               trigger=None):
+               trigger=None, then=None):
     """Launch a task in a background subprocess. Returns (ok, message).
+
+    `then` is a list of further training tasks to run after this one, one at a
+    time, INSIDE THE SAME PIPELINE LOCK (the one-file import of several crops,
+    app/import_all.py). Each runs only after the previous run, its forecast and
+    its result are completely finished; the lock is released only after the
+    last. A follow-up that cannot start is logged and the lock released, so a
+    chain can never strand it.
 
     `trigger` records what started the run: 'upload' (a dataset import handed
     its lock over), 'restore' (a dataset restore did), or 'manual'. Defaults to
@@ -1403,6 +1410,11 @@ def start_task(task, username, candidate=True, lock_token=None, run_id=None,
     """
     if task not in TASKS:
         return False, 'Unknown task.'
+    then = list(then or [])
+    if any(t not in STAGED_TASKS for t in then):
+        return False, 'Only training tasks can follow a training run.'
+    if then and task not in STAGED_TASKS:
+        return False, 'Only a training run can be followed by another.'
     if not candidate and task in STAGED_TASKS:
         return False, ('Training always produces a candidate for review. '
                        'There is no path that deploys a model without '
@@ -1472,7 +1484,7 @@ def start_task(task, username, candidate=True, lock_token=None, run_id=None,
     try:
         return _launch(task, username, python, start_ts, lock_token,
                        upload_triggered=borrowed, run_id=run_id,
-                       trigger=trigger)
+                       trigger=trigger, then=then)
     except BaseException:
         # Anything that fails before the worker thread owns the lock must give
         # it back, or every write in the app is refused until it goes stale. A
@@ -1487,8 +1499,32 @@ def start_task(task, username, candidate=True, lock_token=None, run_id=None,
         raise
 
 
+def _start_next(then, username, lock_token, trigger):
+    """Start the next training of a chain under the lock it already holds.
+
+    Never raises and never strands the lock: if the next run cannot start, the
+    reason is logged and the lock released (the remaining crops stay imported
+    and can be retrained with "Retrain now").
+    """
+    nxt, rest = then[0], list(then[1:])
+    try:
+        ok, msg = start_task(nxt, username, candidate=True,
+                             lock_token=lock_token, trigger=trigger, then=rest)
+    except Exception as exc:                                    # noqa: BLE001
+        ok, msg = False, 'internal error: %s' % exc
+    if ok:
+        return
+    try:
+        log_action('Pipeline Auto-Start', target=nxt, status='Failed',
+                   details=('next crop in the import could not start: %s'
+                            % msg)[:900], username=username)
+    except Exception:                                           # noqa: BLE001
+        pass
+    pipeline_lock.release(lock_token)
+
+
 def _launch(task, username, python, start_ts, lock_token,
-            upload_triggered=False, run_id=None, trigger=None):
+            upload_triggered=False, run_id=None, trigger=None, then=None):
     """The body of start_task after the job slot and lock are claimed.
 
     `upload_triggered` is True when a dataset import handed its own lock over
@@ -1758,11 +1794,19 @@ def _launch(task, username, python, start_ts, lock_token,
                 _fallback_after_restore()
                 _chain_forecast()
             finally:
-                try:
-                    if lock_token:
-                        pipeline_lock.release(lock_token)
-                finally:
-                    _publish()
+                if then and lock_token:
+                    # The next crop keeps the lock: free the slot first (so
+                    # the next run can claim it), then hand the lock over.
+                    try:
+                        _publish()
+                    finally:
+                        _start_next(then, username, lock_token, trigger)
+                else:
+                    try:
+                        if lock_token:
+                            pipeline_lock.release(lock_token)
+                    finally:
+                        _publish()
 
     def _child_env():
         """Environment for the training subprocess.

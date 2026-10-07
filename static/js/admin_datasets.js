@@ -1,5 +1,5 @@
 // Dataset Management pages.
-// - admin_datasets.html: wires the shared Import CSV modal (data-* attrs).
+// - admin_datasets.html: wires the one Import Datasets modal (every dataset).
 // - dataset_view.html: builds the Add/Edit record modal dynamically from the
 //   column list JSON island, so one generic template serves every dataset.
 
@@ -20,47 +20,20 @@
 
 // ---- Dataset cards page (admin_datasets.html) ------------------------------
 function wireDatasetCards() {
-  // ---- Import modal (dataset cards page) ----
-  // Display only: the POST target and payload are unchanged. The wording adapts
-  // to what the card already knows — whether this dataset currently holds
-  // records (a replacement) or is empty/missing (a first import).
-  document.querySelectorAll('.ds-import-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const { key, label, records, exists, columns } = btn.dataset;
-      document.getElementById('importForm').action = `/admin/datasets/${key}/import`;
-      document.getElementById('importLabel').textContent = label;
-
-      const ctx = document.getElementById('importContext');
-      const hasData = exists === '1';
-      if (hasData) {
-        ctx.className = 'mb-3 small ds-modal-context is-replace';
-        ctx.innerHTML =
-          `<i class="bi bi-arrow-repeat me-1"></i><strong>Replacing an existing dataset.</strong> `
-          + `${Number(records).toLocaleString()} records are in use now. They stay live `
-          + `until the new file passes every check, and the current version is backed up first.`;
-      } else {
-        ctx.className = 'mb-3 small ds-modal-context is-first';
-        ctx.innerHTML =
-          '<i class="bi bi-stars me-1"></i><strong>First import.</strong> '
-          + 'This dataset is currently empty, so there is nothing to replace.';
-      }
-
-      document.getElementById('importHint').textContent =
-        `The file must have exactly ${columns} columns, in the documented order — `
-        + 'export the current dataset first if you want a template.';
-
-      // Keep the file input clean between openings (a stale selection here
-      // would silently re-submit the previous file).
-      const file = document.getElementById('importFile');
-      if (file) file.value = '';
-      // ...and with it any verdict about the file that is no longer chosen.
+  // ---- Import Datasets (one step for every dataset) ----
+  // The button opens the modal with a clean file picker; picking files checks
+  // them straight away (wireImportAll).
+  const importBtn = document.getElementById('importAllBtn');
+  if (importBtn) {
+    importBtn.addEventListener('click', () => {
+      const input = document.getElementById('importFiles');
+      if (input) input.value = '';     // a stale selection must never re-submit
       clearImportPreview();
-      const checkBtn = document.getElementById('importCheckBtn');
-      if (checkBtn) checkBtn.dataset.key = key;
-
+      const submit = document.getElementById('importSubmit');
+      if (submit) submit.disabled = true;
       new bootstrap.Modal(document.getElementById('importModal')).show();
     });
-  });
+  }
 
   // ---- Restore from backup (dataset cards page) ----
   // "Show all" reveals the snapshots past the first ten. Purely a display
@@ -120,109 +93,116 @@ function wireDatasetCards() {
     });
   });
 
-  wireImportPreview();
+  wireImportAll();
 }
 
-// ---- Check file first (dry run) ----
+// ---- Check the picked files (dry run) ----
 //
-// Asks the server what an import WOULD do, and shows it. The endpoint writes
-// nothing: no backup, no dataset, no state file, no rejected-rows report, and
-// it takes no pipeline lock. So this can be pressed as often as you like, and
-// Import remains its own deliberate click -- nothing is imported because you
-// looked at it.
+// Picking files asks the server which dataset each one is and what importing
+// it would keep or reject. The endpoint writes nothing and takes no lock.
+// Import is enabled only when EVERY file would import -- the server refuses
+// the whole set otherwise, so enabling it would only invite a refusal.
 function clearImportPreview() {
   const box = document.getElementById('importPreview');
   if (!box) return;
-  box.className = 'mt-2 d-none';
+  box.className = 'd-none';
   box.innerHTML = '';
 }
 
 function showImportPreview(tone, html) {
   const box = document.getElementById('importPreview');
   if (!box) return;
-  box.className = `mt-2 alert alert-${tone} py-2 px-3 small mb-0`;
+  box.className = `alert alert-${tone} py-2 px-3 small mb-0`;
   box.innerHTML = html;
 }
 
-function wireImportPreview() {
-  const btn = document.getElementById('importCheckBtn');
-  if (!btn || btn.dataset.wired === '1') return;
-  btn.dataset.wired = '1';
+function iaT(key, fallback) {
+  const v = (typeof getI18n === 'function') ? getI18n(key) : null;
+  return v || fallback;
+}
 
-  btn.addEventListener('click', async () => {
-    const key = btn.dataset.key;
-    const input = document.getElementById('importFile');
-    const file = input && input.files && input.files[0];
-    if (!key || !file) {
-      showImportPreview('warning', 'Choose a CSV file first, then check it.');
-      return;
-    }
+function wireImportAll() {
+  const form = document.getElementById('importForm');
+  const input = document.getElementById('importFiles');
+  const submit = document.getElementById('importSubmit');
+  if (!form || !input || form.dataset.wired === '1') return;
+  form.dataset.wired = '1';
+  let checkSeq = 0;
 
+  input.addEventListener('change', async () => {
+    submit.disabled = true;
+    const files = Array.from(input.files || []);
+    if (!files.length) { clearImportPreview(); return; }
     const body = new FormData();
-    body.append('file', file);
-    btn.disabled = true;
-    showImportPreview('light border', 'Checking the file…');
+    files.forEach((f) => body.append('files', f));
+    const seq = ++checkSeq;
+    showImportPreview('light border', iaT('ds-ia-checking', 'Checking the files…'));
     try {
       const doFetch = window.PestCSRF ? window.PestCSRF.fetch : fetch;
-      const resp = await doFetch(`/admin/datasets/${key}/preview`, {
+      const resp = await doFetch(form.dataset.checkUrl, {
         method: 'POST', body, credentials: 'same-origin',
       });
       const data = await resp.json();
-      renderImportPreview(data);
+      if (seq !== checkSeq) return;    // a newer selection replaced this one
+      renderImportCheck(data);
+      submit.disabled = !(data && data.ok === true);
     } catch (e) {
-      showImportPreview('warning',
-        'The file could not be checked just now. You can still import it — '
-        + 'the import runs the same validation and changes nothing until it passes.');
-    } finally {
-      btn.disabled = false;
+      if (seq !== checkSeq) return;
+      showImportPreview('warning', iaT('ds-ia-check-failed',
+        'The files could not be checked just now. Please try again.'));
     }
+  });
+
+  form.addEventListener('submit', (ev) => {
+    if (submit.disabled) { ev.preventDefault(); return; }
+    submit.disabled = true;            // one click, one import
   });
 }
 
-function renderImportPreview(data) {
+function renderImportCheck(data) {
   const esc = (s) => String(s === null || s === undefined ? '' : s)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-
-  if (!data || data.ok !== true) {
-    // A structural refusal is the same one the import itself would give, so it
-    // is reported as a refusal, not as a hiccup.
-    showImportPreview('danger',
-      '<strong>This file would be rejected.</strong>'
-      + `<div class="mt-1">${esc((data && data.error) || 'The file could not be read.')}</div>`
-      + '<div class="text-muted mt-1">Nothing was changed — this was only a check.</div>');
-    return;
-  }
-
   const n = (v) => Number(v || 0).toLocaleString();
-  const lines = [
-    `<div><strong>${n(data.uploaded_rows)}</strong> rows in the file.</div>`,
-    `<div><strong>${n(data.would_keep)}</strong> would be kept, `
-    + `<strong>${n(data.would_reject)}</strong> would be rejected.</div>`,
-  ];
-  if (data.rows_corrected) {
-    lines.push(`<div>${n(data.rows_corrected)} would be cleaned up `
-      + '(spacing, label spelling, number formats).</div>');
-  }
-  if (!data.would_commit) {
-    lines.unshift('<strong>This file would be rejected: no valid rows.</strong>');
-  }
-  // WHY they would be rejected, grouped. Same reading the card shows after a
-  // real import, from the same server-side summary.
-  const rr = data.rejection_reasons;
-  if (rr && rr.reasons && rr.reasons.length) {
-    const items = rr.reasons.map((r) => {
-      const eg = r.example_row ? ` <span class="text-muted">· e.g. row ${esc(r.example_row)}</span>` : '';
-      return `<li><strong>${n(r.count)}</strong> ${esc(r.reason)}${eg}</li>`;
-    }).join('');
-    lines.push(`<div class="mt-1">Why rows would be rejected:</div><ul class="mb-0">${items}</ul>`);
-    if (rr.total_reasons > rr.shown) {
-      lines.push(`<div class="text-muted">Showing the ${n(rr.shown)} most common of `
-        + `${n(rr.total_reasons)} reasons.</div>`);
+  const files = (data && data.files) || [];
+  const rows = files.map((f) => {
+    const what = f.label
+      ? `<span class="fw-semibold">${esc(f.label)}</span>`
+      : `<span class="text-danger">${esc(iaT('ds-ia-unknown', 'Not recognized'))}</span>`;
+    let result;
+    if (f.ok) {
+      result = `<i class="bi bi-check-circle-fill text-success me-1"></i>`
+        + `<strong>${n(f.keep)}</strong> ${esc(iaT('ds-ia-kept', 'kept'))}`
+        + (f.reject ? `, <strong>${n(f.reject)}</strong> ${esc(iaT('ds-ia-rejected', 'rejected'))}` : '');
+    } else {
+      result = `<i class="bi bi-x-circle-fill text-danger me-1"></i>${esc(f.error)}`;
     }
-  }
-  lines.push('<div class="text-muted mt-1">Nothing has changed yet. '
-    + 'Press Import to apply it.</div>');
-  showImportPreview(data.would_commit ? 'success' : 'danger', lines.join(''));
+    // WHY rows would be rejected, grouped -- the same reading the card shows
+    // after a real import, from the same server-side summary.
+    const rr = f.rejection_reasons;
+    if (rr && rr.reasons && rr.reasons.length) {
+      result += `<div class="mt-1">${esc(iaT('ds-ia-why', 'Why rows would be rejected:'))}</div>`
+        + '<ul class="mb-0 small">' + rr.reasons.map((r) => {
+          const eg = r.example_row ? ` <span class="text-muted">· e.g. row ${esc(r.example_row)}</span>` : '';
+          return `<li><strong>${n(r.count)}</strong> ${esc(r.reason)}${eg}</li>`;
+        }).join('') + '</ul>';
+      if (rr.total_reasons > rr.shown) {
+        result += `<div class="text-muted">Showing the ${n(rr.shown)} most common of `
+          + `${n(rr.total_reasons)} reasons.</div>`;
+      }
+    }
+    return '<li class="list-group-item bg-transparent px-2 py-2">'
+      + `<div><i class="bi bi-file-earmark-text me-1"></i><span class="text-break">${esc(f.filename)}</span>`
+      + ` <span class="text-muted">→</span> ${what}</div>`
+      + `<div class="mt-1">${result}</div></li>`;
+  }).join('');
+  const errors = ((data && data.errors) || []).map((e) =>
+    `<div><i class="bi bi-exclamation-triangle-fill me-1"></i>${esc(e)}</div>`).join('');
+  const head = data && data.ok
+    ? `<strong>${esc(iaT('ds-ia-ready', 'Ready to import. Nothing has changed yet.'))}</strong>`
+    : `<strong>${esc(iaT('ds-ia-not-ready', 'These files cannot be imported yet. Nothing was changed.'))}</strong>`;
+  const table = rows ? `<ul class="list-group list-group-flush mt-2 mb-0">${rows}</ul>` : '';
+  showImportPreview(data && data.ok ? 'success' : 'danger',
+    head + (errors ? `<div class="mt-1">${errors}</div>` : '') + table);
 }
 
 // ---- Record table (dataset_view.html) --------------------------------------

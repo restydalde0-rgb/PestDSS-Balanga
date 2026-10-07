@@ -239,21 +239,29 @@ def test_an_unknown_dataset_is_404(admin_client, sandbox):
 
 # ── the modal ─────────────────────────────────────────────────────────────────
 
-def test_the_modal_offers_the_check_before_the_import(admin_client, sandbox):
+def test_the_modal_checks_the_files_before_the_import(admin_client, sandbox):
+    """The one Import Datasets modal: picking files runs the dry run (the
+    verdict box sits above Import), and Import starts disabled."""
     html = admin_client.get('/admin/datasets').get_data(as_text=True)
-    assert 'id="importCheckBtn"' in html and 'id="importPreview"' in html
-    # Check first, import second -- and Import is still its own button.
-    assert html.index('id="importCheckBtn"') < html.index('id="importSubmit"')
-    assert 'Changes nothing' in html
+    modal = html.split('id="importModal"')[1]
+    assert 'id="importPreview"' in modal
+    assert modal.index('id="importPreview"') < modal.index('id="importSubmit"')
+    assert 'data-check-url="/admin/datasets/import-all/check"' in modal
+    submit = modal.split('id="importSubmit"')[1].split('>')[0]
+    assert 'disabled' in submit
 
 
 def test_the_script_checks_without_importing():
     js = open(os.path.join(REPO_ROOT, 'static', 'js', 'admin_datasets.js'),
               encoding='utf-8').read()
-    assert '/preview' in js and 'wireImportPreview' in js
-    # The dry run must never submit the import form.
-    check = js[js.index('function wireImportPreview'):js.index('function renderImportPreview')]
-    assert 'importForm' not in check and 'submit()' not in check
-    # A verdict is cleared when the chosen file changes, so it can never
-    # describe a file that is no longer selected.
+    wire = js[js.index('function wireImportAll'):js.index('function renderImportCheck')]
+    # The check posts to the dry-run URL and never submits the import form.
+    assert 'form.dataset.checkUrl' in wire and '.submit()' not in wire
+    # Import is enabled only by a check that passed...
+    assert "submit.disabled = !(data && data.ok === true)" in wire
+    # ...and a new selection disables it again before checking.
+    change = wire[wire.index("addEventListener('change'"):]
+    assert change.index('submit.disabled = true') < change.index('doFetch(')
+    # A verdict is cleared when the modal reopens, so it can never describe
+    # files that are no longer selected.
     assert 'clearImportPreview()' in js

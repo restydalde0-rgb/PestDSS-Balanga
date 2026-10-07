@@ -62,7 +62,30 @@
      repaint render from one copy of the markup. #}
   {% from "_ds_pipeline.html" import stage_style, pipe_stage, pipe_line, pipe_links, pipe_outcomes %}
 
-  {# One statement of why every Import button is disabled, so the reason is
+  {# ONE import for every dataset (app/import_all.py). Pick the Rice, Mango,
+     Eggplant and/or Weather CSVs together; each is recognised by its columns,
+     checked, then imported, and the crops that changed retrain one after
+     another. Disabled while a pipeline runs -- a convenience only: the server
+     refuses an import while the lock is held. #}
+  <div class="card border-0 shadow-sm mb-4 fade-rise-2" id="importAllCard">
+    <div class="card-body p-4 d-flex flex-wrap align-items-center gap-3">
+      <i class="bi bi-cloud-arrow-up text-success fs-2 flex-shrink-0"></i>
+      <div class="me-auto" style="min-width: 220px; flex: 1 1 320px;">
+        <h5 class="fw-bold mb-1" data-i18n="ds-ia-title">Import Datasets</h5>
+        <p class="text-muted small mb-0" data-i18n="ds-ia-desc">Choose one or more CSV files at once — Rice, Mango, Eggplant and/or Weather. Each file is recognized by its columns, then checked, cleaned and saved. The crops that changed retrain one after another, and their new models and forecasts go live on their own.</p>
+      </div>
+      <button type="button" class="btn btn-warning fw-semibold px-4" id="importAllBtn"
+              {% if pipeline_busy %}disabled title="{{ pipeline_busy_note }}"{% endif %}>
+        {% if pipeline_busy %}
+        <i class="bi bi-hourglass-split me-1"></i><span data-i18n="ds-btn-pipeline-running">Pipeline running</span>
+        {% else %}
+        <i class="bi bi-upload me-1"></i><span data-i18n="ds-ia-btn">Import Datasets</span>
+        {% endif %}
+      </button>
+    </div>
+  </div>
+
+  {# One statement of why the Import button is disabled, so the reason is
      readable rather than hidden in a tooltip. #}
   {% if pipeline_busy %}
   <div class="alert alert-info py-2 px-3 small d-flex gap-2 mb-3" id="pipelineBusyBanner">
@@ -385,26 +408,11 @@
             </div>
           </div>
 
-          <!-- Actions: the workflow action first, then record work and export.
-               With no file on disk there is nothing to view or export, so those
-               two are omitted rather than left to 404. Import stays available:
-               re-importing is a legitimate way back from a removal. -->
+          <!-- Actions: record work and export. With no file on disk there is
+               nothing to view or export, so those two are omitted rather than
+               left to 404. Importing is the one Import Datasets step at the top
+               of the page, for every dataset at once. -->
           <div class="d-flex flex-wrap gap-2">
-            {# Disabled while a pipeline holds the lock. A CONVENIENCE only:
-               admin.dataset_import refuses the upload server-side before a byte
-               is parsed, and that refusal is the guard. This just stops an
-               administrator filling in a modal that can only be turned away. #}
-            <button class="btn btn-warning btn-sm fw-semibold ds-import-btn"
-                    data-key="{{ d.key }}" data-label="{{ d.label }}"
-                    data-records="{{ d.records }}" data-exists="{{ 1 if d.exists and d.records else 0 }}"
-                    data-columns="{{ d.columns }}"
-                    {% if pipeline_busy %}disabled title="{{ pipeline_busy_note }}"{% endif %}>
-              {% if pipeline_busy %}
-              <i class="bi bi-hourglass-split me-1"></i><span data-i18n="ds-btn-pipeline-running">Pipeline running</span>
-              {% else %}
-              <i class="bi bi-upload me-1"></i><span data-i18n="ds-btn-import">Import Dataset</span>
-              {% endif %}
-            </button>
             {% if d.exists %}
             <a href="{{ url_for('admin.dataset_view', key=d.key) }}" class="btn btn-outline-success btn-sm">
               <i class="bi bi-table me-1"></i><span data-i18n="ds-btn-view">View / Edit Records</span>
@@ -497,63 +505,53 @@
   </div>
 </div>
 
-<!-- ── Import Dataset modal (shared; context filled in by JS) ──────────────
-     Same single POST as before (…/import → datasets.prepare_import). The modal
-     only explains what that one action does, and whether this dataset is being
-     created for the first time or replaced. -->
+<!-- ── Import Datasets modal ────────────────────────────────────────────────
+     One POST (admin.datasets_import_all) for every picked file. Picking files
+     runs the dry-run check straight away (writes nothing); Import is enabled
+     only when every file would import. The server checks again regardless. -->
 <div class="modal fade" id="importModal" tabindex="-1" aria-hidden="true">
-  <div class="modal-dialog modal-dialog-centered">
+  <div class="modal-dialog modal-dialog-centered modal-lg">
     <div class="modal-content border-0 shadow">
-      <form method="POST" id="importForm" action="" enctype="multipart/form-data">
+      <form method="POST" id="importForm" action="{{ url_for('admin.datasets_import_all') }}"
+            enctype="multipart/form-data"
+            data-check-url="{{ url_for('admin.datasets_import_all_check') }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
         <div class="modal-header bg-warning border-0">
           <h5 class="modal-title fw-bold">
-            <i class="bi bi-upload me-2"></i><span data-i18n="ds-import-title">Import Dataset</span> — <span id="importLabel"></span>
+            <i class="bi bi-upload me-2"></i><span data-i18n="ds-ia-title">Import Datasets</span>
           </h5>
           <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
         </div>
         <div class="modal-body p-4">
-          <!-- First-import vs replacement — detected from the dataset itself. -->
-          <p class="mb-3 small" id="importContext"></p>
+          <div class="mb-3">
+            <label class="form-label fw-semibold" for="importFiles" data-i18n="ds-ia-files">CSV files (you can choose several)</label>
+            <input type="file" class="form-control" id="importFiles" name="files" accept=".csv" multiple required />
+            <div class="form-text" data-i18n="ds-ia-hint">One file per dataset: Rice, Mango, Eggplant, Weather — any of them. Only the datasets you include are replaced. Each file must keep its dataset's columns; export a dataset first if you want a template.</div>
+          </div>
 
-          <div class="ds-modal-steps mb-3">
+          <div class="d-none" id="importPreview" role="status" aria-live="polite"></div>
+
+          <div class="ds-modal-steps mb-2 mt-3">
             <div class="ds-modal-steps-head" data-i18n="ds-import-auto">Done automatically when you click Import:</div>
             <ol class="mb-0">
               <li data-i18n="ds-import-s1"><strong>Validation</strong> — the column structure must match exactly, then every row is checked. If the structure is wrong the file is rejected and nothing changes.</li>
               <li data-i18n="ds-import-s2"><strong>Cleaning</strong> — spacing, label spelling and number formats are corrected, and exact duplicate rows are removed.</li>
               <li data-i18n="ds-import-s3"><strong>Feature engineering</strong> — engineered columns are re-derived so the file matches how the model is trained.</li>
               <li data-i18n="ds-import-s4"><strong>Backup &amp; verify</strong> — the current version is backed up first, and the result is verified before it goes live.</li>
+              <li data-i18n="ds-ia-s5"><strong>Training &amp; forecast</strong> — each crop that changed is retrained, one after another, and its new model and forecast go live on their own.</li>
             </ol>
           </div>
-          <p class="text-muted small mb-3" data-i18n="ds-import-rejected">
-            Rows that fail validation are set aside, never guessed at, and offered
-            as a rejected-rows report you can download, fix and re-import. At least
-            one valid row is required.
+          <p class="text-muted small mb-0" data-i18n="ds-ia-allornothing">
+            If any file has a problem, nothing is imported, so the datasets never get
+            out of step. Rows that fail validation are set aside in a rejected-rows
+            report you can download from the dataset's card.
           </p>
-
-          <div class="mb-1">
-            <label class="form-label fw-semibold" for="importFile" data-i18n="ds-import-file">CSV file</label>
-            <input type="file" class="form-control" id="importFile" name="file" accept=".csv" required />
-            <div class="form-text" id="importHint"></div>
-          </div>
-
-          {# Check first, import second. The dry run writes nothing -- no
-             backup, no dataset, no state, no rejected-rows report -- so it can
-             be run as often as you like, and Import stays its own deliberate
-             click rather than something that happens because you looked. #}
-          <div class="mt-3">
-            <button type="button" class="btn btn-outline-secondary btn-sm"
-                    id="importCheckBtn" data-i18n="ds-import-check">
-              <i class="bi bi-search me-1"></i>Check file first
-            </button>
-            <span class="form-text ms-2" data-i18n="ds-import-check-note">Shows what would
-              be kept or rejected. Changes nothing.</span>
-          </div>
-          <div class="mt-2 d-none" id="importPreview" role="status" aria-live="polite"></div>
         </div>
         <div class="modal-footer border-top bg-light">
           <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal" data-i18n="btn-cancel">Cancel</button>
-          <button type="submit" class="btn btn-warning btn-sm px-4 fw-semibold" id="importSubmit" data-i18n="ds-import-submit">Import Dataset</button>
+          <button type="submit" class="btn btn-warning btn-sm px-4 fw-semibold" id="importSubmit" disabled>
+            <span data-i18n="ds-ia-submit">Import</span>
+          </button>
         </div>
       </form>
     </div>
