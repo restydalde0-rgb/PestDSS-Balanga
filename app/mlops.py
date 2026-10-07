@@ -1355,7 +1355,7 @@ def get_status():
 
 
 def start_task(task, username, candidate=True, lock_token=None, run_id=None,
-               trigger=None):
+               trigger=None, batch=False):
     """Launch a task in a background subprocess. Returns (ok, message).
 
     `trigger` records what started the run: 'upload' (a dataset import handed
@@ -1403,6 +1403,10 @@ def start_task(task, username, candidate=True, lock_token=None, run_id=None,
     """
     if task not in TASKS:
         return False, 'Unknown task.'
+    if batch and not lock_token:
+        return False, 'A batch must own the pipeline lock.'
+    if batch and (pipeline_lock.status() or {}).get('token') != lock_token:
+        return False, 'The batch no longer owns the pipeline lock.'
     if not candidate and task in STAGED_TASKS:
         return False, ('Training always produces a candidate for review. '
                        'There is no path that deploys a model without '
@@ -1470,6 +1474,10 @@ def start_task(task, username, candidate=True, lock_token=None, run_id=None,
     from app import pipeline_runs as _pr
     trigger = trigger or (_pr.TRIGGER_UPLOAD if borrowed else _pr.TRIGGER_MANUAL)
     try:
+        if batch:
+            return _launch(task, username, python, start_ts, lock_token,
+                           upload_triggered=True, run_id=run_id,
+                           trigger=trigger, batch=True)
         return _launch(task, username, python, start_ts, lock_token,
                        upload_triggered=borrowed, run_id=run_id,
                        trigger=trigger)
@@ -1488,7 +1496,7 @@ def start_task(task, username, candidate=True, lock_token=None, run_id=None,
 
 
 def _launch(task, username, python, start_ts, lock_token,
-            upload_triggered=False, run_id=None, trigger=None):
+            upload_triggered=False, run_id=None, trigger=None, batch=False):
     """The body of start_task after the job slot and lock are claimed.
 
     `upload_triggered` is True when a dataset import handed its own lock over
@@ -1641,6 +1649,8 @@ def _launch(task, username, python, start_ts, lock_token,
                 logf.write('[Pipeline] Forecast phase: %s\n' % ftrack)
             summary = fops.run_chained(ftrack, username, lock_token, run_group,
                                        trigger=trigger)
+            if _outcome.get('result') is not None:
+                _outcome['result']['forecast'] = summary
             with open(log_path, 'a', encoding='utf-8') as logf:
                 logf.write('[Pipeline] Forecast phase finished: %s\n'
                            % (summary.get('status') or summary.get('reason')))
@@ -1759,7 +1769,7 @@ def _launch(task, username, python, start_ts, lock_token,
                 _chain_forecast()
             finally:
                 try:
-                    if lock_token:
+                    if lock_token and not batch:
                         pipeline_lock.release(lock_token)
                 finally:
                     _publish()
@@ -2025,7 +2035,12 @@ def _launch(task, username, python, start_ts, lock_token,
     # frees the slot and nothing has run -- the reverse order could leave a
     # live worker behind a slot that cleanup had just marked idle.
     job_state.start_heartbeat(lambda: _heartbeat(run_id))
-    threading.Thread(target=_run, daemon=True).start()
+    if batch:
+        # The batch worker owns the lock across all crops and runs each crop
+        # synchronously, including the existing EDA and forecast phases.
+        _run()
+    else:
+        threading.Thread(target=_run, daemon=True).start()
     return True, f'{TASKS[task]["label"]} started.'
 
 

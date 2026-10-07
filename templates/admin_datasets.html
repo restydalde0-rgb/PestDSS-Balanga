@@ -21,6 +21,28 @@
 
   {{ workflow_map('all') }}
 
+  <section class="card mb-4" aria-labelledby="overallImportTitle">
+    <div class="card-body">
+      <h3 class="h5" id="overallImportTitle">Import all crops</h3>
+      <p>Upload one Excel workbook with Rice, Mango and Eggplant sheets. The system validates,
+        cleans, derives features, saves EDA, and trains each crop's models and forecasts automatically.
+        Previous datasets are snapshotted before replacement and remain available through Restore.</p>
+      <a href="{{ url_for('admin.overall_template') }}">Download workbook template</a>
+      <p class="small text-muted mt-2">Fill the template with observed records and their provenance.
+        Engineered columns are calculated automatically. Forecasts require enough historical data.
+        If a crop fails, its outcome is shown and the other crops continue.</p>
+      <form method="post" enctype="multipart/form-data" action="{{ url_for('admin.overall_dataset_import') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label for="overallWorkbook" class="form-label">All-crop workbook (.xlsx, maximum 16 MiB)</label>
+        <input id="overallWorkbook" class="form-control mb-2" type="file" name="file" accept=".xlsx" required>
+        <button class="btn btn-success" type="submit" {% if pipeline_busy %}disabled{% endif %}>Import and update all crops</button>
+      </form>
+      <div id="overallProgress" role="status" aria-live="polite" class="mt-3"
+           data-status-url="{% if request.args.get('overall_run') %}{{ url_for('admin.overall_import_status', run_id=request.args.get('overall_run')) }}{% endif %}"></div>
+    </div>
+  </section>
+  <script defer src="{{ url_for('static', filename='js/overall_import.js') }}"></script>
+
   <!-- ── Post-removal undo banner ────────────────────────────────────────────
        Rendered only when admin.datasets_page validated BOTH the dataset key and
        that the named snapshot really is a snapshot of it, so a hand-edited query
