@@ -647,3 +647,30 @@ class TestPredictApi:
             r = staff_client.post('/api/predict', json=self.BODY, headers={'X-CSRFToken': tok})
         assert r.status_code == 409
         assert 'no Mango data in the current dataset' in r.get_json()['message']
+
+
+class TestWeatherReferenceDays:
+    """Each month of the built-in weather reference says how many daily NASA
+    readings it was built from (every day of the month)."""
+
+    def test_the_note_names_the_daily_readings(self):
+        from app import weather_providers as wp
+        prov = wp.HistoricalProvider()
+        note = prov.fetch(2016, 2)['meta']['notes'][0]
+        assert 'Built from 29 daily NASA POWER readings' in note       # leap year
+        assert '01 Feb 2016 to 29 Feb 2016' in note
+        assert 'Built from 31 daily' in prov.fetch(2018, 3)['meta']['notes'][0]
+
+    def test_every_month_has_every_day(self):
+        import pandas as pd
+        from app import weather_providers as wp
+        d = pd.read_csv(wp.WEATHER_DAILY_CSV, parse_dates=['datetime'])
+        per_month = d.groupby([d['datetime'].dt.year, d['datetime'].dt.month]).size()
+        assert len(per_month) == 132 and per_month.min() >= 28
+        assert int(d.drop(columns=['datetime']).isna().sum().sum()) == 0
+
+    def test_without_the_daily_file_it_still_works(self, monkeypatch):
+        from app import weather_providers as wp
+        prov = wp.HistoricalProvider()
+        monkeypatch.setattr(prov, 'daily_path', '/nonexistent.csv')
+        assert 'From the built-in NASA POWER' in prov.fetch(2018, 3)['meta']['notes'][0]

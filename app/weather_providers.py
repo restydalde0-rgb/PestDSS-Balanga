@@ -64,6 +64,11 @@ _BASE_DIR    = os.path.dirname(os.path.dirname(__file__))
 #: It is also NOT the managed "Weather Dataset" (data/raw/Weather Data.csv,
 #: with the space), which Dataset Management owns and analytics reads.
 WEATHER_CSV  = os.path.join(_BASE_DIR, 'data', 'raw', 'weather_data.csv')
+#: The daily NASA POWER readings each monthly row of WEATHER_CSV was built from
+#: (src/build_weather_dataset.py). Read only to say how many days stand
+#: behind a month -- the values themselves come from WEATHER_CSV.
+WEATHER_DAILY_CSV = os.path.join(_BASE_DIR, 'data', 'raw', 'weather ds',
+                                 'nasa_power_balanga_daily_2014_2024.csv')
 
 # City of Balanga, Bataan -- the same municipal anchor point used for the
 # NASA POWER training record (src/fetch_nasa_power.py). One point serves the
@@ -219,6 +224,34 @@ class HistoricalProvider(WeatherProvider):
             pass
         return sorted(years)
 
+    daily_path = WEATHER_DAILY_CSV
+
+    def _daily_days(self, year, month):
+        """(number of daily readings, first date, last date) behind one month of
+        the fixed file, or None when the daily file is not available."""
+        import pandas as pd
+        if not self.daily_path or not os.path.exists(self.daily_path):
+            return None
+        try:
+            d = pd.read_csv(self.daily_path, usecols=['datetime'], parse_dates=['datetime'])
+        except Exception:                                       # noqa: BLE001
+            return None
+        d = d[(d['datetime'].dt.year == year) & (d['datetime'].dt.month == month)]
+        if d.empty:
+            return None
+        return len(d), d['datetime'].min().date(), d['datetime'].max().date()
+
+    def _fixed_note(self, year, month):
+        days = self._daily_days(year, month)
+        if not days:
+            return ('From the built-in NASA POWER monthly reference for Balanga, '
+                    'validated against PAGASA normals. Rainfall is the month\'s total.')
+        n, first, last = days
+        return ('Built from %d daily NASA POWER readings for Balanga (%s to %s): '
+                'temperature and humidity are their average, rainfall is their total. '
+                'Validated against PAGASA normals.'
+                % (n, first.strftime('%d %b %Y'), last.strftime('%d %b %Y')))
+
     def _fetch_fixed(self, year, month):
         df = self._fixed()
         row = df[(df['Year'].astype('Int64') == year)
@@ -239,11 +272,7 @@ class HistoricalProvider(WeatherProvider):
                 'rainfall_period_end':   None,
                 'rainfall_is_partial':   False,
                 'reference_label': f'{MONTH_NAMES[month]} {year}',
-                'notes': [
-                    'From the built-in NASA POWER monthly reference for Balanga, '
-                    'validated against PAGASA normals. Rainfall is the month\'s '
-                    'total.',
-                ],
+                'notes': [self._fixed_note(year, month)],
             },
         }
 
