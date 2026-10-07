@@ -1368,7 +1368,7 @@
           analytics uses only as a humidity fallback and that is NOT NASA POWER.
           So this is gated on the CROP datasets, exactly as Crop Intelligence §05
           is — removing the Weather Dataset does not falsify it. -#}
-      <span class="method-badge mb-cyan{% if not obs_any %} is-off{% endif %}"><i class="bi bi-cloud-drizzle-fill me-1"></i>Weather · Real NASA POWER, PAGASA-Validated{% if not obs_any %} · crop tables absent{% endif %}</span>
+      <span class="method-badge mb-cyan{% if not obs_any %} is-off{% endif %}"><i class="bi bi-cloud-drizzle-fill me-1"></i>Weather · Real NASA POWER{% if not obs_any %} · crop tables absent{% endif %}</span>
       <span class="method-badge mb-green"><i class="bi bi-shield-check me-1"></i>Models Unchanged · No Retraining</span>
       <span class="method-badge mb-amber"><i class="bi bi-graph-up-arrow me-1"></i>Forecasts · Demonstration Only</span>
       <span class="method-badge mb-cyan"><i class="bi bi-geo-alt-fill me-1"></i>GIS · Official Boundaries + DENR Flood Maps</span>
@@ -1399,14 +1399,14 @@
           columns, so the claim stands or falls with those tables. -#}
       {% if obs_any %}
       <li><strong>The weather data is real</strong> — NASA POWER historical observations (2014–2024) for Balanga City
-        (temperature, humidity and rainfall), validated against the official PAGASA normals with sub-degree agreement.{% if obs_absent %}
+        (temperature, humidity and rainfall), built from every day of each month.{% if obs_absent %}
         These are the weather columns inside the crop tables; the {{ obs_absent | join(', ') }}
         {{ 'tables are' if obs_absent | length > 1 else 'table is' }} absent, so this describes the remaining
         {{ (observation.keys() | reject('in', obs_absent) | list) | join(' and ') }}
         {{ 'tables' if (observation | length) - (obs_absent | length) > 1 else 'table' }}.{% endif %}</li>
       {% else %}
       <li><strong>The weather data was real</strong> — NASA POWER historical observations (2014–2024) for Balanga City
-        (temperature, humidity and rainfall), validated against the official PAGASA normals with sub-degree agreement.
+        (temperature, humidity and rainfall), built from every day of each month.
         Those are the weather columns inside the crop tables, and every crop table is absent, so no weather column is
         in use on this page.</li>
       {% endif %}
@@ -1437,8 +1437,8 @@
         seasonality and pest-occurrence patterns without contradicting the real observations. Weather
         features {{ 'come' if obs_any else 'came' }} from
         <strong>real NASA POWER historical observations (2014&ndash;2024)</strong> for Balanga City &mdash; temperature,
-        humidity and rainfall &mdash; validated against the official <strong>PAGASA CLIMAP</strong> monthly normals
-        (sub-degree agreement, so no bias correction was applied){% if not obs_any %}. Those features are columns
+        humidity and rainfall &mdash; built from every day of each month
+        (no bias correction was applied){% if not obs_any %}. Those features are columns
         inside the crop tables, and every crop table is absent, so none of them is currently in use{% endif %}. The trend &amp; pattern charts are honest
         <em>summaries of the actual recorded history</em>; the
         forecasting modules (Linear Regression and SARIMA) are <strong>demonstration-only</strong> illustrations of

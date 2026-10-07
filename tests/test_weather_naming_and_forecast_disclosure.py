@@ -69,10 +69,12 @@ def test_the_predict_note_names_its_real_source(staff_client):
     # RE-POINTED AGAIN: the reference now reads the built-in NASA POWER file
     # first (so it survives the one-dataset Remove) and the dataset for newer
     # years; the note names both.
+    # RE-POINTED A THIRD TIME: the years follow the current dataset and the
+    # values are NASA POWER for that month; the note says both.
     html = staff_client.get('/predict').get_data(as_text=True)
     note = html[html.index('predict-wsrc-historical-note'):][:900]
-    assert 'built-in NASA POWER monthly reference' in note
-    assert 'imported dataset' in note
+    assert 'NASA POWER weather for Balanga' in note
+    assert 'current dataset' in note
 
 
 def test_neither_language_names_the_managed_dataset_as_the_source():

@@ -20,7 +20,7 @@ anonymised pid), which identifies nobody.
 
 WEATHER
 A training record needs that month's temperature, humidity and rainfall. The
-observer may enter them (e.g. from a PAGASA station reading). If they are left
+observer may enter them (e.g. from a weather station reading). If they are left
 blank, the system's historical monthly weather is used when it covers that
 month -- which today ends in 2024. A sighting with neither is still saved and
 listed; it simply cannot become a training record until its weather is filled
@@ -206,15 +206,19 @@ def counts():
 
 
 def _historical_weather(observed_on):
-    from app import weather_service
+    """That month's NASA POWER weather for Balanga (the system's built-in
+    weather reference), fetching a newer finished month from NASA once if
+    needed. None when NASA does not have the month."""
+    from app import weather_reference as wr
     d = datetime.strptime(observed_on, '%Y-%m-%d').date()
-    got = weather_service.get_weather('historical', year=d.year, month=d.month)
-    if not got.get('ok'):
+    try:
+        wr.ensure_months([(d.year, d.month)])
+    except Exception:                                           # noqa: BLE001
+        pass
+    vals = wr.month_values(d.year, d.month)
+    if not vals:
         return None
-    values = got.get('values') or {}
-    if any(values.get(f) is None for f in WEATHER_FIELDS):
-        return None
-    return {f: values[f] for f in WEATHER_FIELDS}
+    return {f: vals[f] for f in WEATHER_FIELDS}
 
 
 def weather_for(obs):

@@ -309,7 +309,7 @@
           <div class="p-3 bg-warning-subtle rounded border border-warning h-100">
             <h6 class="fw-bold text-warning"><i class="bi bi-sun me-1"></i>Dry Season (December – May)</h6>
             <p class="small text-muted mb-2">
-              PAGASA records: 9–207 mm/month average rainfall in Balanga City
+              NASA POWER 1991–2020: about 27–170 mm/month average rainfall in Balanga City
             </p>
             <ul class="small text-muted mb-0 ps-3">
               <li><strong>Eggplant Fruit Borer</strong> — Jan–May and Oct–Jan windows</li>
@@ -324,7 +324,7 @@
           <div class="p-3 bg-info-subtle rounded border border-info h-100">
             <h6 class="fw-bold text-info"><i class="bi bi-cloud-rain me-1"></i>Wet Season (June – November)</h6>
             <p class="small text-muted mb-2">
-              PAGASA records: 67–780 mm/month average rainfall in Balanga City
+              NASA POWER 1991–2020: about 120–525 mm/month average rainfall in Balanga City
             </p>
             <ul class="small text-muted mb-0 ps-3">
               <li><strong>Rice Stem Borer</strong> — peak wet season occurrence (WS-2021 to WS-2025)</li>
@@ -336,16 +336,16 @@
         </div>
       </div>
 
-      <!-- PAGASA Rainfall Chart -->
+      <!-- Rainfall chart (NASA POWER 1991-2020 averages) -->
       <h6 class="fw-semibold text-muted mb-2">
         <i class="bi bi-cloud-drizzle me-1 text-info"></i>
-        PAGASA Monthly Rainfall — City of Balanga (Historical Normal)
+        Monthly Rainfall — City of Balanga (NASA POWER, 1991–2020 average)
       </h6>
       <canvas id="pagasaRainfallSmall" height="80"></canvas>
       <p class="text-muted mt-2 small">
         <i class="bi bi-info-circle me-1"></i>
-        Source: PAGASA CLIMAP — City of Balanga municipal monthly climatological normals.
-        August (≈780 mm) is the peak rainfall month, directly driving wet season pest pressure.
+        Source: NASA POWER daily weather for the City of Balanga, monthly averages 1991–2020.
+        August (≈525 mm) is the peak rainfall month, directly driving wet season pest pressure.
       </p>
     </div>
   </div>
@@ -471,7 +471,7 @@ new Chart(document.getElementById('mangoHoppersChart'), {
   }
 });
 
-// ── PAGASA Rainfall small chart ───────────────────────────────────────────
+// ── Rainfall small chart (NASA POWER averages) ───────────────────────────────────────────
 new Chart(document.getElementById('pagasaRainfallSmall'), {
   type: 'bar',
   data: {

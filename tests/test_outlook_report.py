@@ -111,11 +111,12 @@ class TestMonthReport:
         assert r['season'] == 'Wet'
         assert r['filename'] == 'Balanga_Pest_Outlook_%d-07_en.pdf' % TEST_YEAR
 
-    def test_weather_is_pagasa_normal_for_the_month(self, app):
+    def test_weather_is_the_nasa_average_for_the_month(self, app):
         with app.app_context():
             r = _build('month', TEST_YEAR, 7, 'en')
-        assert '713 mm' in r['weather']['text']          # PAGASA July rainfall 713.05
-        assert '29.8' in r['weather']['text']
+        assert '444 mm' in r['weather']['text']          # NASA POWER 1991-2020 July: 444.1
+        assert '28.6' in r['weather']['text']            # average daily max
+        assert 'PAGASA' not in str(r)
 
     def test_predictions_only_for_that_month_and_year(self, app, saved_predictions):
         with app.app_context():
@@ -321,7 +322,7 @@ class TestPdf:
         text = self._text(data)
         for needle in ('Balanga City Pest & Disease Outlook', 'July %d' % TEST_YEAR,
                        'Rice', 'Mango', 'Eggplant', 'Tenejero', 'Cupang Proper',
-                       'Stem Borer', '713 mm', 'Staff One', 'About this report'):
+                       'Stem Borer', '444 mm', 'Staff One', 'About this report'):
             assert needle in text, needle
 
     def test_filipino_pdf(self, app):

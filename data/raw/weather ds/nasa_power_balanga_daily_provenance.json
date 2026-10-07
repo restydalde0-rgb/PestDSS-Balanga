@@ -1,0 +1,19 @@
+{
+  "source": "NASA POWER daily weather for Balanga (MERRA-2, AG community)",
+  "api": "https://power.larc.nasa.gov/api/temporal/daily/point",
+  "latitude": 14.676,
+  "longitude": 120.536,
+  "parameters": [
+    "T2M",
+    "T2M_MAX",
+    "T2M_MIN",
+    "RH2M",
+    "PRECTOTCORR"
+  ],
+  "first_day": "1991-01-01",
+  "last_day": "2026-09-30",
+  "days": 13057,
+  "updated_at": "2026-10-08 02:39",
+  "updated_by": "admin",
+  "how": "NASA POWER website download, 1991-01-01 to 2026-09-30"
+}

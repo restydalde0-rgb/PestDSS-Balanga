@@ -22,8 +22,8 @@ PROVIDERS
     Year 2014-2024 x Month). That file is already in the model's exact scale:
     degrees Celsius and MONTHLY TOTAL millimetres of rain (real NASA POWER
     daily observations aggregated by ``src/build_weather_dataset.py`` and
-    validated against the PAGASA CLIMAP normals). Strict: a (year, month) that
-    is not in the file is an error -- there is NO PAGASA fallback and no
+    checked against long-term climate averages). Strict: a (year, month) that
+    is not in the file is an error -- there is NO climatology fallback and no
     silent substitution.
 
 ``VisualCrossingProvider``
@@ -54,6 +54,15 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from calendar import monthrange
+
+import pandas as _pd
+
+
+def pd_isna(v):
+    try:
+        return bool(_pd.isna(v))
+    except (TypeError, ValueError):
+        return False
 from datetime import date, datetime, timezone
 
 _BASE_DIR    = os.path.dirname(os.path.dirname(__file__))
@@ -64,11 +73,12 @@ _BASE_DIR    = os.path.dirname(os.path.dirname(__file__))
 #: It is also NOT the managed "Weather Dataset" (data/raw/Weather Data.csv,
 #: with the space), which Dataset Management owns and analytics reads.
 WEATHER_CSV  = os.path.join(_BASE_DIR, 'data', 'raw', 'weather_data.csv')
-#: The daily NASA POWER readings each monthly row of WEATHER_CSV was built from
-#: (src/build_weather_dataset.py). Read only to say how many days stand
-#: behind a month -- the values themselves come from WEATHER_CSV.
-WEATHER_DAILY_CSV = os.path.join(_BASE_DIR, 'data', 'raw', 'weather ds',
-                                 'nasa_power_balanga_daily_2014_2024.csv')
+#: The built-in weather reference: every day of NASA POWER weather for
+#: Balanga, 1991 onward (app/weather_reference). Historical Monthly Reference
+#: reads it first; WEATHER_CSV is the fallback when it is absent. For
+#: 2014-2024 the two agree to the decimal (same source, same aggregation).
+from app import weather_reference as _wref
+REFERENCE_DAILY = _wref.DAILY_PATH
 
 # City of Balanga, Bataan -- the same municipal anchor point used for the
 # NASA POWER training record (src/fetch_nasa_power.py). One point serves the
@@ -120,11 +130,15 @@ class HistoricalProvider(WeatherProvider):
     Reference.
 
     TWO SOURCES, IN THIS ORDER
-      1. The fixed reference file, data/raw/weather_data.csv: real NASA POWER
-         monthly figures for Balanga, 2014-2024, validated against the PAGASA
-         normals. It ships with the system and no import or removal touches
-         it, so the reference keeps working when the dataset is removed or
-         replaced (the one-dataset Dataset Management made that a real case).
+      1. The built-in weather reference (app/weather_reference): every day of
+         NASA POWER weather for Balanga from 1991, one month = all its days
+         (temperature/humidity averaged, rainfall totalled), kept up to date
+         from NASA. No import or removal touches it, so the reference keeps
+         working when the dataset is removed or replaced. A month is offered
+         only when all its days are there; the current, unfinished year is
+         offered for the months it has.
+         (Fallback when that file is absent: data/raw/weather_data.csv,
+         2014-2024 -- the same figures for those years.)
       2. The current training dataset (every crop), for years the fixed file
          does not have -- e.g. a 2025 dataset. Each value there is the MEAN of
          that month's rows, and the provenance says so.
@@ -136,13 +150,19 @@ class HistoricalProvider(WeatherProvider):
 
     name     = 'Historical Dataset'
     provider = 'Training dataset (monthly mean of uploaded observations)'
-    fixed_provider = ('NASA POWER monthly reference for Balanga (2014-2024), '
-                      'validated against PAGASA normals')
+    @property
+    def fixed_provider(self):
+        df = self._fixed()
+        if df is None or df.empty:
+            return 'NASA POWER weather for Balanga'
+        return ('NASA POWER daily weather for Balanga (%d-%d), every day of each '
+                'month'
+                % (int(df['Year'].min()), int(df['Year'].max())))
 
     #: Kept for callers that name a dataset; the dataset source now reads
     #: every crop, so this only decides which one is read FIRST.
     dataset_key = 'rice'
-    fixed_path = WEATHER_CSV
+    fixed_path = REFERENCE_DAILY
 
     def __init__(self, dataset_key: str = None):
         if dataset_key:
@@ -155,12 +175,23 @@ class HistoricalProvider(WeatherProvider):
         return meta.get('path')
 
     def _fixed(self):
-        """The fixed reference file, or None when it is absent/unreadable."""
+        """The built-in reference as monthly rows (Year, Month, the five
+        fields; the daily reference also gives days/first/last), or None when
+        it is absent or unreadable."""
         import pandas as pd
-        if not self.fixed_path or not os.path.exists(self.fixed_path):
+        path = self.fixed_path
+        if path == REFERENCE_DAILY and not os.path.exists(path):
+            path = WEATHER_CSV                    # older install: monthly file
+        if not path or not os.path.exists(path):
             return None
         try:
-            df = pd.read_csv(self.fixed_path)
+            head = pd.read_csv(path, nrows=1)
+        except Exception:                                       # noqa: BLE001
+            return None
+        if 'datetime' in head.columns:            # the daily NASA reference
+            return _wref.monthly(path)
+        try:
+            df = pd.read_csv(path)
         except Exception:                                       # noqa: BLE001
             return None
         if any(c not in df.columns for c in ('Year', 'Month') + VALUE_FIELDS):
@@ -197,8 +228,8 @@ class HistoricalProvider(WeatherProvider):
                     'this reference needs (missing: %s).' % ', '.join(missing_cols)
                 )
             raise WeatherProviderError(
-                'The training dataset is not available on this server, so no '
-                'historical reference can be offered.'
+                'No dataset is imported, so there are no reference years. '
+                'Type the weather values instead, or import a dataset first.'
             )
         return pd.concat(frames, ignore_index=True)
 
@@ -211,51 +242,57 @@ class HistoricalProvider(WeatherProvider):
                       if set(range(1, 13)) <= found)
 
     def _fixed_years(self):
+        """Years the built-in reference offers: every full year, plus the
+        current, unfinished one for the complete months it already has."""
         df = self._fixed()
-        return self._full_years(df) if df is not None else []
-
-    def available_years(self) -> list:
-        """Fully covered years: the fixed reference plus any newer the
-        current dataset adds."""
-        years = set(self._fixed_years())
-        try:
-            years |= set(self._full_years(self._frame()))
-        except WeatherProviderError:
-            pass
+        if df is None or df.empty:
+            return []
+        years = set(self._full_years(df))
+        this_year = date.today().year
+        if (df['Year'] == this_year).any():
+            years.add(this_year)
         return sorted(years)
 
-    daily_path = WEATHER_DAILY_CSV
+    def _fixed_months(self, year):
+        df = self._fixed()
+        if df is None:
+            return []
+        return sorted(int(m) for m in df.loc[df['Year'] == year, 'Month'])
 
-    def _daily_days(self, year, month):
-        """(number of daily readings, first date, last date) behind one month of
-        the fixed file, or None when the daily file is not available."""
-        import pandas as pd
-        if not self.daily_path or not os.path.exists(self.daily_path):
-            return None
+    def available_years(self) -> list:
+        """The years of the CURRENT DATASET (every crop). Predict's reference
+        follows the imported data: a 2020-2025 dataset offers 2020-2025 and
+        nothing else; with no dataset there is nothing to offer."""
         try:
-            d = pd.read_csv(self.daily_path, usecols=['datetime'], parse_dates=['datetime'])
-        except Exception:                                       # noqa: BLE001
-            return None
-        d = d[(d['datetime'].dt.year == year) & (d['datetime'].dt.month == month)]
-        if d.empty:
-            return None
-        return len(d), d['datetime'].min().date(), d['datetime'].max().date()
+            df = self._frame()
+        except WeatherProviderError:
+            return []
+        import pandas as pd
+        years = pd.to_numeric(df['Year'], errors='coerce').dropna().astype(int)
+        return sorted(set(int(y) for y in years))
 
-    def _fixed_note(self, year, month):
-        days = self._daily_days(year, month)
-        if not days:
+    def _fixed_note(self, row):
+        if 'days' not in row or pd_isna(row.get('days')):
             return ('From the built-in NASA POWER monthly reference for Balanga, '
-                    'validated against PAGASA normals. Rainfall is the month\'s total.')
-        n, first, last = days
+                    'built from its daily readings. Rainfall is the month\'s total.')
         return ('Built from %d daily NASA POWER readings for Balanga (%s to %s): '
-                'temperature and humidity are their average, rainfall is their total. '
-                'Validated against PAGASA normals.'
-                % (n, first.strftime('%d %b %Y'), last.strftime('%d %b %Y')))
+                'temperature and humidity are their average, rainfall is their total.'
+                % (int(row['days']), row['first'].strftime('%d %b %Y'),
+                   row['last'].strftime('%d %b %Y')))
 
     def _fetch_fixed(self, year, month):
         df = self._fixed()
         row = df[(df['Year'].astype('Int64') == year)
                  & (df['Month'].astype('Int64') == month)]
+        if row.empty:
+            months = self._fixed_months(year)
+            last = MONTH_NAMES[months[-1]] if months else None
+            raise WeatherProviderError(
+                f'{MONTH_NAMES[month]} {year} is not in the NASA weather reference yet'
+                + (f' (it has {year} up to {last}). ' if last else '. ')
+                + 'NASA publishes a month a few days after it ends; it is added '
+                'from NASA automatically, or with Update from NASA on Dataset '
+                'Management.')
         values = {f: round(float(row.iloc[0][f]), 2) for f in VALUE_FIELDS}
         return {
             'values': values,
@@ -272,7 +309,7 @@ class HistoricalProvider(WeatherProvider):
                 'rainfall_period_end':   None,
                 'rainfall_is_partial':   False,
                 'reference_label': f'{MONTH_NAMES[month]} {year}',
-                'notes': [self._fixed_note(year, month)],
+                'notes': [self._fixed_note(row.iloc[0])],
             },
         }
 
@@ -286,35 +323,37 @@ class HistoricalProvider(WeatherProvider):
         if not 1 <= month <= 12:
             raise WeatherProviderError('Month must be between 1 and 12.')
 
-        if year in self._fixed_years():
+        years = self.available_years()
+        if year not in years:
+            if not years:
+                self._frame()      # a dataset that IS there says what is wrong with it
+                raise WeatherProviderError(
+                    'No dataset is imported, so there are no reference years. '
+                    'Type the weather values instead, or import a dataset first.')
+            raise WeatherProviderError(
+                f'{year} is not in the current dataset. Reference years follow '
+                f'the dataset: {years[0]}-{years[-1]}.')
+
+        # The numbers: NASA POWER for that month. A finished month NASA has
+        # but the system does not yet is fetched once (quiet; not retried for a
+        # while if NASA cannot be reached).
+        if (self.fixed_path == REFERENCE_DAILY and os.path.exists(REFERENCE_DAILY)
+                and month not in self._fixed_months(year)):
+            try:
+                _wref.ensure_months([(year, month)])
+            except Exception:                                   # noqa: BLE001
+                pass
+        if month in self._fixed_months(year):
             return self._fetch_fixed(year, month)
 
-        try:
-            df = self._frame()
-        except WeatherProviderError:
-            if self._fixed_years():
-                fy = self._fixed_years()
-                raise WeatherProviderError(
-                    f'{year} is not available. Fully covered years: '
-                    f'{fy[0]}-{fy[-1]}.')
-            raise
-        years = self._full_years(df)
-        if year not in years:
-            # STRICT, and for the same reason as before: no substitution from
-            # another year, and no answering for a year whose months are not
-            # all in the dataset.
-            span = f'{years[0]}-{years[-1]}' if years else 'unavailable'
-            raise WeatherProviderError(
-                f'{year} is not available from the current training dataset. '
-                f'Fully covered years: {span}.'
-            )
-
+        # NASA does not have that month (yet): the dataset's own rows for it.
+        df = self._frame()
         rows = df[(df['Year'].astype('Int64') == year)
                   & (df['Month'].astype('Int64') == month)]
         if not len(rows):
             raise WeatherProviderError(
-                f'The training dataset holds no {MONTH_NAMES[month]} {year} '
-                f'records.'
+                f'{MONTH_NAMES[month]} {year} is not in the NASA weather reference '
+                f'yet and the dataset holds no records for it.'
             )
 
         values = {}

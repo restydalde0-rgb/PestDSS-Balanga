@@ -3,7 +3,7 @@ rule_based.py
 -------------
 Rule-based pest prediction for Mango and Eggplant crops.
 Domain rules derived from temperature, humidity, and season patterns
-observed in Balanga City, Bataan agricultural data, PAGASA climate normals,
+observed in Balanga City, Bataan agricultural data, NASA POWER climate averages,
 and farmer interview insights.
 
 Corn has been removed from this module — the corn dataset was
@@ -21,7 +21,7 @@ RISK_COLORS = {
 
 # ── Mango pest-specific advice ────────────────────────────────────────────────
 # Informed by: local Balanga outbreak records (Mango Hoppers, Nov–Feb occurrences),
-# PAGASA seasonal rainfall data, and farmer interview insights.
+# NASA POWER seasonal rainfall averages, and farmer interview insights.
 
 _MANGO_PEST_ADVICE = {
     'Anthracnose': {
@@ -38,7 +38,7 @@ _MANGO_PEST_ADVICE = {
         ),
         'High': (
             'URGENT — Anthracnose outbreak risk is HIGH. '
-            'High humidity and wet season conditions (PAGASA: 465–780 mm/month, Jun–Sep) '
+            'High humidity and wet season conditions (NASA POWER, 1991–2020: about 325–525 mm/month, Jun–Sep) '
             'are ideal for this fungal disease. '
             'Apply mancozeb or copper hydroxide immediately. '
             'Collect and destroy all fallen infected fruits. '
@@ -132,7 +132,7 @@ _MANGO_PEST_ADVICE = {
 _MANGO_SEASONAL_CONTEXT = {
     'Anthracnose': (
         'Anthracnose is most severe during the wet season (June–November) when '
-        'PAGASA records show Balanga City receives 465–780 mm of rainfall per month. '
+        'Balanga City receives about 325–525 mm of rainfall per month then (NASA POWER, 1991–2020). '
         'Post-harvest fruit also remains susceptible during transport and storage.'
     ),
     'Fruit Fly': (
@@ -177,13 +177,13 @@ def _build_mango_explanation(month: int, temp: float, humidity: float,
     if season == 'Wet':
         bullets.append(
             f'Month {month} falls in the WET SEASON (June–November). '
-            'PAGASA records show Balanga City receives 465–780 mm/month during this period, '
+            'Balanga City receives about 120–525 mm/month during this period (NASA POWER, 1991–2020), '
             'creating sustained leaf wetness that drives Anthracnose (fungal) outbreak risk.'
         )
     else:
         bullets.append(
             f'Month {month} falls in the DRY SEASON (December–May). '
-            'Dry season conditions (PAGASA: 9–207 mm/month) favor Mango Hopper activity '
+            'Dry season conditions (about 27–170 mm/month, NASA POWER, 1991–2020) favor Mango Hopper activity '
             'and Fruit Fly populations, coinciding with mango flowering and fruiting in Balanga City.'
         )
 

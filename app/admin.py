@@ -279,6 +279,7 @@ def datasets_page():
         # The one-pipeline overview: strip, results of the last import, and
         # the dataset list (app/dataset_overview.py).
         ov=_overview(),
+        weather=_weather_reference(),
         snapshots=snaps,
         restore_points=_restore_points(),
         pipeline_busy=lock_holder,
@@ -665,6 +666,63 @@ def datasets_restore_point():
     finally:
         if token and not handed_over:
             pipeline_lock.release(token)
+
+
+def _weather_reference():
+    """What the built-in NASA weather reference holds, for the import card."""
+    try:
+        from app import weather_reference as wr
+        cov = wr.coverage()
+    except Exception:                                           # noqa: BLE001
+        return {'available': False}
+    if cov.get('available'):
+        cov['first_label'] = cov['first_day'].strftime('%d %b %Y')
+        cov['last_label'] = cov['last_day'].strftime('%d %b %Y')
+    return cov
+
+
+@admin.route('/weather/update', methods=['POST'])
+def weather_update():
+    """Download the newest days of NASA POWER weather for Balanga."""
+    from app import weather_reference as wr
+    res = wr.update_from_nasa(username=g.user['username'])
+    log_action('Weather Update', target='weather reference',
+               status='Success' if res['ok'] else 'Failed', details=res['message'][:900])
+    flash(('Weather reference: ' + res['message']) if res['ok'] else
+          ('The weather could not be updated from NASA: %s Nothing was changed. You can '
+           'download the file from the NASA POWER website and use Load NASA file.'
+           % res['message']), 'success' if res['ok'] else 'warning')
+    return redirect(url_for('admin.datasets_page'))
+
+
+@admin.route('/weather/load', methods=['POST'])
+def weather_load():
+    """Add a daily CSV downloaded from the NASA POWER website."""
+    import tempfile
+    from app import weather_reference as wr
+    up = request.files.get('file')
+    if not up or not up.filename:
+        flash('Choose the CSV file you downloaded from NASA POWER.', 'warning')
+        return redirect(url_for('admin.datasets_page'))
+    fd, tmp = tempfile.mkstemp(suffix='.csv')
+    os.close(fd)
+    try:
+        up.save(tmp)
+        msg = wr.load_file(tmp, username=g.user['username'])
+        ok = True
+    except (wr.WeatherReferenceError, ValueError, KeyError, UnicodeDecodeError) as exc:
+        ok, msg = False, str(exc) or 'The file could not be read.'
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+    log_action('Weather Update', target='weather reference', status='Success' if ok else 'Failed',
+               details=('file %s: %s' % (up.filename, msg))[:900])
+    flash(('Weather reference: ' + msg) if ok else
+          ('That file was not added: %s Nothing was changed.' % msg),
+          'success' if ok else 'warning')
+    return redirect(url_for('admin.datasets_page'))
 
 
 @admin.route('/datasets/export-all')

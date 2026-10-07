@@ -301,9 +301,10 @@ def test_t5_non_prediction_panels_survive_an_empty_prediction_log(
     assert 'Official Outbreak Intelligence' in html
     assert 'Real Government Data' in html
 
-    # 2. PAGASA-sourced climate context (the wet-season advisory constant).
-    assert 'PAGASA' in html
+    # 2. Climate context (the wet-season advisory, NASA POWER 1991-2020).
+    assert 'NASA POWER, 1991' in html
     assert 'wet season' in html
+    assert 'PAGASA' not in html
 
     # 3. Model performance figures (read from the JSON metric reports).
     assert 'Model Performance' in html

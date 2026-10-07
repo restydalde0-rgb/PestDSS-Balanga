@@ -139,11 +139,17 @@ class TestCheck:
         assert mango['reject'] == 1
         assert mango['rejection_reasons']['reasons'][0]['example_row'] == 'dataset.csv row %d' % (ROWS + 6)
 
-    def test_rows_without_weather_are_rejected(self):
+    def test_empty_weather_is_filled_from_nasa(self):
+        """An empty weather cell is filled with that month's NASA POWER value
+        (the row is kept); text that is not a number is still rejected."""
         res = cd.check([_up(_combined(transform=lambda df: df.assign(
             humidity=df['humidity'].where(df.index != 0, ''))))])
         rice = next(c for c in res['crops'] if c['key'] == 'rice')
-        assert rice['reject'] == 1
+        assert rice['reject'] == 0 and rice['weather_filled'] == 1
+        res = cd.check([_up(_combined(transform=lambda df: df.assign(
+            humidity=df['humidity'].where(df.index != 0, 'humid'))))])
+        rice = next(c for c in res['crops'] if c['key'] == 'rice')
+        assert rice['reject'] == 1 and rice['weather_filled'] == 0
 
 
 # ── Import, remove, restore ──────────────────────────────────────────────────
@@ -661,16 +667,9 @@ class TestWeatherReferenceDays:
         assert '01 Feb 2016 to 29 Feb 2016' in note
         assert 'Built from 31 daily' in prov.fetch(2018, 3)['meta']['notes'][0]
 
-    def test_every_month_has_every_day(self):
-        import pandas as pd
+    def test_without_the_daily_file_it_falls_back_to_the_monthly_file(self, monkeypatch, tmp_path):
         from app import weather_providers as wp
-        d = pd.read_csv(wp.WEATHER_DAILY_CSV, parse_dates=['datetime'])
-        per_month = d.groupby([d['datetime'].dt.year, d['datetime'].dt.month]).size()
-        assert len(per_month) == 132 and per_month.min() >= 28
-        assert int(d.drop(columns=['datetime']).isna().sum().sum()) == 0
-
-    def test_without_the_daily_file_it_still_works(self, monkeypatch):
-        from app import weather_providers as wp
+        monkeypatch.setattr(wp, 'REFERENCE_DAILY', str(tmp_path / 'gone.csv'))
+        monkeypatch.setattr(wp.HistoricalProvider, 'fixed_path', str(tmp_path / 'gone.csv'))
         prov = wp.HistoricalProvider()
-        monkeypatch.setattr(prov, 'daily_path', '/nonexistent.csv')
         assert 'From the built-in NASA POWER' in prov.fetch(2018, 3)['meta']['notes'][0]

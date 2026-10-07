@@ -326,11 +326,11 @@
     });
   }
 
-  // ── PAGASA climate charts (real normals — shared environmental driver) ─────
+  // ── Climate charts (NASA POWER 1991-2020 averages — shared environmental driver) ─────
   //
   // One month range drives BOTH charts: they are two views of the same twelve
   // months, and filtering them apart would invite comparing a rainfall window
-  // against a different temperature one. Filters into new arrays; PAGASA is
+  // against a different temperature one. Filters into new arrays; the climate data is
   // never modified.
   var climateCharts = {};
   var monthFilter = {};
@@ -392,7 +392,7 @@
   // ── Filter controls ────────────────────────────────────────────────────────
   //
   // Both filters narrow the VIEW only. Nothing is refetched, nothing is
-  // recomputed on the server, and neither GOV nor PAGASA is modified -- a
+  // recomputed on the server, and neither GOV nor the climate data is modified -- a
   // filter that edited those would hide records from every later visitor in
   // this process, which is the bug app.routes avoids by copying them.
   function num(value) {

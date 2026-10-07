@@ -59,7 +59,7 @@ differences are the algorithm family and each model's hyperparameters (Section 3
 | Item | Specification |
 |---|---|
 | **Dataset** | `data/processed/features.csv` — 268 records, 5 Rice pests, years 2019–2023 |
-| **Weather provenance** | Real **NASA POWER** monthly observations (2014–2024), validated vs PAGASA CLIMAP (Build B) |
+| **Weather provenance** | Real **NASA POWER** monthly observations (2014–2024) for Balanga, built from every day of each month (Build B) |
 | **Preprocessing** | `src/data_preprocessing.py` — clean pest records, aggregate weather per (Year, Month), left-join, median gap-fill + documented humidity fallback → `merged_data.csv` |
 | **Feature engineering** | `src/feature_engineering.py` — `temp_range`, `humidity_risk`, `season`, `growth_stage_enc`, `rainfall` (real monthly total); targets `severity` (**causally generated** latent cause; `Area_Affected` is its downstream effect) and `pest_label` |
 | **Input features (10, identical for all)** | `Month, temp, tempmax, tempmin, humidity, rainfall, temp_range, humidity_risk, season, growth_stage_enc` |
@@ -264,7 +264,7 @@ Reproduce the entire 3-way comparison from a clean checkout (Python 3, deps in
 # 0. (once) install dependencies
 pip install -r requirements.txt
 
-# 1. Build the real, validated weather input (NASA POWER -> validated vs PAGASA)
+# 1. Build the real weather input (NASA POWER daily -> monthly)
 python src/build_weather_dataset.py
 
 # 2. Decision Tree production pipeline (preprocess -> features -> train -> evaluate)

@@ -115,7 +115,7 @@
                            value="historical" {% if wmode == 'historical' %}checked{% endif %} />
                     <label class="form-check-label small" for="wsrcHistorical">
                       <span class="fw-semibold" data-i18n="predict-wsrc-historical">Historical Monthly Reference</span>
-                      <span class="text-muted" data-i18n="predict-wsrc-historical-desc">&mdash; load a month from the built-in reference (or the dataset, for newer years)</span>
+                      <span class="text-muted" data-i18n="predict-wsrc-historical-desc">&mdash; load a month of your dataset&rsquo;s years (NASA POWER weather)</span>
                     </label>
                   </div>
 
@@ -124,20 +124,23 @@
                     <div class="row g-2 align-items-end">
                       <div class="col-7">
                         <label class="form-label small fw-semibold mb-1" for="weatherYear" data-i18n="predict-wsrc-year">Reference Year</label>
-                        <select class="form-select form-select-sm" id="weatherYear">
+                        <select class="form-select form-select-sm" id="weatherYear" {% if not weather_years %}disabled{% endif %}>
                           {% for y in weather_years %}
                           <option value="{{ y }}" {% if request.form.get('weather_reference_year') == y|string %}selected{% endif %}>{{ y }}</option>
                           {% endfor %}
                         </select>
                       </div>
                       <div class="col-5">
-                        <button type="button" class="btn btn-sm btn-outline-primary w-100" id="wsrcHistoricalBtn">
+                        <button type="button" class="btn btn-sm btn-outline-primary w-100" id="wsrcHistoricalBtn" {% if not weather_years %}disabled{% endif %}>
                           <i class="bi bi-archive me-1"></i><span data-i18n="predict-wsrc-load">Load Month</span>
                         </button>
                       </div>
                     </div>
+                    {% if not weather_years %}
+                    <div class="small text-warning mt-1" id="wsrcNoYears"><i class="bi bi-info-circle me-1"></i><span data-i18n="predict-wsrc-noyears">No dataset is imported, so there are no reference years. Type the weather values instead, or import a dataset first.</span></div>
+                    {% endif %}
                     <div class="form-text small" data-i18n="predict-wsrc-historical-note">
-                      Uses the <strong>Month</strong> selected above. The values come from the <strong>built-in NASA POWER monthly reference for Balanga (2014&ndash;2024)</strong>, built from <strong>every day of each month</strong> (28&ndash;31 daily readings per month) and validated against PAGASA normals; it stays available even when the dataset is removed. Newer years appear when the imported dataset covers all twelve months; their values are averaged from the dataset&rsquo;s records. Every value stays editable &mdash; review the rainfall in particular.
+                      Uses the <strong>Month</strong> selected above. The years are the years in your <strong>current dataset</strong>; the values are the <strong>NASA POWER weather for Balanga</strong> in that month, built from <strong>every day of the month</strong> (temperature and humidity averaged, rainfall totalled). A month NASA does not have yet uses the average of your dataset&rsquo;s rows for it, and says so. Every value stays editable &mdash; review the rainfall in particular.
                     </div>
                   </div>
 
@@ -539,14 +542,14 @@
             </div>
           </div>
 
-          <!-- PAGASA Climate Context for selected month -->
+          <!-- Seasonal climate context for the selected month (NASA POWER 1991-2020) -->
           {% if result.pagasa_advisory %}
           <div class="card border-0 shadow-sm mb-3 border-start border-info border-3">
             <div class="card-body py-2 px-3">
               <div class="d-flex gap-2 align-items-start small">
                 <i class="bi bi-cloud-rain-fill text-info flex-shrink-0 mt-1"></i>
                 <div>
-                  <span class="fw-semibold text-info" data-i18n="result-pagasa-label">PAGASA Climate Context</span>
+                  <span class="fw-semibold text-info" data-i18n="result-pagasa-label">Seasonal Climate Context (NASA POWER 1991–2020)</span>
                   <span class="ms-2 text-muted" data-i18n-dynamic="{{ result.pagasa_key }}">{{ result.pagasa_advisory }}</span>
                   {% if result.pagasa_month %}
                   <div class="mt-1 d-flex flex-wrap gap-3 text-muted">
@@ -752,7 +755,7 @@
                 {% if wm.rainfall_aggregation_type == 'dataset_monthly_mean' %}
                 <span data-i18n="result-wsrc-dataset-note">Averaged from the records in the uploaded training dataset for this month. Rainfall is a monthly average of those records, not a validated monthly total.</span>
                 {% else %}
-                <span data-i18n="result-wsrc-historical-note">Real NASA POWER observations aggregated to a monthly record and validated against the PAGASA Balanga normals. Rainfall is the true monthly total.</span>
+                <span data-i18n="result-wsrc-historical-note">Real NASA POWER daily observations for Balanga, built into a monthly record from every day of the month. Rainfall is the true monthly total.</span>
                 {% endif %}
               </div>
               {% endif %}

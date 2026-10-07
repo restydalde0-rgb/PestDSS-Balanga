@@ -1117,6 +1117,7 @@ def preview_import(key, file_storage):
         'would_keep': would_keep,
         'would_reject': int(summary.get('rows_rejected') or len(rejected)),
         'rows_corrected': int(summary.get('rows_corrected') or 0),
+        'weather_filled': int(summary.get('weather_filled') or 0),
         'rejection_reasons': rejection_reasons(rejected),
         # A file with nothing left would be REFUSED by the real import; saying
         # so here is the whole point of checking first.

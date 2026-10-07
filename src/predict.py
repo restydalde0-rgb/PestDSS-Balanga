@@ -134,12 +134,12 @@ PEST_SPECIFIC_ADVICE = {
     },
 }
 
-# ── Seasonal context per pest (PAGASA-informed, Balanga records-backed) ───────
+# ── Seasonal context per pest (NASA POWER climate averages, Balanga records-backed) ───────
 
 PEST_SEASONAL_CONTEXT = {
     'Brown Planthopper': (
-        'Brown Planthopper outbreaks peak July–September when PAGASA records show '
-        'Balanga City receives 580–780 mm of rainfall per month, creating sustained '
+        'Brown Planthopper outbreaks peak July–September, when Balanga City receives '
+        'about 400–525 mm of rainfall per month (NASA POWER, 1991–2020), creating sustained '
         'wet and humid conditions ideal for BPH population buildup.'
     ),
     'Rice Blast': (
@@ -159,7 +159,7 @@ PEST_SEASONAL_CONTEXT = {
     ),
     'Leaf Folder': (
         'Leaf Folder moths thrive in high-humidity conditions (>80%). '
-        'PAGASA data shows August is Balanga\'s wettest month (~780 mm), '
+        'August is Balanga\'s wettest month (~525 mm, NASA POWER, 1991–2020), '
         'making it the highest Leaf Folder risk period of the year.'
     ),
 }
@@ -267,13 +267,13 @@ def _build_explanation(month: int, temp: float, tempmax: float, tempmin: float,
     if season == 'Wet':
         explanations.append(
             'Current month falls in the WET SEASON (June–November). '
-            'PAGASA records show Balanga City receives 190–780 mm/month during this period, '
+            'Balanga City receives about 120–525 mm/month during this period (NASA POWER, 1991–2020), '
             'significantly increasing pest and disease pressure.'
         )
     else:
         explanations.append(
             'Current month is in the DRY SEASON (December–May). '
-            'PAGASA records show Balanga receives under 210 mm/month during this period. '
+            'Balanga receives under about 170 mm/month during this period (NASA POWER, 1991–2020). '
             'Dry season pests (Stem Borer, Rice Tungro) become more prevalent.'
         )
 

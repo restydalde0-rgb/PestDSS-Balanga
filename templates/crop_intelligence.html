@@ -129,7 +129,7 @@
     </div>
     <div class="col-6 col-md-3 col-xl">
       <div class="ci-ans-tile text-center"><div class="ci-ans-l">Peak Monthly Rainfall</div>
-        <div class="ci-ans-v text-info" style="font-size:1.05rem">780 mm</div><div class="ci-ans-s">August (PAGASA normals)</div></div>
+        <div class="ci-ans-v text-info" style="font-size:1.05rem">525 mm</div><div class="ci-ans-s">August (NASA POWER, 1991–2020)</div></div>
     </div>
   </div>
 
@@ -149,9 +149,9 @@
   <div id="climate-intelligence" class="d-flex align-items-center gap-2 mb-1 mt-1 text-info section-head">
     <span class="badge bg-info text-white ci-section-badge">01</span>
     <h5 class="fw-bold mb-0 text-dark">Shared Climate Intelligence</h5>
-    <span class="ci-src ci-src-obs ms-1"><i class="bi bi-cloud-sun"></i>PAGASA CLIMAP normals</span>
+    <span class="ci-src ci-src-obs ms-1"><i class="bi bi-cloud-sun"></i>NASA POWER 1991–2020</span>
   </div>
-  <div class="section-sub mb-2">Environmental driver shared by all three crops — City of Balanga monthly climatological normals.</div>
+  <div class="section-sub mb-2">Environmental driver shared by all three crops — City of Balanga monthly averages (NASA POWER, 1991–2020).</div>
 
   <div class="card chart-card shadow-sm mb-4 border-start border-info border-4">
     <div class="card-body">
@@ -163,7 +163,7 @@
         <!-- Rainfall + temp charts side by side (no empty space) -->
         <div class="col-lg-7">
           <div class="chart-title"><i class="bi bi-bar-chart-fill text-info me-1"></i>Monthly Rainfall Distribution</div>
-          <div class="chart-sub">Peak in August (~780 mm) drives the highest wet-season pest pressure.</div>
+          <div class="chart-sub">Peak in August (~525 mm) drives the highest wet-season pest pressure.</div>
           <div class="chart-box" style="height:230px"><canvas id="pagasaRainfallChart"></canvas></div>
         </div>
         <div class="col-lg-5">
@@ -176,13 +176,13 @@
       <div class="row g-2 mt-1">
         <div class="col-md-6">
           <div class="p-2 bg-warning-subtle rounded border border-warning small h-100">
-            <strong class="text-warning"><i class="bi bi-sun me-1"></i>Dry Season (Dec–May), 9–207 mm/mo:</strong>
+            <strong class="text-warning"><i class="bi bi-sun me-1"></i>Dry Season (Dec–May), about 27–170 mm/mo:</strong>
             favors sucking/boring pests — Eggplant Fruit Borer, Mango Hoppers, rice green-leafhoppers (tungro vector).
           </div>
         </div>
         <div class="col-md-6">
           <div class="p-2 bg-info-subtle rounded border border-info small h-100">
-            <strong class="text-info"><i class="bi bi-cloud-rain me-1"></i>Wet Season (Jun–Nov), 67–780 mm/mo:</strong>
+            <strong class="text-info"><i class="bi bi-cloud-rain me-1"></i>Wet Season (Jun–Nov), about 120–525 mm/mo:</strong>
             favors rice pests and fungal/bacterial disease — humidity &gt;85% accelerates disease onset.
           </div>
         </div>
@@ -775,7 +775,7 @@
               {{ 'them' if obs_absent | length > 1 else 'it' }} — the sections
               above show official records only.{% else %}<strong>Every observation dataset behind this page is absent.</strong>
               Nothing on this page is computed from the observation layer; only the
-              official government records and the PAGASA normals below are still in use.{% endif %}
+              official government records and the NASA POWER climate averages below are still in use.{% endif %}
               {% if obs_removed %}A snapshot was saved before removal — an
               administrator can restore it from Dataset Management.{% endif %}</div>
           </div>
@@ -785,18 +785,18 @@
             {% if obs_any %}
             <li>Drives <strong>Most Active Pests/Diseases</strong>, the <strong>monthly occurrence calendar</strong>, and the answer strips{% if obs_absent %} — for {{ (observation.keys() | reject('in', obs_absent) | list) | join(' and ') }} only{% endif %}</li>
             <li>Surfaces the complete documented pest <em>and</em> disease catalog per crop — not just the official-record pests</li>
-            <li>Weather is real NASA POWER (2014–2024), validated vs PAGASA CLIMAP</li>
+            <li>Weather is real NASA POWER (2014–2024) for Balanga</li>
             {% else %}
             <li><strong>Drove</strong> Most Active Pests/Diseases, the monthly occurrence calendar and the answer strips — those are empty on this page while the datasets are absent</li>
             <li>Surfaced the complete documented pest <em>and</em> disease catalog per crop; no catalog can be shown from an absent dataset</li>
-            <li>Its weather columns were real NASA POWER (2014–2024), validated vs PAGASA CLIMAP</li>
+            <li>Its weather columns were real NASA POWER (2014–2024) for Balanga</li>
             {% endif %}
           </ul>
         </div>
         <div class="col-md-6">
-          <h6 class="fw-semibold mb-2 text-muted"><i class="bi bi-cloud-sun me-1"></i>PAGASA Climate Data</h6>
+          <h6 class="fw-semibold mb-2 text-muted"><i class="bi bi-cloud-sun me-1"></i>NASA POWER Climate Data</h6>
           <ul class="small text-muted mb-0 ps-3">
-            <li>Source: PAGASA CLIMAP — City of Balanga monthly climatological normals</li>
+            <li>Source: NASA POWER daily weather for the City of Balanga; monthly averages 1991–2020</li>
             <li>Historical averages, not real-time or forecast data</li>
             <li>Used for seasonal context only; actual conditions may deviate</li>
           </ul>

@@ -9,7 +9,7 @@ system knows about pest and disease pressure in Balanga City, per crop:
   * what usually happens in that month (from the crop's observation table),
   * the City Agriculture Office's official outbreak records for the season,
   * the live forecast for the period,
-  * PAGASA climate normals for Balanga,
+  * the monthly climate averages for Balanga (NASA POWER, 1991-2020),
   * the predictions saved for the period, broken down by barangay,
   * recommended actions for the pests most likely to matter,
   * plain data notes: what is real, what is generated, what the forecast is.
@@ -112,7 +112,7 @@ TEXT = {
         'forecast_note': ('The forecast projects how many observations are '
                           'likely to be recorded, not whether an outbreak will '
                           'happen. Method: {method}.'),
-        'weather': 'Usual weather (PAGASA climate normals for Balanga)',
+        'weather': 'Usual weather (NASA POWER averages for Balanga, 1991–2020)',
         'weather_month': ('{when}: about {rain} mm of rain, {tmin}–{tmax} °C '
                           '(mean {tmean} °C).'),
         'weather_year': ('About {rain} mm of rain across the year. Wettest: '
@@ -216,7 +216,7 @@ TEXT = {
         'forecast_note': ('Tinataya ng forecast kung ilang obserbasyon ang '
                           'maaaring maitala, hindi kung magkakaroon ng outbreak. '
                           'Paraan: {method}.'),
-        'weather': 'Karaniwang panahon (PAGASA climate normals para sa Balanga)',
+        'weather': 'Karaniwang panahon (katamtaman ng NASA POWER para sa Balanga, 1991–2020)',
         'weather_month': ('{when}: mga {rain} mm ng ulan, {tmin}–{tmax} °C '
                           '(karaniwang {tmean} °C).'),
         'weather_year': ('Mga {rain} mm ng ulan sa buong taon. Pinakamaulan: '
@@ -540,10 +540,10 @@ def _forecast_seasons(fc, year, lang):
 
 
 def _weather(month, lang):
-    """PAGASA climate normals for Balanga -- real data, the same table the
+    """Balanga's monthly climate averages (NASA POWER, 1991-2020) -- the same table the
     Predict page's advisory reads."""
     from app import routes
-    normals = routes.PAGASA_MONTHLY
+    normals = routes.CLIMATE_NORMALS
     if month is not None:
         d = normals.get(month) or {}
         if not d:

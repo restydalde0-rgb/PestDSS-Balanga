@@ -82,23 +82,30 @@ GROWTH_STAGES_BY_CROP = {
     'Eggplant': ['Transplanting', 'Vegetative', 'Flowering', 'Fruiting', 'Harvesting'],
 }
 
-# ── PAGASA monthly climate normals — City of Balanga (official PAGASA data) ───
-# Source: PAGASA CLIMAP, City of Balanga_municipal_monthly.csv
+# ── Monthly climate normals — City of Balanga (NASA POWER, 1991–2020) ────────
+# The 30-year average of each calendar month, computed from the system's NASA
+# POWER daily weather for Balanga (data/raw/weather ds/nasa_power_balanga_daily.csv,
+# app/weather_reference): rainfall = average monthly total, temperatures and
+# humidity = average of the monthly means. tests/test_weather_reference.py
+# recomputes these from that file, so they cannot drift from it.
 
-PAGASA_MONTHLY = {
-    1:  {'month': 'January',   'rainfall':   9.23, 'max_temp': 29.24, 'min_temp': 23.28, 'mean_temp': 26.26},
-    2:  {'month': 'February',  'rainfall':  10.85, 'max_temp': 30.02, 'min_temp': 23.45, 'mean_temp': 26.74},
-    3:  {'month': 'March',     'rainfall':  16.01, 'max_temp': 31.46, 'min_temp': 24.38, 'mean_temp': 27.92},
-    4:  {'month': 'April',     'rainfall':  21.85, 'max_temp': 32.72, 'min_temp': 25.76, 'mean_temp': 29.24},
-    5:  {'month': 'May',       'rainfall': 207.20, 'max_temp': 32.09, 'min_temp': 26.24, 'mean_temp': 29.17},
-    6:  {'month': 'June',      'rainfall': 464.71, 'max_temp': 30.76, 'min_temp': 25.82, 'mean_temp': 28.29},
-    7:  {'month': 'July',      'rainfall': 713.05, 'max_temp': 29.82, 'min_temp': 25.32, 'mean_temp': 27.57},
-    8:  {'month': 'August',    'rainfall': 779.87, 'max_temp': 29.29, 'min_temp': 25.31, 'mean_temp': 27.30},
-    9:  {'month': 'September', 'rainfall': 586.53, 'max_temp': 29.66, 'min_temp': 25.21, 'mean_temp': 27.43},
-    10: {'month': 'October',   'rainfall': 191.61, 'max_temp': 30.33, 'min_temp': 25.14, 'mean_temp': 27.73},
-    11: {'month': 'November',  'rainfall':  66.66, 'max_temp': 30.24, 'min_temp': 24.77, 'mean_temp': 27.50},
-    12: {'month': 'December',  'rainfall':  42.68, 'max_temp': 29.49, 'min_temp': 24.07, 'mean_temp': 26.78},
+CLIMATE_NORMALS = {
+    1:  {'month': 'January',   'rainfall':  27.5, 'max_temp': 28.8, 'min_temp': 23.0, 'mean_temp': 25.4, 'humidity': 79.5},
+    2:  {'month': 'February',  'rainfall':  29.5, 'max_temp': 29.9, 'min_temp': 23.3, 'mean_temp': 26.1, 'humidity': 75.5},
+    3:  {'month': 'March',     'rainfall':  29.4, 'max_temp': 31.5, 'min_temp': 24.4, 'mean_temp': 27.5, 'humidity': 71.5},
+    4:  {'month': 'April',     'rainfall':  39.3, 'max_temp': 33.0, 'min_temp': 26.1, 'mean_temp': 29.2, 'humidity': 68.6},
+    5:  {'month': 'May',       'rainfall': 169.5, 'max_temp': 31.7, 'min_temp': 27.0, 'mean_temp': 29.1, 'humidity': 74.4},
+    6:  {'month': 'June',      'rainfall': 325.4, 'max_temp': 29.9, 'min_temp': 26.8, 'mean_temp': 28.2, 'humidity': 81.3},
+    7:  {'month': 'July',      'rainfall': 444.1, 'max_temp': 28.6, 'min_temp': 26.3, 'mean_temp': 27.4, 'humidity': 84.8},
+    8:  {'month': 'August',    'rainfall': 524.2, 'max_temp': 28.3, 'min_temp': 26.2, 'mean_temp': 27.2, 'humidity': 86.3},
+    9:  {'month': 'September', 'rainfall': 397.8, 'max_temp': 28.4, 'min_temp': 26.0, 'mean_temp': 27.1, 'humidity': 85.8},
+    10: {'month': 'October',   'rainfall': 211.7, 'max_temp': 29.1, 'min_temp': 25.6, 'mean_temp': 27.2, 'humidity': 83.4},
+    11: {'month': 'November',  'rainfall': 122.5, 'max_temp': 29.1, 'min_temp': 24.9, 'mean_temp': 26.7, 'humidity': 84.1},
+    12: {'month': 'December',  'rainfall': 102.7, 'max_temp': 28.6, 'min_temp': 24.0, 'mean_temp': 25.9, 'humidity': 83.3},
 }
+#: Old name, kept so existing callers keep working; the values are NASA's.
+PAGASA_MONTHLY = CLIMATE_NORMALS
+NORMALS_LABEL = 'NASA POWER 1991–2020 averages for Balanga'
 
 # ── Official Balanga City Agriculture Office outbreak records ─────────────────
 # Source: Balanga City Agriculture Office document (balanga_outbreak_records.xlsx)
@@ -256,33 +263,35 @@ def outbreak_years_by_crop(records):
 
 
 def _get_pagasa_advisory(month: int) -> str:
-    """Return a short PAGASA-informed seasonal advisory for the given month."""
-    d = PAGASA_MONTHLY.get(month, {})
+    """A short seasonal advisory for the month, quoting Balanga's 1991–2020
+    NASA POWER average rainfall. The season is decided by the month (wet
+    June–November, dry December–May, with May and December as the turns),
+    the same seasons the rest of the system uses."""
+    d = CLIMATE_NORMALS.get(month, {})
     if not d:
         return ''
     rainfall = d['rainfall']
     month_name = d['month']
-    if rainfall >= 400:
+    if month in (7, 8, 9):
         return (
             f'{month_name} is in Balanga\'s PEAK WET SEASON. '
-            f'PAGASA records show average rainfall of {rainfall} mm — '
+            f'Average rainfall is {rainfall} mm (NASA POWER, 1991–2020) — '
             'conditions strongly favor Brown Planthopper, Leaf Folder, and fungal disease outbreaks.'
         )
-    elif rainfall >= 100:
+    if month in (6, 10, 11):
         return (
-            f'{month_name} has MODERATE rainfall ({rainfall} mm, PAGASA normals). '
-            'Wet season pest pressure is building. Increase field monitoring frequency.'
+            f'{month_name} is in Balanga\'s WET SEASON ({rainfall} mm average rainfall). '
+            'Keep field monitoring frequent.'
         )
-    elif rainfall >= 30:
+    if month in (5, 12):
         return (
             f'{month_name} is transitioning between seasons ({rainfall} mm avg rainfall). '
             'Monitor for stem borer activity and green leafhoppers (tungro vector).'
         )
-    else:
-        return (
-            f'{month_name} is in Balanga\'s DRY SEASON ({rainfall} mm avg rainfall). '
-            'Low rainfall reduces fungal disease risk, but insect pests remain active.'
-        )
+    return (
+        f'{month_name} is in Balanga\'s DRY SEASON ({rainfall} mm avg rainfall). '
+        'Low rainfall reduces fungal disease risk, but insect pests remain active.'
+    )
 
 
 # ── Weather provenance (transparency metadata — NEVER a model feature) ────────
@@ -432,12 +441,13 @@ def _build_weather_meta(form, submitted):
     # 'current' entry, and every reader of the 30 saved Visual Crossing rows --
     # History, the prediction-details card, model_metadata -- reads the columns
     # those rows already carry.
-    # A year in the built-in NASA POWER reference is a validated monthly
-    # total; a newer year comes from the training dataset and is the mean of
-    # that month's rows (app/weather_providers.HistoricalProvider).
+    # A month the NASA POWER reference holds is a real monthly total; a month
+    # it does not have came from the training dataset and is the mean of that
+    # month's rows (app/weather_providers.HistoricalProvider).
     try:
         from app.weather_providers import HistoricalProvider
-        fixed = ref_year in HistoricalProvider()._fixed_years()
+        fixed = (ref_month is not None
+                 and int(ref_month) in HistoricalProvider()._fixed_months(ref_year))
     except Exception:                                           # noqa: BLE001
         fixed = False
     meta.update({
@@ -662,11 +672,11 @@ def load_crop_models():
 
 
 def _build_pagasa_chart_data() -> dict:
-    """Prepare PAGASA monthly data for Chart.js rendering."""
-    months    = [PAGASA_MONTHLY[m]['month'][:3] for m in range(1, 13)]
-    rainfall  = [PAGASA_MONTHLY[m]['rainfall']  for m in range(1, 13)]
-    max_temps = [PAGASA_MONTHLY[m]['max_temp']   for m in range(1, 13)]
-    min_temps = [PAGASA_MONTHLY[m]['min_temp']   for m in range(1, 13)]
+    """Balanga's monthly climate averages (NASA POWER 1991–2020) for Chart.js."""
+    months    = [CLIMATE_NORMALS[m]['month'][:3] for m in range(1, 13)]
+    rainfall  = [CLIMATE_NORMALS[m]['rainfall']  for m in range(1, 13)]
+    max_temps = [CLIMATE_NORMALS[m]['max_temp']   for m in range(1, 13)]
+    min_temps = [CLIMATE_NORMALS[m]['min_temp']   for m in range(1, 13)]
     return {'labels': months, 'rainfall': rainfall,
             'max_temp': max_temps, 'min_temp': min_temps}
 
@@ -1030,7 +1040,24 @@ def _inject_coverage():
     """
     # Crops the current dataset has no rows for (one dataset): every page
     # greys them out the same way. Overridden by a route that passes its own.
-    return {'coverage': _LazyCoverage(), 'crops_without_data': _crops_without_data()}
+    return {'coverage': _LazyCoverage(), 'crops_without_data': _crops_without_data(),
+            'weather_span': _weather_span()}
+
+
+def _weather_span():
+    """'January 1991 – September 2026': what the built-in NASA weather
+    reference covers (complete months), for the pages that describe it."""
+    try:
+        from app import weather_reference as wr
+        m = wr.monthly()
+        if m is None or m.empty:
+            return ''
+        import calendar as _cal
+        f, l = m.iloc[0], m.iloc[-1]
+        return '%s %d – %s %d' % (_cal.month_name[int(f['Month'])], int(f['Year']),
+                                  _cal.month_name[int(l['Month'])], int(l['Year']))
+    except Exception:                                           # noqa: BLE001
+        return ''
 
 
 #: What a dashboard date box accepts. The browser's own date input produces
@@ -1276,7 +1303,8 @@ def _build_dashboard_insights(pest_data, sev_data, barangay_risk, recent,
         'recommendation':     rec,
         'recommendation_level': rec_level,
         'wet_season_advisory': ('Balanga’s wet season (June–November) brings '
-            '67–780 mm of rain per month (PAGASA). Official records confirm Rice '
+            'about 120–520 mm of rain per month on average (NASA POWER, 1991–2020). '
+            'Official records confirm Rice '
             'Stem Borer and Rice Bug outbreaks every wet season — prepare monitoring '
             'and traps before June.'),
     }
@@ -1294,8 +1322,8 @@ def _build_dt_outbreak_outlook(growth_stage: str = 'Heading') -> dict:
 
     The classification pipeline is NOT modified or retrained — this only calls
     predict(). Reads the dataset through analytics.load_features() so it adapts
-    to a replacement (e.g. PAGASA-based) dataset with flexible column names, and
-    falls back to PAGASA monthly normals for any weather column the dataset does
+    to a replacement dataset with flexible column names, and
+    falls back to the monthly climate normals for any weather column the dataset does
     not carry, so the outlook stays functional with partial data.
 
     "Will an outbreak occur?" is a presentation mapping of the model's risk
@@ -1326,17 +1354,17 @@ def _build_dt_outbreak_outlook(growth_stage: str = 'Heading') -> dict:
         sub = df[df['Month'] == m]
         if sub.empty:
             continue
-        pg = PAGASA_MONTHLY.get(m, {})
+        pg = CLIMATE_NORMALS.get(m, {})
         temp     = _month_val(sub, 'temp',     pg.get('mean_temp', 29.0))
         tempmax  = _month_val(sub, 'tempmax',  pg.get('max_temp', 33.0))
         tempmin  = _month_val(sub, 'tempmin',  pg.get('min_temp', 24.0))
         # rainfall is a first-class model feature: use the processed dataset's
-        # monthly mean, falling back to PAGASA normals so the outlook adapts to
+        # monthly mean, falling back to the climate normals so the outlook adapts to
         # replacement/partial datasets without breaking.
         rainfall = _month_val(sub, 'rainfall', pg.get('rainfall', 0.0))
         # Humidity (the model's top feature) is resolved through a documented
         # priority chain — processed dataset → weather file → climatology — so
-        # the outlook never breaks and adapts to PAGASA/external weather data.
+        # the outlook never breaks and adapts to external weather data.
         humidity, h_src = analytics.resolve_monthly_humidity(m, sub)
         humidity_sources.add(h_src)
         try:
@@ -1456,7 +1484,7 @@ def _build_risk_outlook(crop: str) -> dict:
         sub = by_month.get(m)
         if not sub:
             continue
-        pg = PAGASA_MONTHLY.get(m, {})
+        pg = CLIMATE_NORMALS.get(m, {})
         temp     = _avg(sub, 'temp',     pg.get('mean_temp', 29.0))
         tempmax  = _avg(sub, 'tempmax',  pg.get('max_temp', 33.0))
         tempmin  = _avg(sub, 'tempmin',  pg.get('min_temp', 24.0))
@@ -1692,7 +1720,7 @@ def predict_view():
             humidity     = float(request.form['humidity'])
             growth_stage = request.form['growth_stage']
             # Standardized environmental inputs — all entered manually by the user
-            # for every crop (NOT auto-filled from PAGASA climatology).
+            # for every crop (NOT auto-filled from climatology).
             tempmax      = float(request.form['tempmax'])
             tempmin      = float(request.form['tempmin'])
             rainfall     = float(request.form['rainfall'])
@@ -1742,9 +1770,9 @@ def predict_view():
             # class — it does NOT change which class was predicted or its risk.
             attach_outbreak_type(result)
 
-            # Attach PAGASA advisory for the selected month
+            # Attach the seasonal advisory for the selected month
             result['pagasa_advisory'] = _get_pagasa_advisory(month)
-            result['pagasa_month']    = PAGASA_MONTHLY.get(month, {})
+            result['pagasa_month']    = CLIMATE_NORMALS.get(month, {})
 
             # Compute i18n keys for client-side FIL translation of dynamic strings
             _ADVICE_SLUG = {
@@ -2042,7 +2070,7 @@ def crop_intelligence():
         # block the resolver withholds is not in the page source either.
         outbreak_records=outbreak_records,
         outbreak_summary=outbreak_summary,
-        pagasa_monthly=PAGASA_MONTHLY,
+        pagasa_monthly=CLIMATE_NORMALS,
         # Raw objects serialised in-template via Jinja's autoescape-safe `| tojson`
         # (JSON data-islands) so the executable <script> stays pure JS.
         # Both are limited to crops whose dataset is present: the analysis
@@ -2484,7 +2512,7 @@ def api_predict():
         growth_stage = data['growth_stage']
 
         # Standardized environmental inputs — all from the caller (manual), never
-        # substituted with PAGASA climatology. rainfall is a required model feature
+        # substituted with climatology. rainfall is a required model feature
         # for every crop; tempmax/tempmin fall back to temp±4 only if omitted.
         tempmax  = float(data.get('tempmax', temp + 4))
         tempmin  = float(data.get('tempmin', temp - 4))

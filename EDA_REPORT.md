@@ -193,7 +193,7 @@ Neither target is evenly split: the pest classes range from 150 down to 29 recor
 ![Weather distributions](eda_output/07_weather_distributions.png)
 
 
-> **What this chart shows:** The spread of the real weather readings used by the system — average, maximum and minimum temperature, humidity, and rainfall — from NASA POWER (2014–2024), validated against PAGASA normals.
+> **What this chart shows:** The spread of the real weather readings used by the system — average, maximum and minimum temperature, humidity, and rainfall — from NASA POWER (2014–2024) for Balanga, built from every day of each month.
 >
 > **Key takeaway:** Balanga is consistently warm and humid year-round, while rainfall swings enormously between the dry and wet seasons. That big rainfall swing is the main weather signal the models use to flag higher-risk months.
 
