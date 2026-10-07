@@ -463,10 +463,24 @@ def _cascade_targets(key):
     return model_track, forecast_track
 
 
-def _remove_cascade_locked(key, username, token):
+def _remove_cascade_locked(key, username, token, keep_legacy_model=False):
+    """Remove dataset `key` with its model and active forecast.
+
+    keep_legacy_model: when the crop's model is still the SHARED legacy Mango &
+    Eggplant model (it has no version of its own), leave those shared files in
+    place instead of refusing. They cannot be snapshotted as this crop's own
+    and deleting them would touch the other crop. The one-dataset import uses
+    this: a crop with no data is inactive everywhere anyway (Predict, Trends),
+    and restoring its data brings it straight back.
+    """
     from app import forecast_ops, model_removal
     result = {'snapshot': None, 'model': None, 'forecast': None}
     model_track, forecast_track = _cascade_targets(key)
+    if (keep_legacy_model and model_track
+            and model_removal.served_by_legacy(model_track)):
+        result['model'] = {'track': model_track, 'ok': True, 'kept_legacy': True,
+                           'message': 'The shared legacy model was left in place.'}
+        model_track = None
 
     # -- Preflight: nothing below this block runs unless all three may. --------
     if not os.path.isfile(ds.DATASETS[key]['path']):
@@ -504,7 +518,7 @@ def _remove_cascade_locked(key, username, token):
                            'active forecast was NOT removed.'
                            % (message, m_msg)), result
         parts.append(m_msg)
-    else:
+    elif not (result['model'] or {}).get('kept_legacy'):
         parts.append('No deployed model to remove.')
 
     # -- 3. Forecast -----------------------------------------------------------

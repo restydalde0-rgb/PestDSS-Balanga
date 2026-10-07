@@ -133,7 +133,7 @@
               <div class="ds-ov-detail px-3 px-md-4 py-3 small">
                 {% if e.cleared_labels %}
                 <div class="alert alert-warning py-2 px-3 mb-3"><i class="bi bi-exclamation-triangle me-1"></i>
-                  <strong>{{ e.cleared_labels|join(', ') }}</strong> — <span data-i18n="ds-ov-cleared-note">no rows in this import, so that data, its model and forecast were cleared. A backup was kept; Restore brings it back.</span></div>
+                  <strong>{{ e.cleared_labels|join(', ') }}</strong> — <span data-i18n="ds-ov-cleared-note">no rows in this import, so that data was cleared and its model and forecast are no longer active. A backup was kept; Restore brings it back.</span></div>
                 {% endif %}
                 {% if e.unknown %}
                 <div class="alert alert-warning py-2 px-3 mb-3">{{ e.unknown }} <span data-i18n="ds-ov-unknown-note">row(s) had an empty or unknown Crop and were set aside.</span></div>

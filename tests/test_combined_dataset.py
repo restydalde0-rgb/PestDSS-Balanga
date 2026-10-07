@@ -392,3 +392,81 @@ class TestCropsWithoutData:
         j = staff_client.get('/api/analytics/crop-modules?crop=Mango').get_json()
         assert j['package'] is None and j['package_state'] == 'none'
         assert j['risk_outlook']['available'] is False
+
+
+class TestCropStillOnTheSharedLegacyModel:
+    """Mango and Eggplant may still be served by the old shared model (never
+    trained on their own). A Rice-only import must still clear them -- data and
+    forecast -- and leave the shared model files alone instead of refusing."""
+
+    @pytest.fixture
+    def legacy(self, monkeypatch):
+        from app import model_removal as mr
+        shared = {'mango', 'eggplant'}
+        real_present, real_remove = mr.artifacts_present, mr.remove
+        monkeypatch.setattr(mr, 'served_by_legacy',
+                            lambda t: ['%s_feature_cols.pkl' % t] if t in shared else [])
+        monkeypatch.setattr(mr, 'artifacts_present',
+                            lambda t: True if t in shared else real_present(t))
+
+        def remove(track, *a, **k):
+            assert track not in shared, 'the shared legacy model files must be left alone'
+            return real_remove(track, *a, **k)
+        monkeypatch.setattr(mr, 'remove', remove)
+        return shared
+
+    def test_the_check_does_not_refuse(self, legacy):
+        out = cd.check([_up(_combined(crops=['rice']))])
+        assert out['ok'], out['errors']
+        assert [c['key'] for c in out['will_clear']] == ['mango', 'eggplant']
+
+    def test_a_rice_only_import_clears_them(self, legacy):
+        token = _token()
+        try:
+            res = cd.import_files([_up(_combined(crops=['rice']))], 'admin', token)
+        finally:
+            pipeline_lock.release(token)
+        assert res['ok'] and not res['failed'], res
+        assert res['cleared'] == ['mango', 'eggplant']
+        assert _rows('rice') == ROWS and _rows('mango') is None and _rows('eggplant') is None
+
+    def test_removing_one_crop_on_its_own_still_refuses(self, legacy):
+        from app import dataset_restore as dr
+        before = _hash('mango')
+        ok, message, _ = dr.remove_with_dependents('mango', 'admin')
+        assert not ok and 'legacy' in message and _hash('mango') == before
+
+
+class TestModelsOfCropsWithoutData:
+    """The Models tab and the Dashboard list only the models of crops that
+    have data."""
+
+    M = dict(accuracy=0.9, precision=0.9, recall=0.9, f1=0.9, cv_mean=0.9, cv_std=0.01)
+    ROWS = [('Rice — Pest Model (Decision Tree)', M),
+            ('Mango — Pest Model (Random Forest)', M),
+            ('Eggplant — Pest Model (Random Forest)', M)]
+
+    def test_active_metrics(self, monkeypatch):
+        monkeypatch.setattr(mlops, 'current_metrics', lambda: list(self.ROWS))
+        assert [n for n, _ in mlops.active_metrics()] == [n for n, _ in self.ROWS]
+        os.remove(ds.DATASETS['mango']['path'])
+        assert mlops.crops_without_data() == ['mango']
+        assert [n.split()[0] for n, _ in mlops.active_metrics()] == ['Rice', 'Eggplant']
+        assert mlops.active_last_trained()['mango'] == 'No data'
+
+    def test_models_tab(self, admin_client, monkeypatch):
+        monkeypatch.setattr(mlops, 'current_metrics', lambda: list(self.ROWS))
+        html = admin_client.get('/admin/datasets').get_data(as_text=True)
+        assert 'id="inactiveModelsNote"' not in html and 'Mango — Pest Model' in html
+        os.remove(ds.DATASETS['mango']['path'])
+        html = admin_client.get('/admin/datasets').get_data(as_text=True)
+        assert 'id="inactiveModelsNote"' in html and 'Mango — Pest Model' not in html
+
+    def test_dashboard_table(self, monkeypatch):
+        from app import routes
+        section = {'pest_model': {'accuracy': 0.9}, 'severity_model': {'accuracy': 0.9}}
+        monkeypatch.setattr(mlops, 'crop_report', lambda crop: {crop: dict(section)})
+        assert {'mango_pest', 'eggplant_pest'} <= set(routes.load_crop_models())
+        os.remove(ds.DATASETS['mango']['path'])
+        out = routes.load_crop_models()
+        assert 'mango_pest' not in out and 'eggplant_pest' in out

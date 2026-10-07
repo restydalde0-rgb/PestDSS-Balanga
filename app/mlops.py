@@ -487,6 +487,30 @@ def current_metrics():
     return out
 
 
+def crops_without_data():
+    """Crop keys whose dataset is not in the current dataset. Their models are
+    not active: pages that list live models leave them out (the one-dataset
+    rule -- a Rice-only dataset means only Rice is active)."""
+    from app import datasets as ds
+    return [k for k in ('rice', 'mango', 'eggplant')
+            if k in ds.DATASETS and not os.path.exists(ds.DATASETS[k]['path'])]
+
+
+def active_metrics():
+    """current_metrics() without the crops that have no data."""
+    off = set(crops_without_data())
+    return [(name, row) for name, row in current_metrics()
+            if name.split(' ', 1)[0].lower() not in off]
+
+
+def active_last_trained():
+    """last_trained() with 'No data' for the crops that have no data."""
+    out = last_trained()
+    for k in crops_without_data():
+        out[k] = 'No data'
+    return out
+
+
 def last_trained():
     """Modification time of each track's primary model file."""
     out = {}
@@ -2115,8 +2139,8 @@ def task_results(task):
         'task': task,
         'label': TASKS[task]['label'],
         'last_result': last if (last and last.get('task') == task) else None,
-        'metrics_table': [[name, row] for name, row in current_metrics()],
-        'last_trained': last_trained(),
+        'metrics_table': [[name, row] for name, row in active_metrics()],
+        'last_trained': active_last_trained(),
         'versions': list_versions(),
         'active_versions': active_versions(),
     }

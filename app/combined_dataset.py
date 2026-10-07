@@ -245,6 +245,8 @@ def _clear_refusal(keys):
     from app import forecast_ops, model_removal
     for key in keys:
         mt, ft = dr._cascade_targets(key)
+        if mt and model_removal.served_by_legacy(mt):
+            mt = None                     # kept in place, see _clear
         if mt and model_removal.artifacts_present(mt):
             reason = model_removal.remove_refusal(mt)
             if reason:
@@ -292,7 +294,8 @@ def _clear(key, username, token):
     snapshot)."""
     if not os.path.isfile(ds.DATASETS[key]['path']):
         return True, '', None
-    ok, message, result = dr._remove_cascade_locked(key, username, token)
+    ok, message, result = dr._remove_cascade_locked(key, username, token,
+                                                    keep_legacy_model=True)
     return ok, message, result.get('snapshot')
 
 

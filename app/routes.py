@@ -621,7 +621,10 @@ def load_crop_models():
     if neither exists."""
     from app import mlops
     rep = {}
+    off = set(mlops.crops_without_data())      # no data → model not active
     for crop in ('mango', 'eggplant'):
+        if crop in off:
+            continue
         section = mlops.crop_report(crop).get(crop)
         if section:
             rep[crop] = section
@@ -1838,6 +1841,8 @@ def dashboard():
         request.args.get('from'), request.args.get('to'))
 
     eval_data  = load_evaluation()
+    if 'Rice' in _crops_without_data():
+        eval_data = {}                          # no Rice data → no Rice model shown
     crop_models = load_crop_models()
     # Rows the PEST model is deliberately not trained on (see the "Why Rice
     # scores lower" note). Derived from the dataset, never hardcoded.

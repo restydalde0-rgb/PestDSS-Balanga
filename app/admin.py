@@ -1676,7 +1676,7 @@ def _scores_context(metrics=None):
     failure in either leaves the rest of the page intact."""
     from app import mlops
     if metrics is None:
-        metrics = mlops.current_metrics()
+        metrics = mlops.active_metrics()
     try:
         from app import model_limits
         score_limits = model_limits.explain(metrics)
@@ -1684,7 +1684,8 @@ def _scores_context(metrics=None):
         score_limits = []
     try:
         from app import class_scores
-        class_models = class_scores.all_models()
+        off = {k.capitalize() for k in mlops.crops_without_data()}
+        class_models = [m for m in class_scores.all_models() if m['crop'] not in off]
         class_summary = class_scores.summary(class_models)
     except Exception:                                           # noqa: BLE001
         class_models, class_summary = [], {'passing': 0, 'count': 0}
@@ -1712,14 +1713,15 @@ def _ml_context():
         a = model_metadata.track_algorithms(tk)
         a['badge'] = _algo_badge(a)        # compact form for the version badges
         algos[tk] = a
-    metrics = mlops.current_metrics()
+    metrics = mlops.active_metrics()
     # What the scores mean (baseline and the data's own upper limit). Never
     # allowed to break the page: the scores table stands on its own.
     return {
         'algos': algos,
         'metrics': metrics,
         **_scores_context(metrics),
-        'last_trained': mlops.last_trained(),
+        'last_trained': mlops.active_last_trained(),
+        'inactive_crops': [k.capitalize() for k in mlops.crops_without_data()],
         'versions': mlops.list_versions(),
         'active_versions': mlops.active_versions(),
         'job': mlops.get_status(),
