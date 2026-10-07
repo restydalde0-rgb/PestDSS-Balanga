@@ -26,6 +26,7 @@ month -- which today ends in 2024. A sighting with neither is still saved and
 listed; it simply cannot become a training record until its weather is filled
 in. Nothing is invented.
 """
+import os
 from datetime import date, datetime
 
 from app.db import get_db
@@ -263,6 +264,10 @@ def add_to_dataset(obs_id, username):
         return False, 'That observation no longer exists.'
     if obs.get('added_to_dataset_at'):
         return False, 'This observation is already in the training data.'
+    if not os.path.isfile(ds.DATASETS[obs['crop'].lower()]['path']):
+        return False, ('There is no %s data in the current dataset, so there is no %s '
+                       'training data to add this to. Import a dataset that includes '
+                       '%s rows first.' % (obs['crop'], obs['crop'], obs['crop']))
     weather, _source = weather_for(obs)
     if weather is None:
         return False, ('No weather for %s: the historical weather does not cover that '

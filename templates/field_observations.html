@@ -191,7 +191,7 @@
                 {% elif is_admin %}
                 <form method="POST" action="{{ url_for('main.field_observation_add', obs_id=o.id) }}" class="d-inline">
                   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                  <button class="btn btn-sm btn-outline-success py-0" {% if not o.weather_source %}disabled title="Add its weather first"{% endif %}>
+                  <button class="btn btn-sm btn-outline-success py-0" {% if o.crop in (crops_without_data or []) %}disabled title="There is no {{ o.crop }} data in the current dataset to add this to."{% elif not o.weather_source %}disabled title="Add its weather first"{% endif %}>
                     <i class="bi bi-database-add me-1"></i><span data-i18n="fo-add">Add to training data</span></button>
                 </form>
                 {% else %}

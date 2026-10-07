@@ -282,8 +282,12 @@ def predictions_by_barangay():
 def page_context():
     """Everything the Farm Map page embeds as JSON (the parcels themselves are
     fetched separately, behind login, so the page HTML stays small)."""
+    from app import mlops
     preds = predictions_by_barangay()
     return {
+        # Crops the current dataset has no rows for: no pest model is active
+        # for them, so the map says so instead of showing pest context.
+        'no_data': [k.title() for k in mlops.crops_without_data()],
         'overview': overview(),
         'barangays': barangay_rows(preds),
         'usual': usual_pests_by_month(),

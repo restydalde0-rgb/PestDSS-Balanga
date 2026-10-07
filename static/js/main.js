@@ -500,6 +500,10 @@ var TRANSLATIONS = {
     'ml-open-datasets':'Open Dataset Management',
     'ml-metrics-title':'Current Model Performance',
     'ml-inactive-note':'no data in the current dataset, so no model is active. Import a dataset with those rows to train them again.',
+    'crop-nodata-tag':' — no data',
+    'dash-outbreak-nodata':'not in the current dataset, so not shown here. Their official records are kept as reference on Crop Intelligence.',
+    'dash-nodata-crops':'not in the current dataset, so their models and forecasts are not active. Import a dataset that includes them, or use Restore on Dataset Management. Saved predictions are kept as history.',
+    'crop-nodata-title':'There is no data for this crop in the current dataset.',
     'ml-last-trained': 'Last trained',
     'ml-th-model':     'Model',
     'ml-th-accuracy':  'Accuracy',
@@ -1513,6 +1517,10 @@ var TRANSLATIONS = {
     'ml-open-datasets':'Buksan ang Dataset Management',
     'ml-metrics-title':'Kasalukuyang Pagganap ng Modelo',
     'ml-inactive-note':'walang datos sa kasalukuyang dataset, kaya walang aktibong modelo. Mag-import ng dataset na may mga row na iyon para sanayin muli.',
+    'crop-nodata-tag':' — walang datos',
+    'dash-outbreak-nodata':'wala sa kasalukuyang dataset, kaya hindi ipinapakita rito. Nakatabi ang kanilang opisyal na tala bilang sanggunian sa Crop Intelligence.',
+    'dash-nodata-crops':'wala sa kasalukuyang dataset, kaya hindi aktibo ang kanilang mga modelo at forecast. Mag-import ng dataset na may mga ito, o gamitin ang Restore sa Dataset Management. Nananatili ang mga naitalang prediksyon bilang kasaysayan.',
+    'crop-nodata-title':'Walang datos para sa pananim na ito sa kasalukuyang dataset.',
     'ml-last-trained': 'Huling sinanay',
     'ml-th-model':     'Modelo',
     'ml-th-accuracy':  'Katumpakan',
@@ -2224,3 +2232,53 @@ document.addEventListener('DOMContentLoaded', function () {
     }
   })();
 });
+
+
+// ── Crops with no data in the current dataset ────────────────────────────────
+// One dataset: a crop the imported file did not include has no active model
+// or forecast. Every crop button on every page ("View Mango", a Model
+// Understanding track, ...) is greyed out the same way, including buttons a
+// page draws later. The list comes from the crops-without-data meta tag.
+(function () {
+  var meta = document.querySelector('meta[name="crops-without-data"]');
+  var off = meta && meta.content ? meta.content.split(',') : [];
+  if (!off.length) return;
+  var SEL = '.js-pick-crop[data-crop], [data-crop-choice]';
+  function lang() {
+    try { return localStorage.getItem('pestdss-lang') || 'en'; } catch (e) { return 'en'; }
+  }
+  function mark(root) {
+    if (!root || !root.querySelectorAll) return;
+    var dict = (typeof TRANSLATIONS !== 'undefined' && (TRANSLATIONS[lang()] || TRANSLATIONS.en)) || {};
+    var els = Array.prototype.slice.call(root.querySelectorAll(SEL));
+    if (root.matches && root.matches(SEL)) els.push(root);
+    els.forEach(function (el) {
+      var crop = el.getAttribute('data-crop') || el.getAttribute('data-crop-choice');
+      if (off.indexOf(crop) === -1 || el.getAttribute('data-nodata') === '1') return;
+      el.setAttribute('data-nodata', '1');
+      el.disabled = true;
+      el.classList.add('disabled');
+      el.setAttribute('aria-disabled', 'true');
+      el.title = dict['crop-nodata-title'] || 'There is no data for this crop in the current dataset.';
+      var tag = document.createElement('span');
+      tag.className = 'crop-nodata-tag';
+      tag.setAttribute('data-i18n', 'crop-nodata-tag');
+      tag.textContent = dict['crop-nodata-tag'] || ' — no data';
+      el.appendChild(tag);
+    });
+  }
+  function start() {
+    mark(document);
+    if (window.MutationObserver) {
+      new MutationObserver(function (list) {
+        list.forEach(function (m) {
+          Array.prototype.forEach.call(m.addedNodes, function (n) {
+            if (n.nodeType === 1) mark(n);
+          });
+        });
+      }).observe(document.body, { childList: true, subtree: true });
+    }
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+  else start();
+})();

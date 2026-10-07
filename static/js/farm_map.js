@@ -23,6 +23,8 @@
   var CROP_COLORS = { Rice: '#18794e', Mango: '#e8890c', Eggplant: '#7048e8' };
   var OTHER_COLOR = '#8a9490';
   var MODELED = ['Rice', 'Mango', 'Eggplant'];
+  // Crops the current dataset has no rows for (page context).
+  function noData(crop) { return ((CTX && CTX.no_data) || []).indexOf(crop) !== -1; }
 
   // ── Text ───────────────────────────────────────────────────────────────────
   var FM = {
@@ -42,6 +44,8 @@
       preds: 'Saved predictions for {crop} in {bgy}', predsLine: '{n} saved, {high} high severity; most often {pest}',
       predsMonth: 'for {month}', predsNone: 'None saved yet.',
       noModel: 'The system has no pest model for this crop.',
+      noData: 'There is no {crop} data in the current dataset, so no pest model is active for it.',
+      legendNoData: 'no data',
       floodZone: 'In the {y}-year flood zone', floodNone: 'Outside the mapped flood zones',
       other: 'Other crops', legendParcels: '{n} parcels',
       loading: 'Loading parcels…', loaded: 'Showing {shown} of {total} parcels.',
@@ -73,6 +77,8 @@
       preds: 'Mga naitalang prediksyon para sa {crop} sa {bgy}', predsLine: '{n} naitala, {high} mataas ang tindi; kadalasang {pest}',
       predsMonth: 'para sa {month}', predsNone: 'Wala pang naitala.',
       noModel: 'Walang modelo ng peste ang sistema para sa pananim na ito.',
+      noData: 'Walang datos ng {crop} sa kasalukuyang dataset, kaya walang aktibong modelo ng peste para dito.',
+      legendNoData: 'walang datos',
       floodZone: 'Nasa lugar na binabaha minsan sa {y} taon', floodNone: 'Labas sa mga nakamapang lugar ng baha',
       other: 'Ibang pananim', legendParcels: '{n} parsela',
       loading: 'Nilo-load ang mga parsela…', loaded: 'Ipinapakita ang {shown} sa {total} na parsela.',
@@ -286,6 +292,11 @@
       h += '<div class="fm-muted">' + esc(t.noModel) + '</div>';
       return h + '</div>';
     }
+    if (noData(p.crop)) {
+      // One dataset: no rows for this crop, so no pest model is active for it.
+      h += '<div class="fm-muted">' + esc(fmt(t.noData, { crop: cropName(p.crop) })) + '</div>';
+      return h + '</div>';
+    }
     var usual = ((CTX.usual || {})[p.crop] || {})[String(month)] || [];
     if (usual.length) {
       var head = +$month.value ? t.usual : t.usualAny;
@@ -322,7 +333,8 @@
       if (MODELED.indexOf(c.crop) !== -1) {
         html += '<span class="d-inline-flex align-items-center gap-1"><span class="fm-swatch" style="background:' +
                 colorOf(c.crop) + '"></span>' + esc(cropName(c.crop)) + ' <span class="text-muted">· ' +
-                esc(fmt(t.legendParcels, { n: c.parcels })) + '</span></span>';
+                esc(fmt(t.legendParcels, { n: c.parcels })) +
+                (noData(c.crop) ? ' · ' + esc(t.legendNoData) : '') + '</span></span>';
       } else { other += c.parcels; }
     });
     html += '<span class="d-inline-flex align-items-center gap-1"><span class="fm-swatch" style="background:' +

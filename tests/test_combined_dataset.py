@@ -567,3 +567,62 @@ class TestOlderDatasetModels:
         monkeypatch.setattr(mlops, 'pending_candidates', lambda track=None: [now, old])
         row, _, _, count = pv._newest_candidate('rice')
         assert row is now and count == 1
+
+
+class TestFarmMapReportsAndTheRest:
+    """Farm Map, Reports, Dashboard, Trends and Field Observations follow the
+    dataset too: a crop with no data is shown as such everywhere."""
+
+    def test_every_page_carries_the_list(self, staff_client):
+        html = staff_client.get('/predict').get_data(as_text=True)
+        assert '<meta name="crops-without-data" content="" />' in html
+        os.remove(ds.DATASETS['mango']['path'])
+        html = staff_client.get('/farm-map').get_data(as_text=True)
+        assert '<meta name="crops-without-data" content="Mango" />' in html
+
+    def test_farm_map(self):
+        from app import farm_parcels
+        os.remove(ds.DATASETS['eggplant']['path'])
+        ctx = farm_parcels.page_context()
+        assert ctx['no_data'] == ['Eggplant'] and 'Eggplant' not in ctx['usual']
+
+    def test_outlook_report_covers_only_crops_in_the_dataset(self):
+        from app import outlook_pdf, outlook_report as orp
+        os.remove(ds.DATASETS['mango']['path'])
+        os.remove(ds.DATASETS['eggplant']['path'])
+        r = orp.build('month', 2026, 10, 'en')
+        assert [c['crop'] for c in r['crops']] == ['Rice']
+        assert r['absent'] == ['Mango', 'Eggplant']
+        assert any('Mango, Eggplant: not in the current dataset' in g for g in r['glance'])
+        fil = orp.build('year', 2025, None, 'fil')
+        assert any('wala sa kasalukuyang dataset' in g for g in fil['glance'])
+        assert outlook_pdf.render(r)[:4] == b'%PDF'
+
+    def test_forecast_comparison_card(self):
+        from app import forecast_active as fa
+        os.remove(ds.DATASETS['mango']['path'])
+        out = fa.comparison_summary()
+        assert out['Mango']['available'] is False and out['Mango']['no_data'] is True
+        assert out['Mango']['state'] == 'No data'
+
+    def test_dashboard(self, staff_client):
+        html = staff_client.get('/dashboard').get_data(as_text=True)
+        assert 'id="dashNoDataCrops"' not in html
+        os.remove(ds.DATASETS['mango']['path'])
+        html = staff_client.get('/dashboard').get_data(as_text=True)
+        assert 'id="dashNoDataCrops"' in html and 'id="dashOutbreakNoData"' in html
+        # Said once, as a normal state -- not as a removed dataset or model.
+        assert 'Mango Training Dataset' not in html.split('id="dashNoDataCrops"')[1].split('</div>')[0]
+        if 'id="dashSystemState"' in html:      # the sandbox has no model files at all
+            warning = html.split('id="dashSystemState"')[1].split('</div>\n  </div>')[0]
+            assert 'Mango' not in warning
+
+    def test_field_observation_is_not_added_to_a_crop_without_data(self, monkeypatch):
+        from app import field_observations as fo
+        os.remove(ds.DATASETS['mango']['path'])
+        monkeypatch.setattr(fo, 'get', lambda obs_id: {
+            'id': 1, 'crop': 'Mango', 'observed_on': '2024-03-01', 'added_to_dataset_at': None})
+        monkeypatch.setattr(ds, 'add_row', lambda *a, **k: pytest.fail('must not write'))
+        ok, message = fo.add_to_dataset(1, 'admin')
+        assert not ok and 'no Mango data in the current dataset' in message
+        assert not os.path.exists(ds.DATASETS['mango']['path'])

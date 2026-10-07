@@ -722,15 +722,15 @@ def _observation_availability() -> dict:
             'state':  'removed' if removed else 'unavailable',
             # Tile value + tile subtitle, so a blank figure reads as a state
             # rather than as a missing number.
-            'label':  'Dataset removed' if removed else 'Dataset unavailable',
-            'sub':    'Observation dataset removed' if removed
+            'label':  'No data' if removed else 'Dataset unavailable',
+            'sub':    'Not in the current dataset' if removed
                       else 'Observation dataset unavailable',
             # Drops into the middle of a sentence: "the Rice observation
             # dataset <phrase>, so ...".
             'phrase': 'was removed' if removed else 'could not be read',
-            'note':   ('The %s observation dataset was removed by an administrator. '
-                       'A snapshot was saved first — it can be restored from '
-                       'Dataset Management.' % crop) if removed else
+            'note':   ('There is no %s data in the current dataset. A backup was '
+                       'kept — Restore on Dataset Management brings it back.'
+                       % crop) if removed else
                       ('The %s observation dataset could not be read, so nothing '
                        'on this page is computed from it.' % crop),
         }
@@ -934,7 +934,8 @@ def _crop_year_coverage(observation=None) -> dict:
         # Eggplant datasets were removed", not the same clause three times. The
         # two states keep the wording _observation_availability already settled
         # on, so "removed" and "unavailable" are never conflated.
-        wording = {'removed':     ('was removed', 'were removed'),
+        wording = {'removed':     ('has no data in the current dataset',
+                                   'have no data in the current dataset'),
                    'unavailable': ('could not be read', 'could not be read')}
         by_state = {}
         for c in absent:
@@ -943,9 +944,12 @@ def _crop_year_coverage(observation=None) -> dict:
                 []).append(c)
         for state, crops in by_state.items():
             one, many = wording.get(state, wording['unavailable'])
-            note += ' The %s dataset%s %s.' % (
-                _join(crops), 's' if len(crops) > 1 else '',
-                many if len(crops) > 1 else one)
+            if state == 'removed':
+                note += ' %s %s.' % (_join(crops), many if len(crops) > 1 else one)
+            else:
+                note += ' The %s dataset%s %s.' % (
+                    _join(crops), 's' if len(crops) > 1 else '',
+                    many if len(crops) > 1 else one)
 
     span = ('%d–%d' % (min(years), max(years))
             if years and min(years) != max(years)
@@ -1024,7 +1028,9 @@ def _inject_coverage():
     exactly what went stale. Lazy, so this costs nothing on a template that does
     not use it, and overridden by any route that passes its own ``coverage``.
     """
-    return {'coverage': _LazyCoverage()}
+    # Crops the current dataset has no rows for (one dataset): every page
+    # greys them out the same way. Overridden by a route that passes its own.
+    return {'coverage': _LazyCoverage(), 'crops_without_data': _crops_without_data()}
 
 
 #: What a dashboard date box accepts. The browser's own date input produces
@@ -1907,7 +1913,11 @@ def dashboard():
                    for ck in ('rice', 'mango', 'eggplant')}
 
     pagasa_chart_data  = _build_pagasa_chart_data()
-    outbreak_summary   = _build_outbreak_summary()
+    # One dataset: only the crops in it are shown here (Crop Intelligence keeps
+    # the others' official records as reference data).
+    _off = _crops_without_data()
+    outbreak_summary   = {k: v for k, v in _build_outbreak_summary().items()
+                          if v['crop'] not in _off}
     # Every panel below reads the SAME filtered set as the charts above. The
     # Barangay Risk Overview and the Highest-Risk Barangay / Highest-Risk Crop
     # tiles used to bypass the filter, so the page could name a barangay or crop

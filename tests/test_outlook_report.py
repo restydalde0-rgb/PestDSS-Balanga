@@ -240,9 +240,11 @@ class TestResilience:
         monkeypatch.setitem(ds.DATASETS['mango'], 'path', str(tmp_path / 'gone.csv'))
         with app.app_context():
             r = _build('month', TEST_YEAR, 7, 'en')
-        mango = _crop(r, 'Mango')
-        assert not mango['usual']['available']
-        assert 'Mango dataset has been removed' in mango['usual']['why']
+        # One dataset: a crop it has no rows for is left out of the report,
+        # and the report says so up front rather than hiding it.
+        assert 'Mango' not in [c['crop'] for c in r['crops']]
+        assert r['absent'] == ['Mango']
+        assert any('Mango: not in the current dataset' in g for g in r['glance'])
         assert _crop(r, 'Rice')['usual']['available']     # the rest still builds
 
     def test_a_failing_section_does_not_break_the_report(self, app, monkeypatch):

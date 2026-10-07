@@ -343,8 +343,10 @@ def comparison_summary(horizon=12):
         except Exception:
             pkg = None
         if not pkg or not pkg.get('available'):
+            no_data = not _crop_has_data(crop)
             out[crop] = {'crop': crop, 'track': track, 'available': False,
-                         'state': 'No approved forecast'}
+                         'no_data': no_data,
+                         'state': 'No data' if no_data else 'No approved forecast'}
             continue
         win = _horizon_window(pkg, pkg.get('view_horizon') or horizon)
         rs = pkg.get('readiness_summary') or {}

@@ -149,7 +149,7 @@ def test_the_forecast_reports_a_removed_dataset(removable_datasets):
 
     assert after['state'] == fops.S_DATASET_REMOVED
     assert after['dataset_removed'] is True
-    assert 'removed from the system' in after['detail']
+    assert 'no Rice data in the current dataset' in after['detail']
 
 
 def test_it_is_amber_not_red(removable_datasets):
@@ -211,7 +211,9 @@ def test_it_still_names_the_forecast_that_is_being_served(removable_datasets,
     assert status['state'] == fops.S_DATASET_REMOVED
     assert status['active_label'] == active_forecast
     assert status['active_method'] == 'seasonal_naive'
-    assert 'still being served' in status['detail']
+    # Named as the last approved forecast; it is not shown as live (a crop with
+    # no data has no active forecast anywhere -- forecast_active).
+    assert 'last one approved' in status['detail']
 
 
 def test_with_no_forecast_at_all_it_says_that_instead(removable_datasets):

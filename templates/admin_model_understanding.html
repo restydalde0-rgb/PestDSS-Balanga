@@ -69,15 +69,15 @@
   <div class="d-flex flex-wrap align-items-center gap-2 mb-3 eda-switch fade-rise-2" id="muSwitch">
     <span class="text-muted small me-1"><i class="bi bi-cpu me-1"></i>Model:</span>
     <button type="button" class="btn btn-sm btn-outline-success active"
-            data-mu-key="rice" data-mu-url="{{ url_for('admin.model_understanding_data', track='rice') }}">
+            data-mu-key="rice" data-crop-choice="Rice" data-mu-url="{{ url_for('admin.model_understanding_data', track='rice') }}">
       <i class="bi bi-flower3 me-1"></i>Rice <span class="badge bg-light text-muted ms-1">{{ (mu_badges.rice if mu_badges else None) or 'Decision Tree + Random Forest' }}</span>
     </button>
     <button type="button" class="btn btn-sm btn-outline-success"
-            data-mu-key="mango" data-mu-url="{{ url_for('admin.model_understanding_data', track='mango') }}">
+            data-mu-key="mango" data-crop-choice="Mango" data-mu-url="{{ url_for('admin.model_understanding_data', track='mango') }}">
       <i class="bi bi-tree me-1"></i>Mango <span class="badge bg-light text-muted ms-1">{{ (mu_badges.mango if mu_badges else None) or 'Random Forest' }}</span>
     </button>
     <button type="button" class="btn btn-sm btn-outline-success"
-            data-mu-key="eggplant" data-mu-url="{{ url_for('admin.model_understanding_data', track='eggplant') }}">
+            data-mu-key="eggplant" data-crop-choice="Eggplant" data-mu-url="{{ url_for('admin.model_understanding_data', track='eggplant') }}">
       <i class="bi bi-egg-fried me-1"></i>Eggplant <span class="badge bg-light text-muted ms-1">{{ (mu_badges.eggplant if mu_badges else None) or 'Random Forest' }}</span>
     </button>
     <span class="vr d-none d-lg-inline mx-1"></span>

@@ -744,6 +744,17 @@
   function renderComparisonCards(cmp) {
     var html = COMPARE_ORDER.map(function (crop) {
       var c = cmp[crop] || { available: false };
+      if (!c.available && c.no_data) {
+        // One dataset: this crop is not in it, so nothing is active for it.
+        return '<div class="col-12 col-md-4"><div class="fcc-card fcc-none">' +
+          '<div class="d-flex align-items-center justify-content-between mb-2">' +
+            '<span class="fcc-crop">' + esc(crop) + '</span>' +
+            '<span class="badge bg-secondary">No data</span></div>' +
+          '<p class="small text-muted mb-0">There is no ' + esc(crop) + ' data in the ' +
+            'current dataset, so no ' + esc(crop) + ' forecast or model is active. Import ' +
+            'a dataset that includes ' + esc(crop) + ' rows.</p>' +
+          '</div></div>';
+      }
       if (!c.available) {
         return '<div class="col-12 col-md-4"><div class="fcc-card fcc-none">' +
           '<div class="d-flex align-items-center justify-content-between mb-2">' +

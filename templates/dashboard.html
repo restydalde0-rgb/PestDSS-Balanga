@@ -134,10 +134,22 @@
       are real history and stay on the page. What changes is the tense: with the
       models removed these are past results, not current findings, and the page
       has to say which. -#}
-  {% set absent_tracks = (model_removal.values() | rejectattr('available') | list)
-                         if model_removal else [] %}
-  {% set absent_datasets = (dataset_removal.values() | rejectattr('available') | list)
-                           if dataset_removal else [] %}
+  {#- One dataset: a crop the imported file did not include is a normal state,
+      said once in its own words below -- not a removed model or dataset. -#}
+  {% set off_keys = (crops_without_data or []) | map('lower') | list %}
+  {% set ns = namespace(tracks=[], datasets=[]) %}
+  {% for k, v in (model_removal or {}).items() %}{% if not v.available and k not in off_keys %}{% set ns.tracks = ns.tracks + [v] %}{% endif %}{% endfor %}
+  {% for k, v in (dataset_removal or {}).items() %}{% if not v.available and k not in off_keys %}{% set ns.datasets = ns.datasets + [v] %}{% endif %}{% endfor %}
+  {% set absent_tracks = ns.tracks %}
+  {% set absent_datasets = ns.datasets %}
+
+  {% if crops_without_data %}
+  <div class="alert alert-info d-flex gap-2 py-2 px-3 small mb-3" id="dashNoDataCrops">
+    <i class="bi bi-info-circle-fill flex-shrink-0 mt-1"></i>
+    <div><strong>{{ crops_without_data|join(', ') }}:</strong>
+      <span data-i18n="dash-nodata-crops">not in the current dataset, so their models and forecasts are not active. Import a dataset that includes them, or use Restore on Dataset Management. Saved predictions are kept as history.</span></div>
+  </div>
+  {% endif %}
 
   {% if absent_tracks or absent_datasets %}
   <div class="alert alert-warning d-flex gap-2 py-2 px-3 small mb-3" id="dashSystemState">
@@ -611,6 +623,10 @@
             <i class="bi bi-layers-fill me-1"></i>View Complete Historical Intelligence
           </a>
         </div>
+        {% if crops_without_data %}
+        <p class="small text-muted mb-2" id="dashOutbreakNoData"><i class="bi bi-info-circle me-1"></i>{{ crops_without_data|join(', ') }}:
+          <span data-i18n="dash-outbreak-nodata">not in the current dataset, so not shown here. Their official records are kept as reference on Crop Intelligence.</span></p>
+        {% endif %}
         <div class="row g-2">
           {% for key, summary in outbreak_summary.items() %}
           <div class="col-md-6 col-xl-3">

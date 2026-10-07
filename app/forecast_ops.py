@@ -1251,14 +1251,14 @@ def forecast_status(track):
     # standing on a dataset that is gone must say so before it says anything
     # else about itself.
     if _dataset_is_removed(track):
-        detail = ('The %s dataset has been removed from the system. The '
-                  'forecast below is the last one approved from it and is '
-                  'still being served; it cannot be revalidated or rerun '
-                  'until the dataset is restored.' % track_crop(track))
+        detail = ('There is no %s data in the current dataset. The '
+                  'forecast below is the last one approved from it; it cannot '
+                  'be revalidated or rerun until %s data is imported or '
+                  'restored.' % (track_crop(track), track_crop(track)))
         if not active:
-            detail = ('The %s dataset has been removed from the system. No '
-                      'forecast can be validated or run until it is restored.'
-                      % track_crop(track))
+            detail = ('There is no %s data in the current dataset. No '
+                      'forecast can be validated or run until %s data is '
+                      'imported or restored.' % (track_crop(track), track_crop(track)))
         out = {'state': S_DATASET_REMOVED, 'tone': STATE_TONE[S_DATASET_REMOVED],
                'detail': detail, 'running': False, 'dataset_removed': True}
         if active:

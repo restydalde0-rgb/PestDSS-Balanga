@@ -142,6 +142,9 @@ TEXT = {
         'glance_official': 'Official records: {pest} affected {area} ha in {period}.',
         'unavailable': 'Not available: {why}',
         'dataset_removed': 'the {crop} dataset has been removed from the system.',
+        'not_in_dataset': ('{crops}: not in the current dataset, so this report '
+                           'does not cover {them}.'),
+        'them_one': 'it', 'them_many': 'them',
         'notes': 'About this report',
         'note_ref': ('"What usually happens" comes from model reference data that '
                      'is mostly generated, not from field records; use it as a '
@@ -246,6 +249,9 @@ TEXT = {
                             'ektarya noong {period}.'),
         'unavailable': 'Hindi makuha: {why}',
         'dataset_removed': 'inalis na sa sistema ang dataset ng {crop}.',
+        'not_in_dataset': ('{crops}: wala sa kasalukuyang dataset, kaya hindi '
+                           '{them} saklaw ng ulat na ito.'),
+        'them_one': 'ito', 'them_many': 'ito',
         'notes': 'Tungkol sa ulat na ito',
         'note_ref': ('Ang "karaniwang nangyayari" ay mula sa datos na sanggunian '
                      'ng modelo na kadalasang binuo, hindi mula sa tala ng bukid; '
@@ -658,8 +664,14 @@ def build(period, year, month=None, lang='en', generated_by=None):
     month = month if period == 'month' else None
     period_label = (('%s %d' % (MONTHS[lang][month - 1], year))
                     if month is not None else str(year))
-    crops, glance = [], []
+    from app import datasets as ds
+    crops, glance, absent = [], [], []
     for crop, key in CROPS:
+        # One dataset: a crop it has no rows for has no active model or
+        # forecast, so the report covers only the crops in the dataset.
+        if not os.path.isfile(ds.DATASETS[key]['path']):
+            absent.append(CROP_NAMES[lang][crop])
+            continue
         usual = _safely(_usual, lang, crop, key, month)
         official = _safely(_official, lang, crop, year, month)
         forecast = _safely(_forecast, lang, crop, year, month)
@@ -679,6 +691,9 @@ def build(period, year, month=None, lang='en', generated_by=None):
         if watch:
             glance.append(_t(lang, 'glance_watch', crop=CROP_NAMES[lang][crop],
                              pests=', '.join(watch[:3])))
+    if absent:
+        glance.append(_t(lang, 'not_in_dataset', crops=', '.join(absent),
+                         them=_t(lang, 'them_one' if len(absent) == 1 else 'them_many')))
     total = sum(c['predictions'].get('total') or 0 for c in crops)
     high = sum(c['predictions'].get('high') or 0 for c in crops)
     glance.append(_t(lang, 'glance_preds', n=total, high=high) if total
@@ -697,7 +712,7 @@ def build(period, year, month=None, lang='en', generated_by=None):
         'month_name': MONTHS[lang][month - 1] if month is not None else None,
         'season': _season_of_month(month) if month is not None else None,
         'weather': _safely(_weather, lang, month),
-        'glance': glance, 'crops': crops,
+        'glance': glance, 'crops': crops, 'absent': absent,
         'notes': [_t(lang, k) for k in ('note_ref', 'note_city',
                                         'note_forecast', 'note_decision')],
         'generated_at': datetime.now().strftime('%Y-%m-%d %H:%M'),
