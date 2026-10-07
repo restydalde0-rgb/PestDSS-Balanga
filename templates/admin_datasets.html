@@ -56,11 +56,16 @@
         <i class="bi bi-cloud-arrow-up text-success fs-1 flex-shrink-0 d-none d-sm-block"></i>
         <div class="ds-ia-text">
           <h5 class="fw-bold mb-1" data-i18n="ds-ia-title">Import Datasets</h5>
-          <p class="text-muted small mb-0" data-i18n="ds-ia-short">Choose the Rice, Mango, Eggplant and/or Weather CSV files together. Everything after that is automatic.</p>
+          <p class="text-muted small mb-1" data-i18n="ds-ia-one">One CSV file with a Crop column (Rice, Mango or Eggplant on each row). It becomes the whole dataset — everything after that is automatic.</p>
+          <div class="small">
+            <a href="{{ url_for('admin.datasets_template') }}"><i class="bi bi-file-earmark-arrow-down me-1"></i><span data-i18n="ds-ia-template">Download template</span></a>
+            <span class="text-muted mx-1">·</span>
+            <a href="{{ url_for('admin.datasets_export_all') }}"><i class="bi bi-download me-1"></i><span data-i18n="ds-ia-export">Export current dataset</span></a>
+          </div>
         </div>
         <div class="ds-ia-pick">
           <input type="file" class="form-control" id="importFiles" name="files" accept=".csv" multiple required
-                 aria-label="CSV files" {% if pipeline_busy %}disabled{% endif %} />
+                 aria-label="Dataset CSV file" {% if pipeline_busy %}disabled{% endif %} />
         </div>
         <button type="submit" class="btn btn-warning fw-semibold px-4" id="importSubmit" disabled>
           {% if pipeline_busy %}
@@ -95,7 +100,7 @@
     <div class="card-header bg-white pb-0 border-0">
       <ul class="nav nav-tabs ds-tabs" role="tablist">
         <li class="nav-item" role="presentation"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#dsTabFiles" type="button" role="tab"><i class="bi bi-file-earmark-spreadsheet me-1"></i><span data-i18n="ds-tab-files">Imported Files</span></button></li>
-        <li class="nav-item" role="presentation"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#dsTabDatasets" type="button" role="tab"><i class="bi bi-database me-1"></i><span data-i18n="ds-tab-datasets">Datasets</span></button></li>
+        <li class="nav-item" role="presentation"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#dsTabDatasets" type="button" role="tab"><i class="bi bi-database me-1"></i><span data-i18n="ds-tab-datasets">Dataset</span></button></li>
         <li class="nav-item" role="presentation"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#dsTabModels" type="button" role="tab"><i class="bi bi-cpu me-1"></i><span data-i18n="ds-tab-models">Models</span></button></li>
         <li class="nav-item" role="presentation"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#dsTabForecasts" type="button" role="tab"><i class="bi bi-graph-up-arrow me-1"></i><span data-i18n="ds-tab-forecasts">Forecasts</span></button></li>
       </ul>
@@ -122,105 +127,72 @@
        data-running="{{ 1 if pipeline_running else 0 }}"
        data-status-url="{{ url_for('admin.datasets_pipeline_status') }}"></div>
 
-  {# Restore from backup: one dialog per dataset, opened from its Actions menu.
-     Lists the snapshots datasets.backup() writes before every change; the POST
-     goes to admin.dataset_restore, which backs up the CURRENT file first, so a
-     restore can itself be undone. #}
-  {% for d in datasets %}
-  {% set snap = d.snapshots %}
-  <div class="modal fade" id="restoreModal-{{ d.key }}" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
-      <div class="modal-content border-0 shadow">
-        <div class="modal-header">
-          <h5 class="modal-title fw-bold"><i class="bi bi-clock-history me-2"></i><span data-i18n="ds-restore-title">Restore from backup</span> — {{ d.label }}</h5>
-          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-        </div>
-        <div class="modal-body" id="restore-{{ d.key }}">
-          {% if not snap or not snap.available %}
-          <div class="small text-muted"><i class="bi bi-inbox me-1"></i>{{ snap.reason if snap and snap.reason else 'No snapshot has been taken for this dataset yet.' }}</div>
-          {% else %}
-          <p class="small text-muted mb-2">
-            {% if d.status == 'Removed' %}This dataset was removed, so restoring puts a snapshot back in place as the file the system reads.
-            {% else %}Restoring replaces the dataset currently in use. The current file is saved as a new backup first, so a restore can itself be undone.{% endif %}
-            {% if snap.status_follows_restore %}Restoring a crop dataset retrains its model and forecast automatically.{% else %}This dataset feeds analytics only.{% endif %}
-          </p>
-          <ul class="ds-snap-list list-unstyled mb-0">
-            {% for sn in snap.snapshots %}
-            <li class="ds-snap{% if loop.index > snap.default_visible %} ds-snap-extra d-none{% endif %}">
-              <form method="POST" action="{{ url_for('admin.dataset_restore', key=d.key) }}"
-                    class="d-flex align-items-center gap-2 js-restore-form"
-                    data-label="{{ d.label }}" data-when="{{ sn.taken_at }}"
-                    data-size="{{ sn.size_kb }}" data-file="{{ sn.filename }}">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <input type="hidden" name="snapshot" value="{{ sn.filename }}">
-                <div class="flex-grow-1 small">
-                  <span class="ds-snap-when">{{ sn.taken_at }}</span>
-                  {% if sn.sequence %}<span class="badge bg-light text-dark border ms-1">#{{ sn.sequence }}</span>{% endif %}
-                  <span class="text-muted">&nbsp;&middot;&nbsp;{{ sn.size_kb }} KB</span>
-                  {% if sn.is_live_copy %}<span class="badge bg-success-subtle text-success border border-success ms-1" title="This backup is byte-identical to the dataset currently in use.">in use</span>{% endif %}
-                </div>
-                <button type="submit" class="btn btn-outline-warning btn-sm" {% if pipeline_busy and d.key != 'weather' %}disabled{% endif %}><span data-i18n="ds-restore-btn">Restore</span></button>
-              </form>
-            </li>
-            {% endfor %}
-          </ul>
-          {% if snap.count > snap.default_visible %}
-          <button type="button" class="btn btn-link btn-sm px-0 js-snap-more" data-target="restore-{{ d.key }}"
-                  data-more="Show all {{ snap.count }}" data-less="Show fewer">Show all {{ snap.count }}</button>
-          {% endif %}
-          {% endif %}
-        </div>
-      </div>
-    </div>
-  </div>
-  {% endfor %}
-
 </div>
 
-<!-- ── Remove Dataset modal (shared; context filled in by JS) ─────────────
-     Destructive, so it asks the administrator to TYPE the dataset name rather
-     than click once. The same check runs server-side in admin.dataset_remove:
-     a POST without the exact label is refused, so the guard is not merely a
-     browser-side courtesy. -->
+<!-- ── Remove the dataset (all crops) ────────────────────────────────────────
+     One click confirms; the hidden "confirmed" field tells
+     admin.datasets_remove_all the request came from this dialog. -->
 <div class="modal fade" id="removeModal" tabindex="-1" aria-hidden="true">
   <div class="modal-dialog modal-dialog-centered">
     <div class="modal-content border-0 shadow">
-      <form method="POST" id="removeForm">
+      <form method="POST" id="removeForm" action="{{ url_for('admin.datasets_remove_all') }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <div class="modal-header">
-          <h5 class="modal-title text-danger">
-            <i class="bi bi-trash3 me-2"></i>Remove <span id="removeLabel">dataset</span>?
-          </h5>
+          <h5 class="modal-title text-danger"><i class="bi bi-trash3 me-2"></i><span data-i18n="ds-rm-title">Remove the whole dataset?</span></h5>
           <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
         </div>
-        <div class="modal-body">
-          <div class="alert alert-warning py-2 px-3 small" role="alert">
-            <i class="bi bi-shield-check me-1"></i>
-            <strong>A snapshot is saved first.</strong>
-            The dataset can be restored afterwards from
-            <em>Restore from backup</em> on this card, or from the banner shown
-            right after removal.
-          </div>
-          <p class="small mb-2" id="removeContext"></p>
-          <p class="small mb-2">
-            This deletes the dataset file the system reads. Pages that use it will
-            say so plainly instead of showing figures. No other dataset is affected.
-          </p>
-          <p class="small mb-2 text-danger fw-semibold">
-            For a crop dataset, this will also remove the active model and forecast for this crop.
-          </p>
-          {#- One-click confirmation (the old "type the name" box is gone).
-              The hidden field tells admin.dataset_remove the request came
-              from this dialog. -#}
+        <div class="modal-body small">
+          <p class="mb-2" data-i18n="ds-rm-what">This removes the data of every crop (Rice, Mango, Eggplant) together with their models and forecasts. Pages that use them will say there is no data until you import again.</p>
+          <div class="alert alert-warning py-2 px-3 mb-0"><i class="bi bi-shield-check me-1"></i><span data-i18n="ds-rm-backup">A backup is saved first. Restore… on the Dataset tab brings everything back.</span></div>
           <input type="hidden" name="confirmed" value="yes">
         </div>
         <div class="modal-footer">
-          <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
-          <button type="submit" class="btn btn-danger btn-sm fw-semibold" id="removeSubmit">
-            <i class="bi bi-trash3 me-1"></i>Yes, remove dataset
-          </button>
+          <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal" data-i18n="btn-cancel">Cancel</button>
+          <button type="submit" class="btn btn-danger btn-sm fw-semibold" id="removeSubmit"><i class="bi bi-trash3 me-1"></i><span data-i18n="ds-rm-yes">Yes, remove the dataset</span></button>
         </div>
       </form>
+    </div>
+  </div>
+</div>
+
+<!-- ── Restore the dataset to an earlier point ───────────────────────────────
+     Every import and removal recorded a restore point first. Restoring puts
+     every crop back as it was then, and is itself undoable. -->
+<div class="modal fade" id="restorePointsModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content border-0 shadow">
+      <div class="modal-header">
+        <h5 class="modal-title fw-bold"><i class="bi bi-clock-history me-2"></i><span data-i18n="ds-rp-title">Restore the dataset</span></h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body small" id="restorePointsList">
+        {% if not restore_points %}
+        <div class="text-muted"><i class="bi bi-inbox me-1"></i><span data-i18n="ds-rp-none">No restore points yet. One is saved automatically before every import and removal.</span></div>
+        {% else %}
+        <p class="text-muted mb-2" data-i18n="ds-rp-help">Each point is the dataset as it was just before an import or removal. Restoring puts every crop back as it was then and retrains them; the current dataset is saved as a new point first.</p>
+        <ul class="list-unstyled mb-0">
+          {% for p in restore_points %}
+          <li class="ds-snap{% if loop.index > 10 %} ds-snap-extra d-none{% endif %}">
+            <form method="POST" action="{{ url_for('admin.datasets_restore_point') }}"
+                  class="d-flex align-items-center gap-2 js-restore-point-form" data-when="{{ p.at_label }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="point" value="{{ p.id }}">
+              <div class="flex-grow-1">
+                <div class="fw-semibold">{{ p.at_label }}</div>
+                <div class="text-muted">{{ p.reason }}</div>
+                <div>{% for k, n in (p.records or {}).items() %}<span class="ds-crop-chip">{{ k.title() }} <strong>{{ '{:,}'.format(n) }}</strong></span> {% else %}<span class="text-muted" data-i18n="ds-rp-empty">empty dataset</span>{% endfor %}</div>
+              </div>
+              <button type="submit" class="btn btn-outline-warning btn-sm" {% if pipeline_busy %}disabled{% endif %}><span data-i18n="ds-restore-btn">Restore</span></button>
+            </form>
+          </li>
+          {% endfor %}
+        </ul>
+        {% if restore_points|length > 10 %}
+        <button type="button" class="btn btn-link btn-sm px-0 js-snap-more" data-target="restorePointsList"
+                data-more="Show all {{ restore_points|length }}" data-less="Show fewer">Show all {{ restore_points|length }}</button>
+        {% endif %}
+        {% endif %}
+      </div>
     </div>
   </div>
 </div>

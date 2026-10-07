@@ -11,7 +11,7 @@ import sqlite3
 import tempfile
 from datetime import datetime
 
-from flask import (Blueprint, abort, flash, g, jsonify, redirect,
+from flask import (Blueprint, Response, abort, flash, g, jsonify, redirect,
                    render_template, request, send_file, session, url_for)
 from werkzeug.security import generate_password_hash
 from werkzeug.utils import secure_filename
@@ -280,6 +280,7 @@ def datasets_page():
         # the dataset list (app/dataset_overview.py).
         ov=_overview(),
         snapshots=snaps,
+        restore_points=_restore_points(),
         pipeline_busy=lock_holder,
         pipeline_busy_note=(pipeline_lock.describe(lock_holder)
                             if lock_holder else None),
@@ -298,6 +299,14 @@ def _overview():
     except Exception:                                           # noqa: BLE001
         # The page must still render; the overview then shows nothing ran.
         return {'rows': [], 'steps': [], 'batch': None, 'running': False}
+
+
+def _restore_points():
+    from app import combined_dataset as cd
+    try:
+        return cd.restore_points()
+    except Exception:                                           # noqa: BLE001
+        return []
 
 
 def _overview_html():
@@ -493,125 +502,198 @@ def dataset_preview(key):
 
 
 def _picked_files():
-    from app import import_all
+    from app import combined_dataset as cd
     files = [f for f in request.files.getlist('files') if f and f.filename]
-    return [import_all.Upload.from_storage(f) for f in files]
+    return [cd.Upload.from_storage(f) for f in files]
 
 
 @admin.route('/datasets/import-all/check', methods=['POST'])
 def datasets_import_all_check():
-    """Dry run of the one-step import: which dataset each picked file is, and
-    what importing it would keep or reject. Writes nothing, takes no lock."""
-    from app import import_all
+    """Dry run of importing the dataset: rows per crop, what would be kept or
+    rejected, and which crops would be CLEARED because the file has none of
+    their rows. Writes nothing, takes no lock."""
+    from app import combined_dataset as cd
     try:
-        return jsonify(import_all.check(_picked_files()))
+        return jsonify(cd.check(_picked_files()))
     except Exception as exc:                                    # noqa: BLE001
-        return jsonify({'ok': False, 'files': [],
+        return jsonify({'ok': False, 'crops': [], 'will_clear': [], 'unknown': [],
                         'errors': ['The files could not be checked (%s).' % exc]})
+
+
+def _start_chain(keys, token, trigger=None):
+    """Retrain these crops one after another under `token`. (ok, message)."""
+    from app import mlops
+    tasks = ['train_%s' % ds.TRACK_OF[k] for k in keys if k in ds.TRACK_OF]
+    if not tasks:
+        return False, None
+    ok, why = mlops.start_task(tasks[0], g.user['username'], candidate=True,
+                               lock_token=token, trigger=trigger, then=tasks[1:])
+    names = ', '.join(t.split('_', 1)[1].title() for t in tasks)
+    if ok:
+        log_action('Pipeline Auto-Start', target=','.join(tasks),
+                   details=('triggered by %s' % (trigger or 'an import'))[:900])
+        if len(tasks) == 1:
+            return True, ('Training started automatically for %s — the new model '
+                          'and forecast go live on their own when it finishes.' % names)
+        return True, ('Training started automatically for %s, one after another '
+                      '— each new model and forecast goes live on its own when it '
+                      'finishes.' % names)
+    log_action('Pipeline Auto-Start', target=','.join(tasks), status='Failed',
+               details=why[:900])
+    return False, ('Training could not start: %s Use "Retrain now" once the '
+                   'problem is resolved.' % why)
+
+
+def _take_lock(purpose):
+    from app import pipeline_lock
+    try:
+        return pipeline_lock.acquire(purpose, crop='rice', owner=g.user['username']), None
+    except pipeline_lock.PipelineBusy as exc:
+        return None, str(exc)
 
 
 @admin.route('/datasets/import-all', methods=['POST'])
 def datasets_import_all():
-    """Import one or more datasets in one step, then retrain what changed.
+    """Import THE dataset: the file(s) replace the whole dataset.
 
-    1. Every file is checked first (import_all.check). Any problem refuses
-       the WHOLE import before a byte is written.
-    2. Each file goes through the same import as before (prepare_import),
-       inside one pipeline lock.
-    3. The crops that changed retrain one after another under that same lock
-       (mlops.start_task(..., then=[...])), each followed by its forecast, and
-       go live on their own -- the same automated pipeline as always.
+    Crops with rows are validated, cleaned and prepared as before; crops with
+    none are cleared with their model and forecast. Everything is checked
+    first (any problem refuses before a byte is written), a restore point is
+    recorded, and the crops that changed retrain one after another under ONE
+    pipeline lock -- the same automated pipeline as always.
     """
-    from app import import_all, mlops, pipeline_lock
+    from app import combined_dataset as cd, dataset_overview, pipeline_lock
     back = redirect(url_for('admin.datasets_page'))
     uploads = _picked_files()
-    checked = import_all.check(uploads)
+    checked = cd.check(uploads)
     if not checked['ok']:
         problems = list(checked['errors']) + [
-            '%s: %s' % (r['filename'], r.get('error')) for r in checked['files']
-            if not r['ok']]
-        log_action('CSV Import', target='all', status='Failed',
+            '%s: %s' % (c['label'], c.get('error')) for c in checked['crops'] if not c['ok']]
+        log_action('CSV Import', target='dataset', status='Failed',
                    details=('refused before writing: ' + ' | '.join(problems))[:900])
-        flash('Nothing was imported — please fix these first: '
-              + ' '.join(problems), 'danger')
+        flash('Nothing was imported — please fix this first: ' + ' '.join(problems),
+              'danger')
         return back
-
-    crops = import_all.crops_in(checked)
-    token = None
-    if crops:
-        try:
-            token = pipeline_lock.acquire('import', crop=crops[0],
-                                          owner=g.user['username'])
-        except pipeline_lock.PipelineBusy as exc:
-            log_action('CSV Import', target='all', status='Failed',
-                       details=('refused: %s' % exc)[:900])
-            flash(str(exc), 'warning')
-            return back
-
+    token, busy = _take_lock('import')
+    if busy:
+        log_action('CSV Import', target='dataset', status='Failed',
+                   details=('refused: %s' % busy)[:900])
+        flash(busy, 'warning')
+        return back
     handed_over = False
-    done, failed = [], []
     try:
-        for key, up in import_all.by_dataset(uploads, checked):
-            label = ds.DATASETS[key]['label']
-            try:
-                summary = ds.prepare_import(key, up.storage(), lock_token=token)
-            except Exception as exc:                            # noqa: BLE001
-                failed.append('%s (%s)' % (label, exc))
-                log_action('CSV Import', target=key, status='Failed',
-                           details=str(exc)[:900])
-                continue
-            if not summary.get('committed'):
-                failed.append('%s (no valid rows)' % label)
-                log_action('CSV Import', target=key, status='Failed',
-                           details=summary.get('error', 'not committed')[:900])
-                continue
-            log_action('CSV Import', target=key,
-                       details=(f"one-step import of {up.filename}: "
-                                f"{summary['final_row_count']} imported, "
-                                f"{summary['rows_corrected']} cleaned, "
-                                f"{summary['duplicates_removed']} duplicates removed, "
-                                f"{summary['rows_rejected']} rejected, "
-                                f"backup={summary.get('backup') or '(none)'}")[:900])
-            done.append((key, summary))
-            from app import dataset_overview
-            dataset_overview.record_import(key, up.filename, summary,
-                                           g.user['username'])
-
-        if done:
-            from app import dataset_overview
-            dataset_overview.record_batch(
-                [(k, next(u.filename for kk, u in import_all.by_dataset(uploads, checked)
-                          if kk == k)) for k, _ in done], g.user['username'])
-        parts = ['%s: %d records saved (%d rejected).'
-                 % (ds.DATASETS[k]['label'], s['final_row_count'], s['rows_rejected'])
-                 for k, s in done]
-        msg = 'Imported — ' + ' '.join(parts) if parts else 'Nothing was imported.'
-        if failed:
-            msg += ' Not imported: ' + '; '.join(failed) + '.'
-        tasks = ['train_%s' % ds.TRACK_OF[k] for k, _ in done if k in ds.TRACK_OF]
-        if not tasks:
-            flash(msg, 'warning' if failed else 'success')
+        res = cd.import_files(uploads, g.user['username'], token)
+        if res['errors'] and not res['imported']:
+            flash('Nothing was imported — ' + ' '.join(res['errors']), 'danger')
             return back
-        ok, why = mlops.start_task(tasks[0], g.user['username'], candidate=True,
-                                   lock_token=token, then=tasks[1:])
-        if ok:
-            handed_over = True
-            names = ', '.join(t.split('_', 1)[1].title() for t in tasks)
-            log_action('Pipeline Auto-Start', target=','.join(tasks),
-                       details='triggered by a one-step import'[:900])
-            flash(msg + ' Training started automatically for %s, one after '
-                  'another — each new model and forecast goes live on its own '
-                  'when it finishes.' % names, 'warning' if failed else 'success')
-        else:
-            log_action('Pipeline Auto-Start', target=','.join(tasks),
-                       status='Failed', details=why[:900])
-            flash(msg + ' Training could not start: %s The imports themselves '
-                  'are complete — use "Retrain now" on each crop once the '
-                  'problem is resolved.' % why, 'warning')
+        dataset_overview.record_dataset_import(res, [u.filename for u in uploads],
+                                               g.user['username'])
+        for key, s in res['imported'].items():
+            log_action('CSV Import', target=key,
+                       details=(f"dataset import of {', '.join(u.filename for u in uploads)}: "
+                                f"{s['final_row_count']} imported, {s['rows_corrected']} cleaned, "
+                                f"{s['duplicates_removed']} duplicates removed, "
+                                f"{s['rows_rejected']} rejected, backup={s.get('backup') or '(none)'}")[:900])
+        for key in res['cleared']:
+            log_action('Dataset Removed', target=key,
+                       details='cleared: the imported dataset has no %s rows' % key)
+        parts = ['%s %s rows' % (cd.CROP_NAME[k], '{:,}'.format(s['final_row_count']))
+                 for k, s in res['imported'].items()]
+        msg = 'Dataset imported — ' + ', '.join(parts) + '.'
+        if res['cleared']:
+            msg += (' No rows for %s, so %s cleared (a backup was kept).'
+                    % (', '.join(cd.CROP_NAME[k] for k in res['cleared']),
+                       'it was' if len(res['cleared']) == 1 else 'they were'))
+        if res['failed']:
+            msg += ' Problems: ' + '; '.join(res['failed']) + '.'
+        ok, train_msg = _start_chain(list(res['imported']), token)
+        handed_over = ok
+        flash(msg + (' ' + train_msg if train_msg else ''),
+              'success' if ok and not res['failed'] else 'warning')
         return back
     finally:
         if token and not handed_over:
             pipeline_lock.release(token)
+
+
+@admin.route('/datasets/remove-all', methods=['POST'])
+def datasets_remove_all():
+    """Remove THE dataset: every crop's data, model and forecast, in one go,
+    after recording a restore point."""
+    from app import combined_dataset as cd, pipeline_lock
+    back = redirect(url_for('admin.datasets_page'))
+    if not _confirmed():
+        log_action('Dataset Removed', target='dataset', status='Failed', details='not confirmed')
+        flash(NOT_CONFIRMED, 'danger')
+        return back
+    token, busy = _take_lock('dataset_remove')
+    if busy:
+        flash(busy, 'warning')
+        return back
+    try:
+        ok, message, point = cd.remove_all(g.user['username'], token)
+    finally:
+        pipeline_lock.release(token)
+    log_action('Dataset Removed', target='dataset', status='Success' if ok else 'Failed',
+               details=message[:900])
+    flash(message, 'warning' if ok else 'danger')
+    return back
+
+
+@admin.route('/datasets/restore-point', methods=['POST'])
+def datasets_restore_point():
+    """Put the whole dataset back as it was at a restore point, then retrain
+    the crops that came back."""
+    from app import combined_dataset as cd, pipeline_lock
+    from app import pipeline_runs as pr
+    back = redirect(url_for('admin.datasets_page'))
+    point_id = (request.form.get('point') or '').strip()
+    token, busy = _take_lock('dataset_restore')
+    if busy:
+        flash(busy, 'warning')
+        return back
+    handed_over = False
+    try:
+        ok, message, restored = cd.restore(point_id, g.user['username'], token)
+        log_action('Dataset Restore', target='dataset', status='Success' if ok else 'Failed',
+                   details=('point=%s: %s' % (point_id, message))[:900])
+        started, train_msg = _start_chain(restored, token, trigger=pr.TRIGGER_RESTORE)
+        handed_over = started
+        flash(message + (' ' + train_msg if train_msg else ''),
+              'success' if ok else 'danger')
+        return back
+    finally:
+        if token and not handed_over:
+            pipeline_lock.release(token)
+
+
+@admin.route('/datasets/export-all')
+def datasets_export_all():
+    """The whole dataset as one CSV, in the same format Import reads."""
+    from app import combined_dataset as cd
+    stamp = datetime.now().strftime('%Y%m%d')
+    return Response(cd.export_csv(), mimetype='text/csv',
+                    headers={'Content-Disposition':
+                             'attachment; filename="PestDSS_dataset_%s.csv"' % stamp})
+
+
+@admin.route('/datasets/template.csv')
+def datasets_template():
+    from app import combined_dataset as cd
+    return Response(cd.template_csv(), mimetype='text/csv',
+                    headers={'Content-Disposition':
+                             'attachment; filename="PestDSS_dataset_template.csv"'})
+
+
+@admin.route('/datasets/rejected-all/<path:filename>')
+def datasets_rejected_all(filename):
+    """The rejected-rows report of one dataset import."""
+    from app import combined_dataset as cd
+    path = cd.report_path(filename)
+    if not path:
+        abort(404)
+    return send_file(path, mimetype='text/csv', as_attachment=True,
+                     download_name=os.path.basename(path))
 
 
 @admin.route('/datasets/<key>/restore', methods=['POST'])

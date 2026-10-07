@@ -34,37 +34,25 @@ function wireDatasetCards() {
     });
   });
 
-  // ---- Remove dataset (one-click confirmation) ----
+  // ---- Remove the dataset (one-click confirmation) ----
   // The dialog explains what removal does; its red button submits straight
-  // away. The form carries the hidden "confirmed" field admin.dataset_remove
-  // requires, so only a POST from this dialog removes anything.
-  const removeModalEl = document.getElementById('removeModal');
-  if (removeModalEl) {
-    const removeForm = document.getElementById('removeForm');
+  // away. The form carries the hidden "confirmed" field the server requires.
+  const removeForm = document.getElementById('removeForm');
+  if (removeForm) {
     const submitBtn = document.getElementById('removeSubmit');
     removeForm.addEventListener('submit', () => { submitBtn.disabled = true; });
-
-    // Delegated: the dataset list is repainted while a pipeline runs, and a
-    // listener bound to the old button would be lost with it.
-    document.addEventListener('click', (ev) => {
-      const btn = ev.target.closest('.ds-remove-btn');
-      if (!btn) return;
-      {
-        const { key, label, records, snapshots } = btn.dataset;
-        removeForm.action = '/admin/datasets/' + key + '/remove';
-        document.getElementById('removeLabel').textContent = label;
-        const n = parseInt(snapshots, 10) || 0;
-        document.getElementById('removeContext').textContent =
-          label + ' currently holds ' + records + ' records. ' +
-          (n
-            ? 'It already has ' + n + ' backup' + (n === 1 ? '' : 's') +
-              '; one more is taken now, of the file as it stands.'
-            : 'It has no backups yet, so the snapshot taken now will be its first.');
-        submitBtn.disabled = false;
-        new bootstrap.Modal(removeModalEl).show();
-      }
-    });
   }
+
+  // ---- Restore the dataset to a restore point (asks first) ----
+  document.addEventListener('submit', (ev) => {
+    const form = ev.target.closest('.js-restore-point-form');
+    if (!form) return;
+    const ok = window.confirm(
+      'Put the whole dataset back as it was on ' + form.dataset.when + '?\n\n' +
+      'Every crop is restored and retrained. The current dataset is saved as a ' +
+      'new restore point first, so this can be undone.');
+    if (!ok) ev.preventDefault();
+  });
 
   // Confirm before restoring. The snapshot is named by DATE, SIZE and the
   // collision marker in its filename, because several snapshots can share the
@@ -152,26 +140,26 @@ function renderImportCheck(data) {
   const esc = (s) => String(s === null || s === undefined ? '' : s)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const n = (v) => Number(v || 0).toLocaleString();
-  const files = (data && data.files) || [];
-  const rows = files.map((f) => {
-    const what = f.label
-      ? `<span class="fw-semibold">${esc(f.label)}</span>`
-      : `<span class="text-danger">${esc(iaT('ds-ia-unknown', 'Not recognized'))}</span>`;
+  data = data || {};
+  const parts = [];
+  parts.push(data.ok
+    ? `<strong>${esc(iaT('ds-ia-ready', 'Ready to import. Nothing has changed yet.'))}</strong>`
+    : `<strong>${esc(iaT('ds-ia-not-ready', 'These files cannot be imported yet. Nothing was changed.'))}</strong>`);
+  (data.errors || []).forEach((e) => parts.push(
+    `<div class="mt-1"><i class="bi bi-exclamation-triangle-fill me-1"></i>${esc(e)}</div>`));
+  const rows = (data.crops || []).map((c) => {
     let result;
-    if (f.ok) {
-      result = `<i class="bi bi-check-circle-fill text-success me-1"></i>`
-        + `<strong>${n(f.keep)}</strong> ${esc(iaT('ds-ia-kept', 'kept'))}`
-        + (f.reject ? `, <strong>${n(f.reject)}</strong> ${esc(iaT('ds-ia-rejected', 'rejected'))}` : '');
+    if (c.ok) {
+      result = `<i class="bi bi-check-circle-fill text-success me-1"></i><strong>${n(c.keep)}</strong> ${esc(iaT('ds-ia-kept', 'kept'))}`
+        + (c.reject ? `, <strong>${n(c.reject)}</strong> ${esc(iaT('ds-ia-rejected', 'rejected'))}` : '');
     } else {
-      result = `<i class="bi bi-x-circle-fill text-danger me-1"></i>${esc(f.error)}`;
+      result = `<i class="bi bi-x-circle-fill text-danger me-1"></i>${esc(c.error)}`;
     }
-    // WHY rows would be rejected, grouped -- the same reading the card shows
-    // after a real import, from the same server-side summary.
-    const rr = f.rejection_reasons;
+    const rr = c.rejection_reasons;
     if (rr && rr.reasons && rr.reasons.length) {
       result += `<div class="mt-1">${esc(iaT('ds-ia-why', 'Why rows would be rejected:'))}</div>`
         + '<ul class="mb-0 small">' + rr.reasons.map((r) => {
-          const eg = r.example_row ? ` <span class="text-muted">· e.g. row ${esc(r.example_row)}</span>` : '';
+          const eg = r.example_row ? ` <span class="text-muted">· e.g. ${esc(r.example_row)}</span>` : '';
           return `<li><strong>${n(r.count)}</strong> ${esc(r.reason)}${eg}</li>`;
         }).join('') + '</ul>';
       if (rr.total_reasons > rr.shown) {
@@ -180,18 +168,25 @@ function renderImportCheck(data) {
       }
     }
     return '<li class="list-group-item bg-transparent px-2 py-2">'
-      + `<div><i class="bi bi-file-earmark-text me-1"></i><span class="text-break">${esc(f.filename)}</span>`
-      + ` <span class="text-muted">→</span> ${what}</div>`
+      + `<div><strong>${esc(c.label)}</strong> <span class="text-muted">· ${n(c.rows)} ${esc(iaT('ds-ia-rows', 'rows in the file'))}</span></div>`
       + `<div class="mt-1">${result}</div></li>`;
   }).join('');
-  const errors = ((data && data.errors) || []).map((e) =>
-    `<div><i class="bi bi-exclamation-triangle-fill me-1"></i>${esc(e)}</div>`).join('');
-  const head = data && data.ok
-    ? `<strong>${esc(iaT('ds-ia-ready', 'Ready to import. Nothing has changed yet.'))}</strong>`
-    : `<strong>${esc(iaT('ds-ia-not-ready', 'These files cannot be imported yet. Nothing was changed.'))}</strong>`;
-  const table = rows ? `<ul class="list-group list-group-flush mt-2 mb-0">${rows}</ul>` : '';
-  showImportPreview(data && data.ok ? 'success' : 'danger',
-    head + (errors ? `<div class="mt-1">${errors}</div>` : '') + table);
+  if (rows) parts.push(`<ul class="list-group list-group-flush mt-2 mb-0">${rows}</ul>`);
+  if (data.unknown_count) {
+    const eg = (data.unknown || []).slice(0, 3).map((u) => `${esc(u.file)} row ${u.row}`).join(', ');
+    parts.push(`<div class="mt-2"><i class="bi bi-exclamation-triangle me-1"></i><strong>${n(data.unknown_count)}</strong> `
+      + `${esc(iaT('ds-ia-unknown-crop', 'row(s) have an empty or unknown Crop and will be set aside'))}`
+      + (eg ? ` <span class="text-muted">(e.g. ${eg})</span>` : '') + '.</div>');
+  }
+  const clear = data.will_clear || [];
+  if (clear.length) {
+    const list = clear.map((c) => `<strong>${esc(c.label)}</strong> (${n(c.records)} ${esc(iaT('ds-records', 'records'))})`).join(', ');
+    parts.push('<div class="alert alert-warning py-2 px-3 mt-2 mb-0" data-will-clear="1">'
+      + '<i class="bi bi-exclamation-triangle-fill me-1"></i>'
+      + `${esc(iaT('ds-ia-will-clear', 'This file has no rows for'))} ${list}. `
+      + `${esc(iaT('ds-ia-will-clear2', 'Importing it will remove that data and its model and forecast. A backup is kept — Restore brings it back.'))}</div>`);
+  }
+  showImportPreview(data.ok ? (clear.length ? 'light border' : 'success') : 'danger', parts.join(''));
 }
 
 // ---- Record table (dataset_view.html) --------------------------------------

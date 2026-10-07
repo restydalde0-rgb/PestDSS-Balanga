@@ -1360,7 +1360,7 @@ def start_task(task, username, candidate=True, lock_token=None, run_id=None,
 
     `then` is a list of further training tasks to run after this one, one at a
     time, INSIDE THE SAME PIPELINE LOCK (the one-file import of several crops,
-    app/import_all.py). Each runs only after the previous run, its forecast and
+    app/combined_dataset.py). Each runs only after the previous run, its forecast and
     its result are completely finished; the lock is released only after the
     last. A follow-up that cannot start is logged and the lock released, so a
     chain can never strand it.

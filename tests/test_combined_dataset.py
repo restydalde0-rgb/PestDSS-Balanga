@@ -1,0 +1,370 @@
+"""ONE dataset: one file with a Crop column, one Import that replaces the whole
+dataset, one Remove, one Restore (app/combined_dataset.py and its routes).
+
+SANDBOX -- REUSED, NOT REWRITTEN. The autouse fixtures of the Stage 4 import
+tests are imported here, so every test runs with every dataset copied into a
+throw-away folder, models/ redirected, and both the training and the forecast
+subprocess muzzled. start_task is replaced by a spy in every route test:
+nothing here trains. tests/conftest.py hashes every live file around the
+session as the independent check.
+"""
+import hashlib
+import io
+import os
+
+import pandas as pd
+import pytest
+
+from app import combined_dataset as cd
+from app import datasets as ds
+from app import mlops, pipeline_lock
+from test_pipeline_autostart_stage4 import (  # noqa: F401  (autouse fixtures)
+    _nothing_here_can_reach_a_live_path, sandbox)
+
+ROWS = 30
+
+
+def _crop_csv(key, rows=ROWS, transform=None):
+    df = pd.read_csv(ds.DATASETS[key]['path'], dtype=str, keep_default_na=False).head(rows)
+    if transform:
+        df = transform(df)
+    return df.to_csv(index=False).encode('utf-8')
+
+
+def _combined(crops=cd.CROPS, rows=ROWS, transform=None):
+    frames = []
+    for key in crops:
+        df = pd.read_csv(ds.DATASETS[key]['path'], dtype=str, keep_default_na=False).head(rows)
+        df['Crop'] = cd.CROP_NAME[key]
+        frames.append(df.reindex(columns=cd.COLUMNS, fill_value=''))
+    out = pd.concat(frames, ignore_index=True)
+    if transform:
+        out = transform(out)
+    return out.to_csv(index=False).encode('utf-8')
+
+
+def _up(data, name='dataset.csv'):
+    return cd.Upload(name, data)
+
+
+def _hash(key):
+    p = ds.DATASETS[key]['path']
+    return hashlib.sha256(open(p, 'rb').read()).hexdigest() if os.path.exists(p) else None
+
+
+def _rows(key):
+    p = ds.DATASETS[key]['path']
+    return len(pd.read_csv(p)) if os.path.exists(p) else None
+
+
+# ── Reading files ────────────────────────────────────────────────────────────
+
+class TestLoad:
+    def test_one_combined_file(self):
+        table, errors = cd.load([_up(_combined())])
+        assert errors == [] and len(table) == 3 * ROWS
+        assert table['_row'].iloc[0] == 2 and set(table['_file']) == {'dataset.csv'}
+
+    def test_headers_are_matched_without_case(self):
+        data = _combined().replace(b'Crop,Year,Month', b'crop,YEAR,month', 1)
+        table, errors = cd.load([_up(data)])
+        assert errors == [] and 'Crop' in table.columns and 'Year' in table.columns
+
+    def test_missing_and_unexpected_columns_are_named(self):
+        bad = _combined(transform=lambda df: df.drop(columns=['humidity']).assign(Note='x'))
+        _, errors = cd.load([_up(bad)])
+        assert 'missing columns: humidity' in errors[0] and 'unexpected columns: Note' in errors[0]
+
+    def test_old_separate_files_are_combined(self):
+        ups = [_up(_crop_csv('rice'), 'features.csv'), _up(_crop_csv('mango'), 'mango_training.csv'),
+               _up(_crop_csv('eggplant'), 'Eggplant 2024.csv')]
+        table, errors = cd.load(ups)
+        assert errors == [] and sorted(set(table['Crop'])) == ['Eggplant', 'Mango', 'Rice']
+
+    def test_a_file_without_crop_that_cannot_be_told_apart(self):
+        no_crop = _crop_csv('mango', transform=lambda df: df.drop(columns=['Crop']))
+        _, errors = cd.load([_up(no_crop, 'data.csv')])
+        assert 'no Crop column' in errors[0]
+
+    def test_only_csv(self):
+        _, errors = cd.load([_up(_combined(), 'dataset.xlsx')])
+        assert 'only .csv' in errors[0]
+
+    def test_crop_names_in_filipino_and_unknown_crops(self):
+        def rename(df):
+            df.loc[df['Crop'] == 'Rice', 'Crop'] = 'palay'
+            df.loc[df.index[-2:], 'Crop'] = 'Banana'
+            return df
+        table, _ = cd.load([_up(_combined(transform=rename))])
+        parts, unknown = cd.split(table)
+        assert len(parts['rice'][0]) == ROWS
+        assert [u['crop'] for u in unknown] == ['Banana', 'Banana']
+        assert unknown[0]['row'] == 3 * ROWS        # the file line it came from
+
+
+# ── Checking ─────────────────────────────────────────────────────────────────
+
+class TestCheck:
+    def test_a_full_file(self):
+        res = cd.check([_up(_combined())])
+        assert res['ok'] and res['will_clear'] == []
+        assert [(c['key'], c['keep']) for c in res['crops']] == [(k, ROWS) for k in cd.CROPS]
+
+    def test_a_rice_only_file_warns_what_will_be_cleared(self):
+        res = cd.check([_up(_combined(crops=['rice']))])
+        assert res['ok']
+        assert [c['key'] for c in res['will_clear']] == ['mango', 'eggplant']
+        assert res['will_clear'][0]['records'] == _rows('mango')
+
+    def test_checking_writes_nothing(self, sandbox):
+        before = {k: _hash(k) for k in cd.CROPS}
+        cd.check([_up(_combined(crops=['rice']))])
+        assert {k: _hash(k) for k in cd.CROPS} == before
+        assert cd.restore_points() == []
+
+    def test_a_crop_with_no_valid_rows_refuses_the_import(self):
+        bad = _combined(transform=lambda df: df.assign(
+            Month=df['Month'].where(df['Crop'] != 'Mango', '13')))
+        res = cd.check([_up(bad)])
+        assert not res['ok']
+        mango = next(c for c in res['crops'] if c['key'] == 'mango')
+        assert not mango['ok'] and 'No Mango row' in mango['error']
+
+    def test_rejected_rows_point_to_the_file_line(self):
+        def one_bad(df):
+            df.loc[ROWS + 4, 'Month'] = '13'         # a Mango row, file line ROWS+6
+            return df
+        res = cd.check([_up(_combined(transform=one_bad))])
+        mango = next(c for c in res['crops'] if c['key'] == 'mango')
+        assert mango['reject'] == 1
+        assert mango['rejection_reasons']['reasons'][0]['example_row'] == 'dataset.csv row %d' % (ROWS + 6)
+
+    def test_rows_without_weather_are_rejected(self):
+        res = cd.check([_up(_combined(transform=lambda df: df.assign(
+            humidity=df['humidity'].where(df.index != 0, ''))))])
+        rice = next(c for c in res['crops'] if c['key'] == 'rice')
+        assert rice['reject'] == 1
+
+
+# ── Import, remove, restore ──────────────────────────────────────────────────
+
+def _token():
+    return pipeline_lock.acquire('import', crop='rice', owner='pytest')
+
+
+class TestImportRemoveRestore:
+    def test_import_replaces_every_crop(self):
+        token = _token()
+        try:
+            res = cd.import_files([_up(_combined())], 'admin', token)
+        finally:
+            pipeline_lock.release(token)
+        assert res['ok'] and sorted(res['imported']) == sorted(cd.CROPS)
+        assert all(_rows(k) == ROWS for k in cd.CROPS)
+        point = cd.restore_points()[0]
+        assert point['reason'] == 'Before importing dataset.csv'
+        assert all(point['files'][k] for k in cd.CROPS)       # each crop backed up
+
+    def test_a_rice_only_import_leaves_only_rice(self):
+        mango_before = _hash('mango')
+        token = _token()
+        try:
+            res = cd.import_files([_up(_combined(crops=['rice']))], 'admin', token)
+        finally:
+            pipeline_lock.release(token)
+        assert list(res['imported']) == ['rice'] and res['cleared'] == ['mango', 'eggplant']
+        assert _rows('rice') == ROWS and _rows('mango') is None and _rows('eggplant') is None
+        # ...and Restore puts the whole dataset back as it was.
+        point = cd.restore_points()[0]
+        token = _token()
+        try:
+            ok, message, restored = cd.restore(point['id'], 'admin', token)
+        finally:
+            pipeline_lock.release(token)
+        assert ok and sorted(restored) == sorted(cd.CROPS)
+        assert _hash('mango') == mango_before and _rows('eggplant') > ROWS
+
+    def test_remove_clears_everything_and_restore_brings_it_back(self):
+        before = {k: _hash(k) for k in cd.CROPS}
+        token = _token()
+        try:
+            ok, message, point = cd.remove_all('admin', token)
+            assert ok and all(_rows(k) is None for k in cd.CROPS)
+            assert 'Restore brings it all back' in message
+            ok, _, restored = cd.restore(point['id'], 'admin', token)
+        finally:
+            pipeline_lock.release(token)
+        assert ok and {k: _hash(k) for k in cd.CROPS} == before
+        # The restore itself was recorded first, so it can be undone too.
+        assert cd.restore_points()[0]['reason'].startswith('Before restoring')
+
+    def test_restoring_a_point_where_a_crop_was_empty_clears_it(self):
+        full, rice_only = _combined(), _combined(crops=['rice'])
+        token = _token()
+        try:
+            cd.import_files([_up(rice_only)], 'admin', token)   # rice only
+            cd.import_files([_up(full)], 'admin', token)        # all three
+            point = cd.restore_points()[0]          # before the full import: rice only
+            ok, _, restored = cd.restore(point['id'], 'admin', token)
+        finally:
+            pipeline_lock.release(token)
+        assert ok and restored == ['rice']
+        assert _rows('rice') == ROWS and _rows('mango') is None and _rows('eggplant') is None
+
+    def test_removing_nothing_says_so(self):
+        token = _token()
+        try:
+            cd.remove_all('admin', token)
+            ok, message, _ = cd.remove_all('admin', token)
+        finally:
+            pipeline_lock.release(token)
+        assert not ok and 'no dataset' in message
+
+    def test_one_rejected_rows_report_for_the_whole_import(self):
+        def bad(df):
+            df.loc[1, 'Month'] = '13'
+            df.loc[len(df) - 1, 'Crop'] = 'Corn'
+            return df
+        token = _token()
+        try:
+            res = cd.import_files([_up(_combined(transform=bad))], 'admin', token)
+        finally:
+            pipeline_lock.release(token)
+        report = pd.read_csv(cd.report_path(res['report']), dtype=str)
+        assert set(report['_where']) == {'dataset.csv row 3', 'dataset.csv row %d' % (3 * ROWS + 1)}
+        assert 'Crop "Corn" is not Rice, Mango or Eggplant' in set(report['_reason'])
+
+    def test_export_reimports_as_the_same_dataset(self):
+        res = cd.check([_up(cd.export_csv().encode('utf-8'))])
+        assert res['ok'] and [(c['key'], c['rows']) for c in res['crops']] == \
+            [(k, _rows(k)) for k in cd.CROPS]
+        assert cd.template_csv().strip() == ','.join(cd.COLUMNS)
+
+
+# ── Routes ───────────────────────────────────────────────────────────────────
+
+@pytest.fixture
+def spy(monkeypatch):
+    calls = []
+
+    def _fake(task, username, candidate=True, lock_token=None, then=None, trigger=None, **kw):
+        calls.append({'task': task, 'then': list(then or []), 'lock_token': lock_token,
+                      'trigger': trigger, 'lock_at_call': pipeline_lock.status()})
+        return True, 'started'
+
+    monkeypatch.setattr(mlops, 'start_task', _fake)
+    return calls
+
+
+def _post(client, files, url='/admin/datasets/import-all'):
+    data = {'csrf_token': client.csrf,
+            'files': [(io.BytesIO(body), name) for name, body in files]}
+    return client.post(url, data=data, content_type='multipart/form-data',
+                       follow_redirects=not url.endswith('/check'))
+
+
+class TestRoutes:
+    def test_import_trains_the_imported_crops_in_one_chain(self, admin_client, spy):
+        html = _post(admin_client, [('dataset.csv', _combined())]).get_data(as_text=True)
+        assert 'Dataset imported' in html
+        assert spy[0]['task'] == 'train_rice' and spy[0]['then'] == ['train_mango', 'train_eggplant']
+        assert spy[0]['lock_at_call']['token'] == spy[0]['lock_token']
+        from app import dataset_overview
+        entry = dataset_overview._read_history()[0]
+        assert entry['files'] == ['dataset.csv'] and sorted(entry['crops']) == sorted(cd.CROPS)
+
+    def test_a_rice_only_import_says_what_it_cleared(self, admin_client, spy):
+        html = _post(admin_client, [('rice.csv', _combined(crops=['rice']))]).get_data(as_text=True)
+        assert 'No rows for Mango, Eggplant, so they were cleared' in html
+        assert [c['task'] for c in spy] == ['train_rice'] and spy[0]['then'] == []
+
+    def test_a_bad_file_imports_nothing(self, admin_client, spy):
+        before = {k: _hash(k) for k in cd.CROPS}
+        html = _post(admin_client, [('x.csv', b'a,b\n1,2\n')]).get_data(as_text=True)
+        assert 'Nothing was imported' in html and spy == []
+        assert {k: _hash(k) for k in cd.CROPS} == before and pipeline_lock.status() is None
+
+    def test_a_busy_pipeline_refuses_before_writing(self, admin_client, spy):
+        token = pipeline_lock.acquire('train', crop='mango', owner='other')
+        before = {k: _hash(k) for k in cd.CROPS}
+        try:
+            html = _post(admin_client, [('d.csv', _combined())]).get_data(as_text=True)
+            assert 'in progress' in html and spy == []
+            assert {k: _hash(k) for k in cd.CROPS} == before
+        finally:
+            pipeline_lock.release(token)
+
+    def test_check_route(self, admin_client):
+        data = _post(admin_client, [('rice.csv', _combined(crops=['rice']))],
+                     url='/admin/datasets/import-all/check').get_json()
+        assert data['ok'] and [c['key'] for c in data['will_clear']] == ['mango', 'eggplant']
+
+    def test_remove_needs_the_dialog(self, admin_client):
+        before = {k: _hash(k) for k in cd.CROPS}
+        admin_client.post('/admin/datasets/remove-all', data={'csrf_token': admin_client.csrf})
+        assert {k: _hash(k) for k in cd.CROPS} == before
+
+    def test_remove_then_restore(self, admin_client, spy):
+        before = {k: _hash(k) for k in cd.CROPS}
+        html = admin_client.post('/admin/datasets/remove-all',
+                                 data={'csrf_token': admin_client.csrf, 'confirmed': 'yes'},
+                                 follow_redirects=True).get_data(as_text=True)
+        assert 'The dataset was removed' in html and all(_rows(k) is None for k in cd.CROPS)
+        point = cd.restore_points()[0]
+        assert 'data-ds-row="rice"' in html and point['at_label'] in html   # listed in the dialog
+        html = admin_client.post('/admin/datasets/restore-point',
+                                 data={'csrf_token': admin_client.csrf, 'point': point['id']},
+                                 follow_redirects=True).get_data(as_text=True)
+        assert 'The dataset is back' in html
+        assert {k: _hash(k) for k in cd.CROPS} == before
+        from app import pipeline_runs as pr
+        assert spy[0]['trigger'] == pr.TRIGGER_RESTORE and len(spy[0]['then']) == 2
+
+    def test_downloads(self, admin_client):
+        r = admin_client.get('/admin/datasets/template.csv')
+        assert r.status_code == 200 and r.get_data(as_text=True).startswith('Crop,Year,Month')
+        r = admin_client.get('/admin/datasets/export-all')
+        lines = r.get_data(as_text=True).splitlines()
+        assert len(lines) == 1 + sum(_rows(k) for k in cd.CROPS)
+
+    @pytest.mark.parametrize('url', ['/admin/datasets/template.csv', '/admin/datasets/export-all'])
+    def test_downloads_are_admin_only(self, staff_client, url):
+        assert staff_client.get(url).status_code in (302, 403)
+
+    def test_writes_are_admin_only(self, staff_client):
+        for url in ('/admin/datasets/import-all', '/admin/datasets/remove-all',
+                    '/admin/datasets/restore-point'):
+            r = staff_client.post(url, data={'csrf_token': staff_client.csrf})
+            assert r.status_code in (302, 403), url
+
+
+class TestPage:
+    def test_one_dataset_page(self, admin_client):
+        html = admin_client.get('/admin/datasets').get_data(as_text=True)
+        card = html.split('id="importAllCard"')[1].split('id="dsOverviewPipeline"')[0]
+        assert 'action="/admin/datasets/import-all"' in card and 'name="files"' in card
+        assert '/admin/datasets/template.csv' in card
+        assert 'data-ds-row="weather"' not in html and 'ds-import-btn' not in html
+        tab = html.split('id="dsOverviewDatasets"')[1]
+        assert 'id="removeAllBtn"' in tab and 'data-bs-target="#removeModal"' in tab
+        assert 'action="/admin/datasets/remove-all"' in html
+        assert 'id="restorePointsModal"' in html
+        assert (html.index('id="importAllCard"') < html.index('id="dsPipelineCard"')
+                < html.index('id="dsResultsCard"'))
+        assert 'tab-pane fade show active" id="dsTabFiles"' in html
+
+    def test_import_is_disabled_while_a_pipeline_runs(self, admin_client):
+        token = pipeline_lock.acquire('train', crop='rice', owner='other')
+        try:
+            html = admin_client.get('/admin/datasets').get_data(as_text=True)
+            assert 'disabled' in html.split('id="importFiles"')[1].split('>')[0]
+            assert 'disabled' in html.split('id="removeAllBtn"')[1].split('>')[0]
+        finally:
+            pipeline_lock.release(token)
+
+    def test_predict_greys_out_a_crop_without_data(self, staff_client):
+        os.remove(ds.DATASETS['mango']['path'])
+        html = staff_client.get('/predict').get_data(as_text=True)
+        opt = html.split('value="Mango"')[1].split('</option>')[0]
+        assert 'disabled' in opt and 'no data' in opt
+        assert 'id="cropNoData"' in html

@@ -1633,7 +1633,7 @@ a.ds-next:hover { filter: brightness(0.97); }
     padding: .85rem 1rem; border-top: 1px solid var(--bs-border-color, #dee2e6); }
   .ds-files tr.ds-file-row > td, .ds-list tbody tr[data-ds-row] > td { display: block; border: 0; padding: 0 !important; text-align: left !important; }
   .ds-files td.ds-cell-name, .ds-files td.ds-cell-action,
-  .ds-files tr > td[data-label="Accuracy"], .ds-files tr > td[data-label="Imported"],
+  .ds-files tr > td[data-label="Accuracy"], .ds-files tr > td[data-label="Crops"],
   .ds-list tr > td[data-label="Live model"], .ds-list tr > td[data-label="Forecast"] { grid-column: 1 / -1; }
   .ds-files tr > td[data-label]::before { content: attr(data-label); display: block; font-size: .66rem; font-weight: 700;
     letter-spacing: .04em; text-transform: uppercase; color: var(--bs-secondary-color, #6c757d); }
@@ -1650,3 +1650,10 @@ a.ds-next:hover { filter: brightness(0.97); }
 .ds-tabs-card .table-responsive { position: relative; }
 
 .ds-files .ds-why { white-space: normal; max-width: 260px; }
+/* One dataset: crop chips, per-crop detail boxes */
+.ds-crop-chip { display: inline-block; border: 1px solid var(--bs-border-color, #dee2e6); border-radius: 999px;
+  padding: .1rem .55rem; font-size: .78rem; white-space: nowrap; background: var(--bs-body-bg, #fff); }
+.ds-crop-chip.is-cleared { border-color: #f1aeb5; color: #a52834; background: #fdf0f1; }
+.ds-acc-crop { display: inline-block; min-width: 4.6rem; font-size: .78rem; color: var(--bs-secondary-color, #6c757d); }
+.ds-crop-box { background: var(--bs-body-bg, #fff); border: 1px solid var(--bs-border-color, #dee2e6); border-radius: .6rem; padding: .75rem .9rem; }
+.ds-num-kept-t { color: #198754; font-weight: 700; }

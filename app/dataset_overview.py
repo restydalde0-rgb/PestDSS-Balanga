@@ -44,7 +44,7 @@ def _batch_path():
     return os.path.join(ds.STATE_DIR, BATCH_NAME)
 
 
-def record_batch(files, username):
+def record_batch(files, username, filenames=None):
     """Remember which datasets the last one-step import contained.
     `files` = [(key, filename)]. Never raises: the page simply knows less."""
     try:
@@ -53,7 +53,8 @@ def record_batch(files, username):
         payload = {'at': now.isoformat(timespec='seconds'),
                    'at_label': now.strftime('%b %d, %Y %I:%M %p'),
                    'by': username,
-                   'files': [{'key': k, 'filename': f} for k, f in files]}
+                   'files': [{'key': k, 'filename': f} for k, f in files],
+                   'filenames': list(filenames or [])}
         tmp = _batch_path() + '.tmp'
         with open(tmp, 'w', encoding='utf-8') as fh:
             json.dump(payload, fh)
@@ -87,31 +88,50 @@ def _read_history():
         return []
 
 
-def record_import(key, filename, summary, username):
-    """Add one committed import to the history. Never raises.
+_SUMMARY_FIELDS = ('uploaded_rows', 'final_row_count', 'rows_corrected',
+                   'duplicates_removed', 'rows_rejected', 'corrections',
+                   'rejection_reasons', 'rejected_file', 'backup', 'processing_seconds')
 
-    The dataset's fingerprint is stored with it: a model version records the
-    fingerprint of the file it was trained on, so the history can say which
-    model -- and how accurate -- came from THIS file, with no guessing by time.
+
+def _write_history(entries):
+    os.makedirs(ds.STATE_DIR, exist_ok=True)
+    tmp = _history_path() + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as fh:
+        json.dump(entries[:HISTORY_KEEP], fh)
+    os.replace(tmp, _history_path())
+
+
+def record_dataset_import(result, filenames, username):
+    """Add one dataset import (combined_dataset.import_files result) to the
+    history. Never raises.
+
+    Each crop's dataset fingerprint is stored with it: a model version records
+    the fingerprint of the file it was trained on, so the history can say
+    which model -- and how accurate -- came from THIS import, with no guessing
+    by time.
     """
     try:
-        now = datetime.now()
-        # ntpath strips BOTH separators: some browsers send C:\fakepath\x.csv.
-        entry = {'key': key, 'filename': ntpath.basename(str(filename or '')) or None,
-                 'at': now.isoformat(timespec='seconds'), 'by': username,
-                 'fingerprint': ds.fingerprint(key)}
-        for f in ('uploaded_rows', 'final_row_count', 'rows_corrected',
-                  'duplicates_removed', 'rows_rejected', 'corrections',
-                  'rejection_reasons', 'rejected_file', 'backup', 'processing_seconds'):
-            entry[f] = (summary or {}).get(f)
-        hist = [entry] + _read_history()
-        os.makedirs(ds.STATE_DIR, exist_ok=True)
-        tmp = _history_path() + '.tmp'
-        with open(tmp, 'w', encoding='utf-8') as fh:
-            json.dump(hist[:HISTORY_KEEP], fh)
-        os.replace(tmp, _history_path())
+        crops = {}
+        for key, summary in (result.get('imported') or {}).items():
+            crops[key] = dict({f: (summary or {}).get(f) for f in _SUMMARY_FIELDS},
+                              fingerprint=ds.fingerprint(key))
+        entry = {'kind': 'dataset',
+                 'files': [ntpath.basename(str(f)) for f in filenames if f],
+                 'at': datetime.now().isoformat(timespec='seconds'), 'by': username,
+                 'crops': crops, 'cleared': list(result.get('cleared') or []),
+                 'unknown': result.get('unknown') or 0,
+                 'report': result.get('report')}
+        _write_history([entry] + _read_history())
+        record_batch([(k, ', '.join(entry['files'])) for k in crops], username,
+                     filenames=entry['files'])
     except Exception:                                           # noqa: BLE001
         pass
+
+
+def record_import(key, filename, summary, username):
+    """One single-dataset import (the older per-dataset route): stored in the
+    same shape as a dataset import that contained just that crop."""
+    record_dataset_import({'imported': {key: summary}}, [filename], username)
 
 
 def _when(iso):
@@ -145,64 +165,79 @@ def _version_accuracy(v, crop):
             if (m.get(k) or {}).get('accuracy') is not None}
 
 
-def history(rows_by_key=None):
-    """Every imported file, newest first, each with what its import did and
-    the model trained from it (if one was).
+def _normalise(entry):
+    """Any stored entry as {'files', 'at', 'by', 'crops', 'cleared', ...};
+    entries written by the earlier per-file version are converted, and the
+    Weather dataset (no longer part of the dataset) is left out."""
+    if 'crops' in entry:
+        out = dict(entry)
+    else:
+        key = entry.get('key')
+        out = {'files': [entry.get('filename')] if entry.get('filename') else [],
+               'at': entry.get('at'), 'at_label': entry.get('at_label'),
+               'by': entry.get('by'), 'cleared': [], 'unknown': 0, 'report': None,
+               'crops': {key: {f: entry.get(f) for f in _SUMMARY_FIELDS + ('fingerprint',)}}}
+    out['crops'] = {k: v for k, v in (out.get('crops') or {}).items() if k in CROPS}
+    return out if out['crops'] or out.get('cleared') else None
 
-    Datasets imported before the history existed get one entry from their
-    last import summary, so the table is never blank for them.
+
+def history(rows_by_key=None):
+    """Every dataset import, newest first: per crop what it kept, cleaned and
+    removed, and the model trained from it (if one was).
+
+    Before the first import here, the data in use gets one "earlier import"
+    entry built from each crop's last import summary, so the table is never
+    blank.
     """
-    entries = [dict(e) for e in _read_history()]
-    have = {e['key'] for e in entries}
-    for m in ds.all_meta():
-        s = m.get('last_summary')
-        if m['key'] in have or not s:
-            continue
-        entries.append({'key': m['key'], 'filename': None, 'at': None,
-                        'at_label': m.get('summary_updated'), 'by': None,
-                        'fingerprint': (ds.fingerprint(m['key'])
-                                        if ds.summary_describes_current_file(m) else None),
-                        **{f: s.get(f) for f in ('uploaded_rows', 'final_row_count',
-                                                 'rows_corrected', 'duplicates_removed',
-                                                 'rows_rejected', 'corrections',
-                                                 'rejection_reasons', 'rejected_file',
-                                                 'backup')}})
+    entries = [e for e in (_normalise(x) for x in _read_history()) if e]
+    if not entries:
+        seed = {}
+        for m in ds.all_meta():
+            s = m.get('last_summary')
+            if m['key'] in CROPS and s:
+                seed[m['key']] = dict(
+                    {f: s.get(f) for f in _SUMMARY_FIELDS},
+                    fingerprint=(ds.fingerprint(m['key'])
+                                 if ds.summary_describes_current_file(m) else None),
+                    at_label=m.get('summary_updated'))
+        if seed:
+            entries = [{'files': [], 'at': None, 'by': None, 'crops': seed, 'cleared': [],
+                        'unknown': 0, 'report': None,
+                        'at_label': next(iter(seed.values())).get('at_label')}]
     versions = _versions_by_fingerprint()
-    live_fp = {k: ds.fingerprint(k) for k in ds.DATASETS}
-    latest_seen = set()
+    live_fp = {k: ds.fingerprint(k) for k in CROPS}
     for i, e in enumerate(entries):
-        key = e['key']
-        meta = ds.DATASETS.get(key, {})
         e['id'] = 'h%d' % i
-        e['label'] = meta.get('label', key)
-        e['short'] = e['label'].replace(' Training Dataset', '').replace(' Dataset', '')
-        e['icon'], e['accent'] = meta.get('icon'), meta.get('accent')
+        e['newest'] = i == 0
         e['at_label'] = e.get('at_label') or _when(e.get('at'))
-        e['removed'] = (e.get('rows_rejected') or 0) + (e.get('duplicates_removed') or 0)
-        e['cleaning'] = _cleaning({'corrections': e.get('corrections')})
-        rr = e.get('rejection_reasons') or {}
-        e['reasons'] = rr.get('reasons') or []
-        e['reasons_total'] = rr.get('total_reasons') or 0
-        e['is_crop'] = key in ds.TRACK_OF
-        e['derived'] = sorted(dv.DERIVED_COLS.get(key) or [])
-        e['newest'] = key not in latest_seen      # the newest import of its dataset
-        latest_seen.add(key)
-        e['in_use'] = e['newest'] and e.get('fingerprint') and e['fingerprint'] == live_fp.get(key)
-        e['version'] = e['accuracy'] = None
-        if e['is_crop']:
-            v = versions.get((key, e.get('fingerprint')))
-            if v:
-                e['version'] = {'label': v['version_label'], 'live': bool(v.get('active'))}
-                e['accuracy'] = _version_accuracy(v, key)
+        rows = []
+        for key in CROPS:
+            c = e['crops'].get(key)
+            if not c:
+                continue
+            c = dict(c)
+            c['key'], c['label'] = key, key.title()
+            c['removed'] = (c.get('rows_rejected') or 0) + (c.get('duplicates_removed') or 0)
+            c['cleaning'] = _cleaning({'corrections': c.get('corrections')})
+            rr = c.get('rejection_reasons') or {}
+            c['reasons'] = rr.get('reasons') or []
+            c['reasons_total'] = rr.get('total_reasons') or 0
+            c['derived'] = sorted(dv.DERIVED_COLS.get(key) or [])
+            c['in_use'] = bool(c.get('fingerprint')) and c['fingerprint'] == live_fp.get(key)
+            v = versions.get((key, c.get('fingerprint')))
+            c['version'] = ({'label': v['version_label'], 'live': bool(v.get('active'))}
+                            if v else None)
+            c['accuracy'] = _version_accuracy(v, key) if v else None
             row = (rows_by_key or {}).get(key) or {}
-            # The newest import of a crop that is being trained right now, or
-            # waiting its turn, says so instead of "not trained".
-            e['training'] = (row.get('model_state') if e['newest'] and not v
-                             and row.get('model_state') in ('running', 'waiting') else None)
-            e['blocked'] = (e['newest'] and not v and row.get('model_state') in ('blocked', 'failed')
-                            and row.get('model_state'))
-            e['model_why'] = row.get('model_why') if e['newest'] else None
-            e['line'] = row.get('line') if e['newest'] else None
+            state = row.get('model_state')
+            c['training'] = state if e['newest'] and not v and state in ('running', 'waiting') else None
+            c['blocked'] = bool(e['newest'] and not v and state in ('blocked', 'failed'))
+            rows.append(c)
+        e['rows'] = rows
+        e['cleared_labels'] = [k.title() for k in e.get('cleared') or []]
+        for f in ('uploaded_rows', 'final_row_count', 'rows_corrected', 'rows_rejected', 'removed'):
+            e[f] = sum(r.get(f) or 0 for r in rows)
+        e['in_use'] = any(r['in_use'] for r in rows)
     return entries
 
 
@@ -353,8 +388,9 @@ def steps(rows, batch, holder):
                       or (holder and holder.get('crop') == r['key']))]
     out = []
     if batch:
+        n_files = len(batch.get('filenames') or []) or len(inb)
         out.append(('import', 'done', '%d file%s · %s' % (
-            len(inb), '' if len(inb) == 1 else 's', batch.get('at_label', ''))))
+            n_files, '' if n_files == 1 else 's', batch.get('at_label', ''))))
         checked = sum(r['uploaded'] or 0 for r in inb)
         rejected = sum(r['rejected'] or 0 for r in inb)
         out.append(('validation', 'done' if not rejected else 'warning',
@@ -365,7 +401,7 @@ def steps(rows, batch, holder):
         n_crop = sum(1 for r in inb if r['is_crop'])
         out.append(('features', 'done' if n_crop else 'skipped',
                     ('%d crop dataset%s prepared' % (n_crop, '' if n_crop == 1 else 's'))
-                    if n_crop else 'Not needed for weather'))
+                    if n_crop else 'Nothing to prepare'))
     else:
         out.append(('import', 'pending', 'Choose your CSV files above.'))
         out.append(('validation', 'pending', 'Every column and row is checked.'))
@@ -393,7 +429,8 @@ def build():
         views = {}
     batch = last_batch()
     accuracy = _accuracy()
-    rows = [_row(m, views.get(m['key']), batch, holder, accuracy) for m in ds.all_meta()]
+    rows = [_row(m, views.get(m['key']), batch, holder, accuracy) for m in ds.all_meta()
+            if m['key'] in CROPS]
     try:
         files = history({r['key']: r for r in rows})
     except Exception:                                           # noqa: BLE001

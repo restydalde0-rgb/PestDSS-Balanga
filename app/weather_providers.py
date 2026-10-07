@@ -57,11 +57,10 @@ from calendar import monthrange
 from datetime import date, datetime, timezone
 
 _BASE_DIR    = os.path.dirname(os.path.dirname(__file__))
-#: The old fixed monthly reference. NO LONGER READ HERE: Historical Monthly
-#: Reference now derives from the current training dataset, so an upload is
-#: reflected immediately. The file itself stays on disk and is left alone --
-#: the offline dataset builders (src/build_crop_datasets.py,
-#: src/build_pest_dataset.py) still read it, and deleting it would break them.
+#: The fixed monthly reference (NASA POWER, 2014-2024). Historical Monthly
+#: Reference reads it FIRST, so it survives the dataset being removed or
+#: replaced; the current dataset only adds newer years. The offline dataset
+#: builders (src/build_crop_datasets.py, src/build_pest_dataset.py) read it too.
 #: It is also NOT the managed "Weather Dataset" (data/raw/Weather Data.csv,
 #: with the space), which Dataset Management owns and analytics reads.
 WEATHER_CSV  = os.path.join(_BASE_DIR, 'data', 'raw', 'weather_data.csv')
@@ -112,36 +111,33 @@ class WeatherProvider:
 # ─────────────────────────────────────────────────────────────────────────────
 
 class HistoricalProvider(WeatherProvider):
-    """Serves one (Year, Month) of weather from the CURRENT training dataset.
+    """Serves one (Year, Month) of weather for Predict's Historical Monthly
+    Reference.
 
-    SINGLE SOURCE OF TRUTH. This used to read a fixed file
-    (data/raw/weather_data.csv, 2014-2024) that no upload ever changed, so a
-    2025 dataset could be in use while the reference dropdown still stopped at
-    2024. It now reads the managed Rice training table itself, live, so the
-    years it offers are the years the system actually holds.
-
-    WHAT A MONTH'S VALUES ARE, STATED PLAINLY. The training table carries
-    per-observation weather, not one row per month, so each value here is the
-    MEAN of that month's rows for that column. That includes rainfall: it is a
-    mean of the recorded values, NOT a validated monthly total, and the meta
-    below says so rather than reusing a label that would overclaim it.
+    TWO SOURCES, IN THIS ORDER
+      1. The fixed reference file, data/raw/weather_data.csv: real NASA POWER
+         monthly figures for Balanga, 2014-2024, validated against the PAGASA
+         normals. It ships with the system and no import or removal touches
+         it, so the reference keeps working when the dataset is removed or
+         replaced (the one-dataset Dataset Management made that a real case).
+      2. The current training dataset (every crop), for years the fixed file
+         does not have -- e.g. a 2025 dataset. Each value there is the MEAN of
+         that month's rows, and the provenance says so.
 
     FULL MONTHS ONLY. A year is offered only when all twelve months are
-    present. A partially-uploaded year would otherwise be selectable and quietly
-    answer for months it has no rows for.
-
-    The old static file is left on disk untouched -- the offline dataset
-    builders (src/build_crop_datasets.py, src/build_pest_dataset.py) still read
-    it. Nothing here does.
+    present in one source, so a partly covered year cannot quietly answer for
+    months it has no rows for.
     """
 
     name     = 'Historical Dataset'
     provider = 'Training dataset (monthly mean of uploaded observations)'
+    fixed_provider = ('NASA POWER monthly reference for Balanga (2014-2024), '
+                      'validated against PAGASA normals')
 
-    #: Which managed dataset supplies the reference. Resolved through
-    #: app.datasets at call time, never cached, so an import or a removal is
-    #: reflected on the next request rather than at the next restart.
+    #: Kept for callers that name a dataset; the dataset source now reads
+    #: every crop, so this only decides which one is read FIRST.
     dataset_key = 'rice'
+    fixed_path = WEATHER_CSV
 
     def __init__(self, dataset_key: str = None):
         if dataset_key:
@@ -153,28 +149,53 @@ class HistoricalProvider(WeatherProvider):
         meta = ds.DATASETS.get(self.dataset_key) or {}
         return meta.get('path')
 
-    def _frame(self):
+    def _fixed(self):
+        """The fixed reference file, or None when it is absent/unreadable."""
         import pandas as pd
-        path = self._path()
-        if not path or not os.path.exists(path):
+        if not self.fixed_path or not os.path.exists(self.fixed_path):
+            return None
+        try:
+            df = pd.read_csv(self.fixed_path)
+        except Exception:                                       # noqa: BLE001
+            return None
+        if any(c not in df.columns for c in ('Year', 'Month') + VALUE_FIELDS):
+            return None
+        return df
+
+    def _frame(self):
+        """Weather columns of the current training dataset (all crops)."""
+        import pandas as pd
+        from app import datasets as ds
+        keys = [self.dataset_key] + [k for k in ('rice', 'mango', 'eggplant')
+                                     if k != self.dataset_key]
+        frames, missing_cols = [], None
+        for key in keys:
+            path = (ds.DATASETS.get(key) or {}).get('path')
+            if not path or not os.path.exists(path):
+                continue
+            try:
+                df = pd.read_csv(path)
+            except Exception as exc:                            # noqa: BLE001
+                raise WeatherProviderError(
+                    f'The training dataset could not be read ({exc}).'
+                )
+            missing = [c for c in ('Year', 'Month') + VALUE_FIELDS
+                       if c not in df.columns]
+            if missing:
+                missing_cols = missing
+                continue
+            frames.append(df[list(('Year', 'Month') + VALUE_FIELDS)])
+        if not frames:
+            if missing_cols:
+                raise WeatherProviderError(
+                    'The training dataset does not carry the weather columns '
+                    'this reference needs (missing: %s).' % ', '.join(missing_cols)
+                )
             raise WeatherProviderError(
                 'The training dataset is not available on this server, so no '
                 'historical reference can be offered.'
             )
-        try:
-            df = pd.read_csv(path)
-        except Exception as exc:                                # noqa: BLE001
-            raise WeatherProviderError(
-                f'The training dataset could not be read ({exc}).'
-            )
-        missing = [c for c in ('Year', 'Month') + VALUE_FIELDS
-                   if c not in df.columns]
-        if missing:
-            raise WeatherProviderError(
-                'The training dataset does not carry the weather columns this '
-                'reference needs (missing: %s).' % ', '.join(missing)
-            )
-        return df
+        return pd.concat(frames, ignore_index=True)
 
     @staticmethod
     def _full_years(df):
@@ -184,12 +205,47 @@ class HistoricalProvider(WeatherProvider):
         return sorted(int(y) for y, found in months.items()
                       if set(range(1, 13)) <= found)
 
+    def _fixed_years(self):
+        df = self._fixed()
+        return self._full_years(df) if df is not None else []
+
     def available_years(self) -> list:
-        """Distinct FULLY-COVERED years in the current training dataset."""
+        """Fully covered years: the fixed reference plus any newer the
+        current dataset adds."""
+        years = set(self._fixed_years())
         try:
-            return self._full_years(self._frame())
+            years |= set(self._full_years(self._frame()))
         except WeatherProviderError:
-            return []
+            pass
+        return sorted(years)
+
+    def _fetch_fixed(self, year, month):
+        df = self._fixed()
+        row = df[(df['Year'].astype('Int64') == year)
+                 & (df['Month'].astype('Int64') == month)]
+        values = {f: round(float(row.iloc[0][f]), 2) for f in VALUE_FIELDS}
+        return {
+            'values': values,
+            'meta': {
+                'weather_source':   self.name,
+                'weather_mode':     'historical',
+                'provider':         self.fixed_provider,
+                'weather_retrieved_at':    None,
+                'weather_reference_date':  None,
+                'weather_reference_year':  year,
+                'weather_reference_month': month,
+                'rainfall_aggregation_type': 'monthly_total',
+                'rainfall_period_start': None,
+                'rainfall_period_end':   None,
+                'rainfall_is_partial':   False,
+                'reference_label': f'{MONTH_NAMES[month]} {year}',
+                'notes': [
+                    'From the built-in NASA POWER monthly reference for Balanga, '
+                    'validated against PAGASA normals. Rainfall is the month\'s '
+                    'total.',
+                ],
+            },
+        }
 
     # -- contract -----------------------------------------------------------
     def fetch(self, year=None, month=None, **_kwargs) -> dict:
@@ -201,7 +257,18 @@ class HistoricalProvider(WeatherProvider):
         if not 1 <= month <= 12:
             raise WeatherProviderError('Month must be between 1 and 12.')
 
-        df = self._frame()
+        if year in self._fixed_years():
+            return self._fetch_fixed(year, month)
+
+        try:
+            df = self._frame()
+        except WeatherProviderError:
+            if self._fixed_years():
+                fy = self._fixed_years()
+                raise WeatherProviderError(
+                    f'{year} is not available. Fully covered years: '
+                    f'{fy[0]}-{fy[-1]}.')
+            raise
         years = self._full_years(df)
         if year not in years:
             # STRICT, and for the same reason as before: no substitution from

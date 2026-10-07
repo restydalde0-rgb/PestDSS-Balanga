@@ -388,6 +388,6 @@ def test_route_logs_a_failed_model_row_when_the_model_step_fails(
 
 def test_modal_warns_that_the_model_and_forecast_go_too(admin_client):
     html = admin_client.get('/admin/datasets').get_data(as_text=True)
-    assert ('this will also remove the active model and forecast for this '
-            'crop') in html
+    # One dataset: the one Remove dialog says the models and forecasts go too.
+    assert 'together with their models and forecasts' in html
     assert 'No model is deleted' not in html

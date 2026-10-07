@@ -374,6 +374,19 @@ def _weather_values_edited(form, submitted):
     return 0
 
 
+def _crops_without_data():
+    """Crops whose data is not in the current dataset (the one-dataset
+    import holds only the crops its file had). Their option is greyed out on
+    Predict and a prediction for them is refused with a plain reason."""
+    from app import datasets as ds
+    out = []
+    for ct in CROP_TYPES:
+        meta = ds.DATASETS.get(ct.lower())
+        if meta and not os.path.exists(meta['path']):
+            out.append(ct)
+    return out
+
+
 def _build_weather_meta(form, submitted):
     """Derive the 11 provenance columns from the submitted form.
 
@@ -419,12 +432,18 @@ def _build_weather_meta(form, submitted):
     # 'current' entry, and every reader of the 30 saved Visual Crossing rows --
     # History, the prediction-details card, model_metadata -- reads the columns
     # those rows already carry.
+    # A year in the built-in NASA POWER reference is a validated monthly
+    # total; a newer year comes from the training dataset and is the mean of
+    # that month's rows (app/weather_providers.HistoricalProvider).
+    try:
+        from app.weather_providers import HistoricalProvider
+        fixed = ref_year in HistoricalProvider()._fixed_years()
+    except Exception:                                           # noqa: BLE001
+        fixed = False
     meta.update({
         'weather_reference_year':    ref_year,
         'weather_reference_month':   ref_month,
-        # The mean of that month's rows in the training dataset -- NOT a
-        # validated monthly total, which is what this field used to record.
-        'rainfall_aggregation_type': 'dataset_monthly_mean',
+        'rainfall_aggregation_type': 'monthly_total' if fixed else 'dataset_monthly_mean',
     })
     return meta
 
@@ -1671,6 +1690,11 @@ def predict_view():
                 raise ValueError('Rainfall must be ≥ 0 mm.')
             if crop_type not in CROP_TYPES:
                 raise ValueError(f'Unknown crop type: {crop_type}')
+            if crop_type in _crops_without_data():
+                raise ValueError(
+                    f'There is no {crop_type} data in the current dataset, so '
+                    f'{crop_type} cannot be predicted. Import a dataset that '
+                    f'includes {crop_type} rows (Admin → Dataset Management).')
             if barangay not in get_barangays():
                 raise ValueError(f'Unknown barangay: {barangay}')
 
@@ -1781,6 +1805,7 @@ def predict_view():
         months=MONTH_NAMES[1:],
         barangays=get_barangays(),
         crop_types=CROP_TYPES,
+        crops_without_data=_crops_without_data(),
         growth_stages_by_crop=json.dumps(GROWTH_STAGES_BY_CROP),
         # Historical reference is offered ONLY for the years that actually exist
         # in data/raw/weather_data.csv — no extrapolation, no substitution.

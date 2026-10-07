@@ -66,11 +66,13 @@ def test_the_predict_note_names_its_real_source(staff_client):
     Weather Dataset in Dataset Management". The option then moved to the
     training dataset, so the note names THAT instead -- which settles the same
     confusion by saying what the source is rather than what it is not."""
+    # RE-POINTED AGAIN: the reference now reads the built-in NASA POWER file
+    # first (so it survives the one-dataset Remove) and the dataset for newer
+    # years; the note names both.
     html = staff_client.get('/predict').get_data(as_text=True)
     note = html[html.index('predict-wsrc-historical-note'):][:900]
-    assert 'currently uploaded training dataset' in note
-    # ...and it must not have gone back to claiming the fixed file.
-    assert '2014' not in note
+    assert 'built-in NASA POWER monthly reference' in note
+    assert 'imported dataset' in note
 
 
 def test_neither_language_names_the_managed_dataset_as_the_source():
@@ -93,9 +95,12 @@ def test_neither_language_names_the_managed_dataset_as_the_source():
 
 
 
-def test_the_weather_card_says_what_it_is_not(admin_client):
+def test_the_weather_dataset_is_not_part_of_dataset_management(admin_client):
+    """The one dataset carries its own weather on every row, so the separate
+    Weather dataset is no longer imported, listed or removed there."""
     html = admin_client.get('/admin/datasets').get_data(as_text=True)
-    assert 'Not the source of Predict' in html
+    assert 'data-ds-row="weather"' not in html
+    assert 'data-ov-row="weather"' not in html
 
 
 def test_removing_the_weather_dataset_leaves_the_option_working(tmp_path,

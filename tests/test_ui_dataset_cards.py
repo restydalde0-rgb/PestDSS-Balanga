@@ -163,19 +163,27 @@ def _open_datasets_tab(page):
     page.locator('#dsTabDatasets').wait_for(state='visible', timeout=5000)
 
 
+def _open_restore_panel(page, key=None):
+    """Open the one "Restore the dataset" dialog from the Dataset tab."""
+    panel = page.locator('#restorePointsList')
+    if not panel.is_visible():
+        _open_datasets_tab(page)
+        page.locator('[data-bs-target="#restorePointsModal"]').click()
+        panel.wait_for(state='visible', timeout=5000)
+    return panel
+
+
 def _open_remove(page):
-    """The first dataset's Remove item sits in its Actions menu, in the
-    Datasets tab."""
+    """The one Remove dataset button, on the Dataset tab."""
     _open_datasets_tab(page)
-    page.locator('#dsOverviewDatasets .dropdown-toggle').first.click()
-    page.locator('.ds-remove-btn').first.click()
+    page.locator('#removeAllBtn').click()
 
 
 def test_page_has_the_hooks_these_tests_depend_on(page):
     """Guard the guard: if the markup stops rendering these, the tests below
     would pass vacuously."""
-    assert page.locator('.ds-remove-btn').count() > 0
-    assert page.locator('.js-restore-form').count() > 0
+    assert page.locator('#removeAllBtn').count() == 1
+    assert page.locator('.js-restore-point-form').count() > 0
     assert page.locator('.js-snap-more').count() > 0
     assert page.locator('#removeModal').count() == 1
 
@@ -194,16 +202,9 @@ def test_remove_button_opens_the_modal(page):
     assert modal.is_visible()
 
 
-def test_modal_is_populated_from_the_clicked_button(page):
-    """The handler must fill in the dataset it was opened for, not a default."""
-    btn = page.locator('.ds-remove-btn').first
-    label = btn.get_attribute('data-label')
-    key = btn.get_attribute('data-key')
-
-    assert page.locator('#removeLabel').inner_text().strip() == label
-    assert page.locator('#removeContext').inner_text().strip() != ''
-    assert page.get_attribute('#removeForm', 'action').endswith(
-        f'/admin/datasets/{key}/remove')
+def test_the_remove_dialog_removes_the_whole_dataset(page):
+    """One dataset, one Remove: the dialog posts to remove-all."""
+    assert page.get_attribute('#removeForm', 'action').endswith('/admin/datasets/remove-all')
 
 
 def test_remove_is_one_click_confirm(page):
@@ -259,14 +260,9 @@ def test_restore_confirm_fires_and_dismissing_blocks_the_post(page):
     page.on('request', lambda r: submitted.append(r.url)
             if '/restore' in r.url and r.method == 'POST' else None)
 
-    key = page.eval_on_selector(
-        '.js-restore-form', "el => el.closest('.modal-body').id.replace('restore-', '')")
-    _open_restore_panel(page, key)
-
-    form = page.locator(f'#restore-{key} .js-restore-form').first
-    label = form.get_attribute('data-label')
+    _open_restore_panel(page)
+    form = page.locator('#restorePointsList .js-restore-point-form').first
     when = form.get_attribute('data-when')
-    file_name = form.get_attribute('data-file')
 
     form.locator('button[type="submit"]').click()
     page.wait_for_timeout(500)
@@ -274,7 +270,7 @@ def test_restore_confirm_fires_and_dismissing_blocks_the_post(page):
 
     assert seen, 'no confirm dialog appeared — the submit handler never ran'
     message = seen[0]
-    assert label in message and when in message and file_name in message, (
+    assert when in message and 'whole dataset' in message, (
         f'the prompt must name what is being restored; got: {message!r}')
     assert not submitted, 'dismissing the confirm must cancel the POST'
 
