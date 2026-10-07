@@ -383,7 +383,7 @@ def test_each_crop_has_its_own_card_and_no_shared_track(admin_client):
     # card (import, restore, Retrain now). The legacy shared track stays gone.
     html = admin_client.get('/admin/datasets').get_data(as_text=True)
     for key in ('rice', 'mango', 'eggplant'):
-        assert 'data-ds-card="%s"' % key in html
+        assert 'data-ds-row="%s"' % key in html and 'data-ov-row="%s"' % key in html
     assert '/admin/ml/run/train_crops' not in html
     assert 'data-readiness-track="crops"' not in html
     assert 'Remove crop models (Mango &amp; Eggplant)' not in html

@@ -1,0 +1,275 @@
+{# Dataset Management overview: ONE pipeline across every dataset, the results
+   of the last import, and a compact list of the datasets with their tools.
+   Context: ov = dataset_overview.build(), pipeline_busy, snapshots, and
+   ov_part = 'pipeline' | 'results' | 'all' (which half to render; the page
+   puts the live console between the two halves).
+   Repainted by admin_datasets.js while a pipeline runs (the pipeline-status
+   endpoint returns this same template), so the first paint and every repaint
+   come from one copy of the markup. #}
+{% set step_style = {
+     'done':    ('success',   'bi-check-lg'),
+     'running': ('info',      'bi-arrow-repeat'),
+     'warning': ('warning',   'bi-exclamation-lg'),
+     'failed':  ('danger',    'bi-x-lg'),
+     'skipped': ('secondary', 'bi-dash-lg'),
+     'pending': ('secondary', 'bi-circle')
+   } %}
+{% set sys_badge = {
+     'succeeded':    ('success',   'ds-ov-live',       'Live'),
+     'running':      ('info',      'ds-ov-running',    'Running'),
+     'waiting':      ('secondary', 'ds-ov-waiting',    'Waiting'),
+     'blocked':      ('danger',    'ds-ov-blocked',    'Blocked'),
+     'failed':       ('danger',    'ds-ov-failed',     'Failed'),
+     'not_produced': ('warning',   'ds-ov-notmade',    'Not made'),
+     'none':         ('secondary', 'ds-ov-none',       'Not run yet')
+   } %}
+{% set ov_part = ov_part|default('all') %}
+{% if ov_part in ('all', 'pipeline') %}
+<div id="dsOverviewPipeline" data-running="{{ 1 if ov.running else 0 }}">
+  {# ── The pipeline: one strip for the whole import ───────────────────────── #}
+  <div class="card border-0 shadow-sm mb-4" id="dsPipelineCard">
+    <div class="card-body p-4">
+      <div class="d-flex flex-wrap align-items-baseline gap-2 mb-3">
+        <h5 class="fw-bold mb-0"><i class="bi bi-diagram-3 text-success me-2"></i><span data-i18n="ds-ov-pipe-title">Pipeline</span></h5>
+        <span class="small text-muted">
+          {% if ov.running %}<span class="text-info fw-semibold" data-i18n="ds-ov-pipe-running">Running now — this updates by itself.</span>
+          {% elif ov.batch %}<span data-i18n="ds-ov-pipe-last">Last import</span> {{ ov.batch.at_label }}{% if ov.batch.by %} · {{ ov.batch.by }}{% endif %}
+          {% else %}<span data-i18n="ds-ov-pipe-none">Everything below runs automatically after you import.</span>{% endif %}
+        </span>
+      </div>
+      <ol class="ds-ov-steps list-unstyled mb-0">
+        {% for st in ov.steps %}
+        {% set sty = step_style.get(st.state, ('secondary', 'bi-circle')) %}
+        <li class="ds-ov-step is-{{ st.state }}" data-ov-step="{{ st.key }}">
+          <span class="ds-ov-dot bg-{{ sty[0] }}{% if st.state in ('pending', 'skipped') %}-subtle text-{{ sty[0] }}{% else %} text-white{% endif %}">
+            <i class="bi {{ sty[1] }}{% if st.state == 'running' %} ds-ov-spin{% endif %}"></i>
+          </span>
+          <div class="ds-ov-step-label" data-i18n="ds-ov-step-{{ st.key }}">{{ st.label }}</div>
+          <div class="ds-ov-step-detail">{{ st.detail }}</div>
+        </li>
+        {% endfor %}
+      </ol>
+    </div>
+  </div>
+
+</div>
+{% endif %}
+{% if ov_part in ('all', 'results') %}
+<div id="dsOverviewResults">
+  {# ── Results: what was cleaned and removed, how accurate the models are ─── #}
+  <div class="card border-0 shadow-sm mb-4" id="dsResultsCard">
+    <div class="card-header bg-white py-3">
+      <h5 class="mb-0 fw-bold"><i class="bi bi-clipboard-check text-success me-2"></i><span data-i18n="ds-ov-res-title">Results</span></h5>
+      <div class="small text-muted" data-i18n="ds-ov-res-sub">What each dataset's last import cleaned and removed, and how accurate its model is now.</div>
+    </div>
+    <div class="table-responsive">
+      <table class="table align-middle mb-0 small ds-ov-table">
+        <thead class="table-light">
+          <tr>
+            <th class="ps-3" data-i18n="ds-ov-col-dataset">Dataset</th>
+            <th class="text-end" data-i18n="ds-ov-col-kept">Rows kept</th>
+            <th class="text-end" data-i18n="ds-ov-col-cleaned">Cleaned</th>
+            <th class="text-end" data-i18n="ds-ov-col-removed">Removed</th>
+            <th data-i18n="ds-ov-col-accuracy">Model accuracy</th>
+            <th data-i18n="ds-ov-col-forecast">Forecast</th>
+            <th class="pe-3"></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in ov.rows %}
+          {% set removed = (r.rejected or 0) + (r.duplicates or 0) %}
+          <tr data-ov-row="{{ r.key }}" class="ds-ov-main{{ ' ds-ov-old' if ov.batch and not r.in_batch }}">
+            <td class="ps-3 ds-ov-name">
+              <div class="d-flex align-items-center gap-2">
+                <i class="bi {{ r.icon }} fs-5 {{ 'text-purple' if r.accent == 'purple' else 'text-' ~ r.accent }}"></i>
+                <div>
+                  <div class="fw-semibold">{{ r.label.replace(' Training Dataset', '').replace(' Dataset', '') }}</div>
+                  <div class="text-muted">
+                    {% if r.in_batch and r.filename %}{{ r.filename }}
+                    {% elif r.imported_at %}<span data-i18n="ds-ov-imported">imported</span> {{ r.imported_at }}
+                    {% else %}<span data-i18n="ds-ov-not-imported">not imported here yet</span>{% endif %}
+                  </div>
+                </div>
+              </div>
+            </td>
+            {% if r.kept is not none %}
+            <td class="text-end" data-label="Rows kept"><strong>{{ '{:,}'.format(r.kept) }}</strong>{% if r.uploaded and r.uploaded != r.kept %}<div class="text-muted">of {{ '{:,}'.format(r.uploaded) }}</div>{% endif %}</td>
+            <td class="text-end" data-label="Cleaned">{{ '{:,}'.format(r.cleaned or 0) }}</td>
+            <td class="text-end {{ 'text-danger fw-semibold' if removed }}" data-label="Removed">{{ '{:,}'.format(removed) }}</td>
+            {% else %}
+            <td class="text-end text-muted" data-label="Rows kept">—</td><td class="text-end text-muted" data-label="Cleaned">—</td><td class="text-end text-muted" data-label="Removed">—</td>
+            {% endif %}
+            <td data-label="Model accuracy">
+              {% if not r.is_crop %}<span class="text-muted" data-i18n="ds-ov-no-model">No model (analytics only)</span>
+              {% elif r.model_state in ('running', 'waiting') %}
+                {% set b = sys_badge[r.model_state] %}
+                <span class="badge bg-{{ b[0] }}-subtle text-{{ b[0] }} border border-{{ b[0] }}"><span data-i18n="{{ b[1] }}">{{ b[2] }}</span></span>
+              {% else %}
+                {% if r.accuracy.pest is defined %}<div><span data-i18n="ds-ov-pest">Pest</span> <strong>{{ '%.0f'|format(r.accuracy.pest * 100) }}%</strong>{% if r.accuracy.severity is defined %} · <span data-i18n="ds-ov-severity">Severity</span> <strong>{{ '%.0f'|format(r.accuracy.severity * 100) }}%</strong>{% endif %}</div>{% else %}<span class="text-muted">—</span>{% endif %}
+                {% if r.model_state in ('blocked', 'failed') %}
+                {% set b = sys_badge[r.model_state] %}
+                <span class="badge bg-{{ b[0] }}-subtle text-{{ b[0] }} border border-{{ b[0] }}"><span data-i18n="{{ b[1] }}">{{ b[2] }}</span></span>
+                {% endif %}
+              {% endif %}
+            </td>
+            <td data-label="Forecast">
+              {% if not r.is_crop %}<span class="text-muted">—</span>
+              {% else %}
+                {% set b = sys_badge.get(r.forecast_state, sys_badge['none']) %}
+                <span class="badge bg-{{ b[0] }}-subtle text-{{ b[0] }} border border-{{ b[0] }}"><span data-i18n="{{ b[1] }}">{{ b[2] }}</span></span>
+                {% if r.forecast_state == 'succeeded' and r.forecast_mae is not none %}
+                <div class="text-muted"><span data-i18n="ds-ov-off-by">off by</span> ~{{ '%.1f'|format(r.forecast_mae) }}<span data-i18n="ds-ov-per-month">/month</span></div>
+                {% endif %}
+              {% endif %}
+            </td>
+            <td class="pe-3 text-end ds-ov-more-cell">
+              <button type="button" class="btn btn-link btn-sm p-0 text-nowrap ds-ov-more" data-bs-toggle="collapse"
+                      data-bs-target="#ovd-{{ r.key }}" aria-expanded="{{ 'true' if (r.line or r.model_state in ('blocked', 'failed') or r.forecast_state in ('failed', 'not_produced') or r.import_failed or r.rejected) else 'false' }}">
+                <span data-i18n="ds-ov-details">Details</span> <i class="bi bi-chevron-down"></i>
+              </button>
+            </td>
+          </tr>
+          {% set needs_look = r.line or r.model_state in ('blocked', 'failed') or r.forecast_state in ('failed', 'not_produced') or r.import_failed or r.rejected %}
+          <tr class="ds-ov-detail-row">
+            <td colspan="7" class="p-0 border-0">
+              <div class="collapse{{ ' show' if needs_look }}" id="ovd-{{ r.key }}">
+                <div class="ds-ov-detail px-3 py-3">
+                  <div class="row g-3">
+                    <div class="col-md-6">
+                      <div class="ds-ov-h" data-i18n="ds-ov-h-cleaned">What was cleaned</div>
+                      {% if r.cleaning %}
+                      <ul class="mb-0 ps-3">
+                        {% for c in r.cleaning %}<li><strong>{{ '{:,}'.format(c.cells) }}</strong> <span data-i18n="ds-ov-clean-{{ c.kind }}">{{ c.text }}</span> <span class="text-muted">— {{ c.columns }}</span></li>{% endfor %}
+                      </ul>
+                      {% elif r.kept is none %}<div class="text-muted" data-i18n="ds-ov-no-import">Shown after this dataset's first import here.</div>
+                      {% elif r.cleaned %}<div>{{ '{:,}'.format(r.cleaned) }} <span data-i18n="ds-ov-rows-cleaned">rows cleaned (this import did not record the details).</span></div>
+                      {% else %}<div class="text-muted" data-i18n="ds-ov-nothing-cleaned">Nothing needed cleaning.</div>{% endif %}
+                      {% if r.derived %}
+                      <div class="ds-ov-h mt-3" data-i18n="ds-ov-h-features">Feature engineering</div>
+                      <div><span data-i18n="ds-ov-derived">Re-derived:</span> {{ r.derived|join(', ') }}</div>
+                      {% endif %}
+                    </div>
+                    <div class="col-md-6">
+                      <div class="ds-ov-h" data-i18n="ds-ov-h-removed">What was removed</div>
+                      {% if r.kept is none %}<div class="text-muted">—</div>
+                      {% else %}
+                      <div>{{ '{:,}'.format(r.duplicates or 0) }} <span data-i18n="ds-ov-dupes">exact duplicate rows</span> · {{ '{:,}'.format(r.rejected or 0) }} <span data-i18n="ds-ov-rejected">rows that failed the checks</span></div>
+                      {% if r.reasons %}
+                      <div class="mt-1" data-ds-reject-why="{{ r.key }}">
+                        <div data-i18n="ds-rejected-why">Why rows were rejected</div>
+                        <ul class="mb-0 ps-3">
+                          {% for x in r.reasons %}<li><strong>{{ x.count }}</strong> {{ x.reason }}{% if x.example_row %} <span class="text-muted">· e.g. row {{ x.example_row }}</span>{% endif %}</li>{% endfor %}
+                        </ul>
+                        {% if r.reasons_total > r.reasons|length %}
+                        <div class="text-muted">Showing the {{ r.reasons|length }} most common of {{ r.reasons_total }} reasons — the downloadable report has every row.</div>
+                        {% endif %}
+                      </div>
+                      {% endif %}
+                      {% if r.rejected_file %}
+                      <a class="btn btn-outline-danger btn-sm mt-2" href="{{ url_for('admin.dataset_rejected', key=r.key, filename=r.rejected_file) }}">
+                        <i class="bi bi-download me-1"></i><span data-i18n="ds-rejected-dl">Download rejected rows</span> ({{ r.rejected }})</a>
+                      {% endif %}
+                      {% endif %}
+                      {% if r.is_crop %}
+                      <div class="ds-ov-h mt-3" data-i18n="ds-ov-h-model">Model &amp; forecast</div>
+                      {% if r.line %}
+                      <div class="{{ 'text-danger' if r.line.kind == 'blocked' else '' }}" data-ov-line="{{ r.key }}">{{ r.line.text }}</div>
+                      {% if r.line.more %}<ul class="mb-1 ps-3 text-danger">{% for x in r.line.more %}<li>{{ x }}</li>{% endfor %}</ul>{% endif %}
+                      {% if r.line.note %}<div class="text-muted">{{ r.line.note }}</div>{% endif %}
+                      {% else %}
+                      <div>{{ r.model_text }}</div>
+                      {% endif %}
+                      {% if r.model_why and not r.line %}<ul class="mb-1 ps-3 text-danger" data-ov-why="{{ r.key }}-classifier">{% for x in r.model_why %}<li>{{ x }}</li>{% endfor %}</ul>{% endif %}
+                      <div>{{ r.forecast_text }}</div>
+                      {% if r.forecast_why %}<ul class="mb-1 ps-3 text-muted" data-ov-why="{{ r.key }}-forecast">{% for x in r.forecast_why %}<li>{{ x }}</li>{% endfor %}</ul>{% endif %}
+                      <div class="mt-1">
+                        {% if r.eda_link %}<a href="{{ r.eda_link }}"><i class="bi bi-clipboard-data me-1"></i><span data-i18n="ds-ov-eda-link">View EDA</span></a> · {% endif %}
+                        <a href="#classScoresCard"><span data-i18n="ds-ov-scores-link">Scores per pest</span></a> ·
+                        <a href="#forecasts"><span data-i18n="ds-ov-forecast-link">Forecast details</span></a>
+                      </div>
+                      {% endif %}
+                      {% if r.import_failed %}
+                      <div class="alert alert-warning py-2 px-3 mt-3 mb-0">
+                        <strong data-i18n="ds-import-attempt-failed">Last import attempt failed</strong>
+                        <div class="mt-1">{{ r.import_error }}</div>
+                      </div>
+                      {% endif %}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  {# ── The datasets themselves, with their tools ──────────────────────────── #}
+  <div class="card border-0 shadow-sm mb-4" id="dsListCard">
+    <div class="card-header bg-white py-3">
+      <h5 class="mb-0 fw-bold"><i class="bi bi-database text-success me-2"></i><span data-i18n="ds-ov-list-title">Datasets</span></h5>
+    </div>
+    {# No .table-responsive here: its overflow would clip the Actions menu. #}
+    <div>
+      <table class="table align-middle mb-0 small">
+        <tbody>
+          {% for r in ov.rows %}
+          <tr data-ds-row="{{ r.key }}">
+            <td class="ps-3 fw-semibold">
+              <i class="bi {{ r.icon }} me-1 {{ 'text-purple' if r.accent == 'purple' else 'text-' ~ r.accent }}"></i>{{ r.label }}
+              {% if r.description %}<div class="text-muted fw-normal d-none d-md-block">{{ r.description }}</div>{% endif %}
+            </td>
+            <td class="text-nowrap">
+              {% if r.exists %}{{ '{:,}'.format(r.records) }} <span data-i18n="ds-records">records</span>
+              {% else %}<span class="badge bg-danger-subtle text-danger border border-danger">{{ 'Removed' if r.status == 'Removed' else 'file missing' }}</span>{% endif %}
+            </td>
+            <td class="text-muted text-nowrap d-none d-md-table-cell">{% if r.exists %}<span data-i18n="ds-updated">Updated</span> {{ r.modified }}{% endif %}</td>
+            <td class="pe-3 text-end">
+              <div class="d-inline-flex align-items-center gap-2">
+              {# Imports and restores retrain on their own; editing rows does
+                 not (each save would start a run), so a changed crop dataset
+                 gets one button that runs the same automated pipeline. #}
+              {% if r.is_crop and r.status == 'Ready to Retrain' %}
+              <form method="POST" action="{{ url_for('admin.dataset_retrain', key=r.key) }}" class="ds-retrain-form m-0">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="btn btn-warning btn-sm fw-semibold text-nowrap" data-ds-retrain="{{ r.key }}"
+                        title="This dataset changed since its model was trained." {% if pipeline_busy %}disabled{% endif %}>
+                  <i class="bi bi-cpu me-1"></i><span data-i18n="ds-retrain-btn">Retrain now</span>
+                </button>
+              </form>
+              {% endif %}
+              <div class="dropdown">
+                <button class="btn btn-outline-secondary btn-sm dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+                  <span data-i18n="ds-ov-actions">Actions</span>
+                </button>
+                <ul class="dropdown-menu dropdown-menu-end small">
+                  {% if r.exists %}
+                  <li><a class="dropdown-item" href="{{ url_for('admin.dataset_view', key=r.key) }}"><i class="bi bi-table me-2"></i><span data-i18n="ds-btn-view">View / Edit Records</span></a></li>
+                  <li><a class="dropdown-item" href="{{ url_for('admin.dataset_export', key=r.key) }}"><i class="bi bi-download me-2"></i><span data-i18n="ds-btn-export">Export CSV</span></a></li>
+                  {% endif %}
+                  <li><button type="button" class="dropdown-item" data-bs-toggle="modal" data-bs-target="#restoreModal-{{ r.key }}"><i class="bi bi-clock-history me-2"></i><span data-i18n="ds-restore-title">Restore from backup</span>…</button></li>
+                  <li><a class="dropdown-item" href="{{ url_for('admin.dataset_intelligence_page') }}?dataset={{ r.key }}"><i class="bi bi-clipboard2-data me-2"></i><span data-i18n="ds-view-intel">Dataset Intelligence</span></a></li>
+                  {% if r.exists %}
+                  <li><hr class="dropdown-divider"></li>
+                  <li><button type="button" class="dropdown-item text-danger ds-remove-btn"
+                              data-key="{{ r.key }}" data-label="{{ r.label }}" data-records="{{ r.records }}"
+                              data-snapshots="{{ snapshots[r.key].count if snapshots and snapshots.get(r.key) else 0 }}">
+                        <i class="bi bi-trash3 me-2"></i><span data-i18n="ds-btn-remove">Remove Dataset</span></button></li>
+                  {% endif %}
+                </ul>
+              </div>
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="card-footer bg-white small text-muted py-2">
+      <i class="bi bi-info-circle me-1"></i><span data-i18n="ds-ov-list-note">Edited records? Use “Retrain now” on that crop — importing or restoring retrains on its own.</span>
+    </div>
+  </div>
+</div>
+{% endif %}

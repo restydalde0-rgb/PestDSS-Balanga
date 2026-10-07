@@ -146,17 +146,21 @@ def page(live_server, csv_guard, ui_admin):
 
 
 def _open_restore_panel(page, key):
-    """Expand a card's "Restore from backup" panel.
-
-    The snapshot list ships collapsed (Bootstrap collapse, id restore-<key>),
-    so a test that clicks straight at a snapshot row is clicking something the
-    administrator cannot see yet. Opening it first is part of the real flow.
-    """
+    """Open a dataset's "Restore from backup" dialog the way an administrator
+    does: its Actions menu, then the menu item. The snapshot list lives in the
+    dialog body (id restore-<key>)."""
     panel = page.locator(f'#restore-{key}')
     if not panel.is_visible():
-        page.locator(f'[data-bs-target="#restore-{key}"]').first.click()
+        page.locator(f'[data-ds-row="{key}"] .dropdown-toggle').click()
+        page.locator(f'[data-bs-target="#restoreModal-{key}"]').click()
         panel.wait_for(state='visible', timeout=5000)
     return panel
+
+
+def _open_remove(page):
+    """The first dataset's Remove item sits in its Actions menu."""
+    page.locator('#dsListCard .dropdown-toggle').first.click()
+    page.locator('.ds-remove-btn').first.click()
 
 
 def test_page_has_the_hooks_these_tests_depend_on(page):
@@ -177,7 +181,7 @@ def test_remove_button_opens_the_modal(page):
     modal = page.locator('#removeModal')
     assert not modal.is_visible(), 'modal should start hidden'
 
-    page.locator('.ds-remove-btn').first.click()
+    _open_remove(page)
     modal.wait_for(state='visible', timeout=5000)
     assert modal.is_visible()
 
@@ -200,7 +204,7 @@ def test_remove_is_one_click_confirm(page):
 
     Never clicks the button -- this asserts the dialog, it removes nothing.
     """
-    page.locator('.ds-remove-btn').first.click()
+    _open_remove(page)
     page.locator('#removeModal').wait_for(state='visible', timeout=5000)
     submit = page.locator('#removeSubmit')
     assert page.locator('#removeConfirm').count() == 0
@@ -248,7 +252,7 @@ def test_restore_confirm_fires_and_dismissing_blocks_the_post(page):
             if '/restore' in r.url and r.method == 'POST' else None)
 
     key = page.eval_on_selector(
-        '.js-restore-form', "el => el.closest('.collapse').id.replace('restore-', '')")
+        '.js-restore-form', "el => el.closest('.modal-body').id.replace('restore-', '')")
     _open_restore_panel(page, key)
 
     form = page.locator(f'#restore-{key} .js-restore-form').first
@@ -274,12 +278,9 @@ def test_import_and_remove_are_both_wired(page):
     shared callback. Asserting both in one test states the invariant: every
     cards-page handler is registered, regardless of where it appears in the file.
     """
-    page.locator('#importAllBtn').click()
-    page.locator('#importModal').wait_for(state='visible', timeout=5000)
-    page.locator('#importModal .btn-close').click()
-    page.locator('#importModal').wait_for(state='hidden', timeout=5000)
+    page.locator('#importFiles').wait_for(state='visible', timeout=5000)
 
-    page.locator('.ds-remove-btn').first.click()
+    _open_remove(page)
     page.locator('#removeModal').wait_for(state='visible', timeout=5000)
     page.locator('#removeModal .btn-close').click()
     page.locator('#removeModal').wait_for(state='hidden', timeout=5000)

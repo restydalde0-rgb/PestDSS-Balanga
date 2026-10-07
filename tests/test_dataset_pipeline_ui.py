@@ -349,14 +349,15 @@ def test_a_blocked_card_states_the_refusal_exactly_once(admin_client, box):
     different colours. One card, one statement of it."""
     ds.note_training_blocked('mango', blocked_reason('mango')['reason'])
     html = admin_client.get('/admin/datasets').get_data(as_text=True)
-    start = html.index('data-ds-card="mango"')
-    end = html.index('data-ds-card=', start + 1)
-    card = html[start:end]
-    assert card.count('Training was not started') == 1, (
-        'the refusal is stated %d times on the card'
-        % card.count('Training was not started'))
-    assert pipeline_view.BLOCKED_NOTE in card
-    assert 'data-training-blocked' not in card
+    # One page, one statement of it: the overview's details for Mango.
+    assert html.count('Training was not started') == 1, (
+        'the refusal is stated %d times on the page'
+        % html.count('Training was not started'))
+    assert 'data-ov-line="mango"' in html
+    assert pipeline_view.BLOCKED_NOTE in html
+    assert 'data-training-blocked' not in html
+    row = html[html.index('data-ov-row="mango"'):html.index('id="ovd-mango"')]
+    assert 'ds-ov-blocked' in row
 
 
 def test_a_candidate_line_counts_its_readiness_notes(box):
@@ -470,7 +471,10 @@ def test_the_endpoint_returns_views_and_rendered_fragments(admin_client, box):
     r = admin_client.get('/admin/datasets/pipeline-status')
     assert r.status_code == 200
     body = r.get_json()
-    assert set(body) == {'running', 'crops'}
+    assert set(body) == {'running', 'crops', 'overview'}
+    # The overview halves the page repaints while a run is in flight.
+    assert 'id="dsOverviewPipeline"' in body['overview']['pipeline']
+    assert 'id="dsOverviewResults"' in body['overview']['results']
     assert set(body['crops']) == {'rice', 'mango', 'eggplant'}
     html = body['crops']['mango']['html']
     assert 'data-pipe-line="mango"' in html['line']
@@ -502,10 +506,9 @@ def test_the_endpoint_fragment_matches_the_first_paint(admin_client, box):
     card that has not changed."""
     candidate(box, warnings=['a', 'b'])
     page = admin_client.get('/admin/datasets').get_data(as_text=True)
-    frag = admin_client.get('/admin/datasets/pipeline-status').get_json()[
-        'crops']['mango']['html']
-    assert frag['line'] in page
-    assert frag['links'] in page
+    ov = admin_client.get('/admin/datasets/pipeline-status').get_json()['overview']
+    # The pipeline half carries no per-request token, so it must match exactly.
+    assert ov['pipeline'].strip() in page
 
 
 # ═══════════════════════════════════════ 5. the page
@@ -513,14 +516,16 @@ def test_the_endpoint_fragment_matches_the_first_paint(admin_client, box):
 def test_the_page_renders_the_three_pieces(admin_client, box):
     candidate(box, warnings=['a', 'b'])
     html = admin_client.get('/admin/datasets').get_data(as_text=True)
-    assert 'data-pipe-kind="candidate"' in html
-    assert '2 readiness notes' in html
-    assert 'data-pipe-extra="readiness"' in html
-    assert 'data-pipe-extra="eda"' in html
-    # The review link now opens the version history on this same page:
-    # approval was removed, and a candidate is restored from there.
-    assert 'View EDA snapshot' in html and 'Open version history' in html
-    assert 'Readiness Check' in html and 'EDA Snapshot' in html
+    res = html[html.index('id="dsOverviewResults"'):]
+    row = res[res.index('data-ov-row="mango"'):res.index('id="ovd-eggplant"')]
+    # A trained version that is not live is said in its details, which open
+    # on their own, with the EDA snapshot one click away.
+    assert 'data-ov-line="mango"' in row and 'was trained but is not live' in row
+    assert 'collapse show" id="ovd-mango"' in row
+    assert '/admin/ml/version/' in row and 'View EDA' in row
+    steps = html[html.index('id="dsOverviewPipeline"'):html.index('id="dsOverviewResults"')]
+    for key in ('import', 'validation', 'cleaning', 'features', 'eda', 'models', 'forecast'):
+        assert 'data-ov-step="%s"' % key in steps
 
 
 def test_an_idle_page_does_not_poll(admin_client, box):
@@ -555,8 +560,11 @@ def test_the_stepper_keeps_one_state_map():
     than keep a second copy that could drift."""
     page = io.open(os.path.join(REPO_ROOT, 'templates', 'admin_datasets.html'),
                    encoding='utf-8').read()
-    assert 'set stage_style' not in page
-    assert 'import stage_style' in page
+    ov = io.open(os.path.join(REPO_ROOT, 'templates', '_ds_overview.html'),
+                 encoding='utf-8').read()
+    # The overview keeps its one state map; the page keeps none of its own.
+    assert 'set stage_style' not in page and 'set step_style' not in page
+    assert ov.count('set step_style') == 1
 
 
 # ═══════════════════════════════════════ 6. the JavaScript

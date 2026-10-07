@@ -190,6 +190,48 @@ def _canonical_flag(value):
 
 # ── Validation + cleaning ────────────────────────────────────────────────────
 
+#: What each kind of cleaning change is called on the page.
+CORRECTION_KINDS = ('spaces', 'labels', 'months', 'numbers')
+_LABEL_COLS = ('Pest', 'Growth_Stage', 'Crop', 'is_real')
+
+
+def _corrections(original, work, kept, numeric, is_weather):
+    """WHAT cleaning changed, by kind, among the rows that were kept.
+
+    [{'kind', 'cells', 'columns': {column: cells}}] in CORRECTION_KINDS order,
+    kinds with no change left out. A display summary only: the counts compare
+    each cell before and after cleaning, as text, the same comparison that
+    decides `rows_corrected`.
+      spaces  -- only leading/trailing spaces were removed
+      labels  -- a Pest / Growth stage / Crop / is_real value was put in its
+                 standard spelling or case
+      months  -- a month name was turned into its number
+      numbers -- a number was written in the standard form (e.g. 25 -> 25.0)
+    """
+    out = {k: {} for k in CORRECTION_KINDS}
+    for c in original.columns:
+        if c not in work.columns:
+            continue
+        before = original[c].astype(str)[kept]
+        after = work[c].astype(str)[kept]
+        changed = before != after
+        if not changed.any():
+            continue
+        b, a = before[changed], after[changed]
+        if c in numeric:
+            kind_of = ['months' if (c == 'Month' and not is_weather
+                                    and not str(x).strip().replace('.', '', 1).isdigit())
+                       else 'numbers' for x in b]
+        else:
+            kind_of = ['spaces' if str(x).strip() == y else
+                       ('labels' if c in _LABEL_COLS else 'spaces')
+                       for x, y in zip(b, a)]
+        for k in kind_of:
+            out[k][c] = out[k].get(c, 0) + 1
+    return [{'kind': k, 'cells': sum(out[k].values()), 'columns': out[k]}
+            for k in CORRECTION_KINDS if out[k]]
+
+
 def clean_and_validate(key, df):
     """Clean an already schema-checked DataFrame and split it into rows that
     pass validation and rows that must be rejected.
@@ -357,6 +399,8 @@ def clean_and_validate(key, df):
         'uploaded_rows':      n_uploaded,
         'valid_rows':         n_before_dedup,
         'rows_corrected':     rows_corrected,
+        'corrections':        _corrections(original, work, ~bad_mask.values,
+                                           numeric, is_weather),
         'duplicates_removed': duplicates_removed,
         'rows_rejected':      int(bad_mask.sum()),
         'final_row_count':    len(clean),

@@ -159,8 +159,10 @@ def test_the_dataset_page_carries_the_moved_sections(admin_client):
                    'id="restoreVersionModal"', 'id="deleteVersionModal"',
                    'id="ml-init-data"', 'id="ml-algo-data"', 'js/admin_ml.js'):
         assert marker in html, marker
-    # The console sits above the dataset cards: an import redirects back here.
-    assert html.index('id="runConsole"') < html.index('data-ds-card=')
+    # The console sits right under the pipeline strip, above the results: an
+    # import redirects back here.
+    assert (html.index('id="dsOverviewPipeline"') < html.index('id="runConsole"')
+            < html.index('id="dsOverviewResults"'))
 
 
 def test_the_removed_sections_are_gone(admin_client):

@@ -80,21 +80,8 @@
   </div>
 </div>
 
-<!-- Last result banner (server-rendered for page loads after a finished run) -->
-<div id="lastResultSlot">
-  {% if job.last_result and not job.running %}
-  <div class="alert {{ 'alert-success' if job.last_result.status == 'Success' else 'alert-danger' }} d-flex flex-wrap align-items-center gap-2 fade-rise-2">
-    <i class="bi {{ 'bi-check-circle-fill' if job.last_result.status == 'Success' else 'bi-x-circle-fill' }}"></i>
-    <div>
-      <strong>{{ job.last_result.label }}</strong> — {{ job.last_result.status }}
-      ({{ job.last_result.finished_at }}){% if job.last_result.detail %} · {{ job.last_result.detail }}{% endif %}
-    </div>
-    {% if job.last_result.status == 'Success' %}
-    <button type="button" class="btn btn-outline-success btn-sm ms-auto" id="viewLastRunBtn"
-            data-task="{{ job.last_result.task }}">
-      <i class="bi bi-eye me-1"></i><span data-i18n="ml-view-last">View Results</span>
-    </button>
-    {% endif %}
-  </div>
-  {% endif %}
-</div>
+<!-- Last result banner: filled by admin_ml.js when a run finishes on this
+     page. Not server-rendered any more: after a page load the Results card of
+     the overview (_ds_overview.html) says how every crop's last run ended,
+     where one banner could only name the last crop of a several-crop import. -->
+<div id="lastResultSlot"></div>

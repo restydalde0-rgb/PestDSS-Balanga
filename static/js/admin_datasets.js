@@ -20,21 +20,6 @@
 
 // ---- Dataset cards page (admin_datasets.html) ------------------------------
 function wireDatasetCards() {
-  // ---- Import Datasets (one step for every dataset) ----
-  // The button opens the modal with a clean file picker; picking files checks
-  // them straight away (wireImportAll).
-  const importBtn = document.getElementById('importAllBtn');
-  if (importBtn) {
-    importBtn.addEventListener('click', () => {
-      const input = document.getElementById('importFiles');
-      if (input) input.value = '';     // a stale selection must never re-submit
-      clearImportPreview();
-      const submit = document.getElementById('importSubmit');
-      if (submit) submit.disabled = true;
-      new bootstrap.Modal(document.getElementById('importModal')).show();
-    });
-  }
-
   // ---- Restore from backup (dataset cards page) ----
   // "Show all" reveals the snapshots past the first ten. Purely a display
   // toggle: every row is already rendered server-side, so nothing is fetched.
@@ -59,8 +44,12 @@ function wireDatasetCards() {
     const submitBtn = document.getElementById('removeSubmit');
     removeForm.addEventListener('submit', () => { submitBtn.disabled = true; });
 
-    document.querySelectorAll('.ds-remove-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
+    // Delegated: the dataset list is repainted while a pipeline runs, and a
+    // listener bound to the old button would be lost with it.
+    document.addEventListener('click', (ev) => {
+      const btn = ev.target.closest('.ds-remove-btn');
+      if (!btn) return;
+      {
         const { key, label, records, snapshots } = btn.dataset;
         removeForm.action = '/admin/datasets/' + key + '/remove';
         document.getElementById('removeLabel').textContent = label;
@@ -73,7 +62,7 @@ function wireDatasetCards() {
             : 'It has no backups yet, so the snapshot taken now will be its first.');
         submitBtn.disabled = false;
         new bootstrap.Modal(removeModalEl).show();
-      });
+      }
     });
   }
 
@@ -630,8 +619,28 @@ function wirePipelineStatus() {
   if (root.dataset.running !== '1') return;   // idle: stay silent
 
   const url = root.dataset.statusUrl;
-  const INTERVAL_MS = 5000;
+  const INTERVAL_MS = 4000;
   let timer = null;
+
+  // The overview (pipeline strip, results, dataset list) is swapped whole,
+  // from the server's own render of _ds_overview.html. Open "Details" panels
+  // stay open across a repaint.
+  function swapOverview(ov) {
+    if (!ov) return;
+    const open = Array.from(document.querySelectorAll('#dsOverviewResults .collapse.show'))
+      .map((el) => el.id);
+    [['dsOverviewPipeline', ov.pipeline], ['dsOverviewResults', ov.results]].forEach(([id, html]) => {
+      const el = document.getElementById(id);
+      if (el && html) el.outerHTML = html;
+    });
+    open.forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.classList.add('show');
+    });
+    if (typeof applyLanguage === 'function') {
+      try { applyLanguage(localStorage.getItem('pestdss-lang') || 'en'); } catch (e) { /* keep English */ }
+    }
+  }
 
   function swap(key, html) {
     const line = document.querySelector(`[data-pipe-line="${key}"]`);
@@ -678,6 +687,7 @@ function wirePipelineStatus() {
     Object.entries(payload.crops || {}).forEach(([key, view]) => {
       if (view && view.html) swap(key, view.html);
     });
+    swapOverview(payload.overview);
     timer = setTimeout(poll, INTERVAL_MS);
   }
 

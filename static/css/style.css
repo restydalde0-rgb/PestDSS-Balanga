@@ -1554,3 +1554,50 @@ a.ds-next:hover { filter: brightness(0.97); }
   .navbar-brand { font-size: 1.1rem; }
   .navbar-expand-xxl .navbar-nav .nav-link { padding-left: .26rem; padding-right: .26rem; font-size: .82rem; }
 }
+
+/* ── Dataset Management: one import, one pipeline (templates/_ds_overview.html) ── */
+.ds-ia-text { flex: 1 1 260px; min-width: 0; }
+.ds-ia-pick { flex: 1 1 280px; min-width: 0; }
+.ds-ov-steps { display: flex; gap: 0; }
+.ds-ov-step { flex: 1 1 0; position: relative; text-align: center; padding: 0 .35rem; min-width: 0; }
+.ds-ov-step::before { content: ""; position: absolute; top: 18px; left: calc(-50% + 22px); right: calc(50% + 22px);
+  height: 2px; background: var(--bs-border-color, #dee2e6); }
+.ds-ov-step:first-child::before { display: none; }
+.ds-ov-step.is-done::before, .ds-ov-step.is-warning::before, .ds-ov-step.is-running::before { background: var(--bs-success, #198754); }
+.ds-ov-dot { width: 36px; height: 36px; border-radius: 50%; display: inline-flex; align-items: center;
+  justify-content: center; font-size: 1.05rem; position: relative; z-index: 1; }
+.ds-ov-step-label { font-weight: 600; font-size: .85rem; margin-top: .4rem; }
+.ds-ov-step-detail { font-size: .75rem; color: var(--bs-secondary-color, #6c757d); line-height: 1.25; margin-top: .15rem; }
+.ds-ov-spin { display: inline-block; animation: ds-ov-spin 1.2s linear infinite; }
+@keyframes ds-ov-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ds-ov-spin { animation: none; } }
+.ds-ov-table tr.ds-ov-old > td { opacity: .6; }
+.ds-ov-detail-row > td { background: transparent; }
+.ds-ov-detail { background: var(--bs-tertiary-bg, #f8f9fa); border-top: 1px solid var(--bs-border-color, #dee2e6); }
+.ds-ov-h { font-size: .7rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+  color: var(--bs-secondary-color, #6c757d); margin-bottom: .25rem; }
+.ds-ov-more .bi { transition: transform .15s; }
+.ds-ov-more[aria-expanded="true"] .bi { transform: rotate(180deg); }
+@media (max-width: 767.98px) {
+  /* On a phone the strip reads top to bottom. */
+  .ds-ov-steps { flex-direction: column; gap: .6rem; }
+  .ds-ov-step { display: grid; grid-template-columns: 36px 1fr; column-gap: .75rem; text-align: left; padding: 0; }
+  .ds-ov-step::before { display: none; }
+  .ds-ov-dot { grid-row: span 2; }
+  .ds-ov-step-label { margin-top: 0; align-self: end; }
+}
+@media (max-width: 767.98px) {
+  /* Results on a phone: each dataset becomes a small card instead of a
+     table row that would need sideways scrolling. */
+  .ds-ov-table thead { display: none; }
+  .ds-ov-table tr.ds-ov-main { display: grid; grid-template-columns: 1fr 1fr; gap: .35rem .75rem;
+    padding: .75rem 1rem; border-top: 1px solid var(--bs-border-color, #dee2e6); }
+  .ds-ov-table tr.ds-ov-main > td { display: block; border: 0; padding: 0 !important; text-align: left !important; }
+  .ds-ov-table tr.ds-ov-main > td.ds-ov-name,
+  .ds-ov-table tr.ds-ov-main > td.ds-ov-more-cell { grid-column: 1 / -1; }
+  .ds-ov-table tr.ds-ov-main > td[data-label]::before { content: attr(data-label); display: block;
+    font-size: .68rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+    color: var(--bs-secondary-color, #6c757d); }
+  .ds-ov-table tr.ds-ov-detail-row, .ds-ov-table tr.ds-ov-detail-row > td { display: block; }
+  .ds-ov-table, .ds-ov-table tbody { display: block; }
+}

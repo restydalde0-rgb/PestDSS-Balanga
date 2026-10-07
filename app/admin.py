@@ -276,6 +276,10 @@ def datasets_page():
                        snapshots=snaps.get(m['key']))
                   for m in ds.all_meta()],
         pipeline_running=views['running'],
+        # The one-pipeline overview: strip, results of the last import, and
+        # the dataset list (app/dataset_overview.py).
+        ov=_overview(),
+        snapshots=snaps,
         pipeline_busy=lock_holder,
         pipeline_busy_note=(pipeline_lock.describe(lock_holder)
                             if lock_holder else None),
@@ -285,6 +289,27 @@ def datasets_page():
         # The forecast section (formerly Forecast Model Management): each
         # crop's live forecast, why none was produced, and version history.
         forecasts=_forecasts_context())
+
+
+def _overview():
+    from app import dataset_overview
+    try:
+        return dataset_overview.build()
+    except Exception:                                           # noqa: BLE001
+        # The page must still render; the overview then shows nothing ran.
+        return {'rows': [], 'steps': [], 'batch': None, 'running': False}
+
+
+def _overview_html():
+    """The two overview halves, rendered from the page's own template, for
+    the live repaint while a pipeline runs."""
+    from app import pipeline_lock
+    holder = pipeline_lock.status()
+    ctx = dict(ov=_overview(), snapshots=dr.all_snapshots(),
+               pipeline_busy=holder,
+               pipeline_busy_note=pipeline_lock.describe(holder) if holder else None)
+    return {part: render_template('_ds_overview.html', ov_part=part, **ctx)
+            for part in ('pipeline', 'results')}
 
 
 @admin.route('/dataset-intelligence')
@@ -328,6 +353,10 @@ def datasets_pipeline_status():
                               for st in view['stages']),
             'links': str(links(key, view)),
         }
+    try:
+        payload['overview'] = _overview_html()
+    except Exception:                                           # noqa: BLE001
+        payload['overview'] = None
     return jsonify(payload)
 
 
@@ -545,6 +574,11 @@ def datasets_import_all():
                                 f"backup={summary.get('backup') or '(none)'}")[:900])
             done.append((key, summary))
 
+        if done:
+            from app import dataset_overview
+            dataset_overview.record_batch(
+                [(k, next(u.filename for kk, u in import_all.by_dataset(uploads, checked)
+                          if kk == k)) for k, _ in done], g.user['username'])
         parts = ['%s: %d records saved (%d rejected).'
                  % (ds.DATASETS[k]['label'], s['final_row_count'], s['rows_rejected'])
                  for k, s in done]

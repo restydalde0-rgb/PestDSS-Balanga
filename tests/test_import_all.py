@@ -152,6 +152,10 @@ class TestImportAll:
         held = call['lock_at_call']
         assert held and held['token'] == call['lock_token'], 'training must get the import lock'
         assert 'Training started automatically for Rice, Mango, Eggplant' in html
+        from app import dataset_overview
+        batch = dataset_overview.last_batch()
+        assert batch['keys'] == ['rice', 'mango', 'eggplant', 'weather']
+        assert batch['files'][0]['filename'] == 'rice.csv'
 
     def test_one_bad_file_imports_nothing(self, admin_client, spy):
         before = _hashes()
@@ -222,20 +226,23 @@ class TestCheckRoute:
 
 
 class TestPage:
-    def test_one_import_and_no_per_dataset_buttons(self, admin_client):
+    def test_one_import_and_no_per_dataset_cards(self, admin_client):
         html = admin_client.get('/admin/datasets').get_data(as_text=True)
-        assert html.count('id="importAllBtn"') == 1
-        assert 'ds-import-btn' not in html
+        card = html.split('id="importAllCard"')[1].split('id="dsOverviewPipeline"')[0]
+        assert 'action="/admin/datasets/import-all"' in card
+        assert 'name="files"' in card and 'multiple' in card
+        assert 'ds-import-btn' not in html and 'data-ds-card=' not in html
         assert '/import"' not in html                   # no per-dataset import form
-        modal = html.split('id="importModal"')[1]
-        assert 'name="files"' in modal and 'multiple' in modal
-        assert 'action="/admin/datasets/import-all"' in modal
+        # Order: import, then the pipeline, then results, then the datasets.
+        assert (html.index('id="importAllCard"') < html.index('id="dsPipelineCard"')
+                < html.index('id="dsResultsCard"') < html.index('id="dsListCard"'))
 
     def test_import_is_disabled_while_a_pipeline_runs(self, admin_client):
         token = pipeline_lock.acquire('train', crop='rice', owner='other')
         try:
             html = admin_client.get('/admin/datasets').get_data(as_text=True)
-            btn = html.split('id="importAllBtn"')[1].split('>')[0]
-            assert 'disabled' in btn
+            pick = html.split('id="importFiles"')[1].split('>')[0]
+            assert 'disabled' in pick
+            assert 'data-running="1"' in html.split('id="dsOverviewPipeline"')[1][:40]
         finally:
             pipeline_lock.release(token)

@@ -1,5 +1,4 @@
 {% extends "base.html" %}
-{% from "partials/workflow.html" import workflow_map %}
 {% block title %}Dataset Management — Pest DSS{% endblock %}
 
 {% block content %}
@@ -18,8 +17,6 @@
     {# The former ML Management and Forecast Model Management pages live in
        the Models and Forecasts sections below. #}
   </div>
-
-  {{ workflow_map('all') }}
 
   <!-- ── Post-removal undo banner ────────────────────────────────────────────
        Rendered only when admin.datasets_page validated BOTH the dataset key and
@@ -44,410 +41,111 @@
   </div>
   {% endif %}
 
-  <div class="dss-advisory mb-4 fade-rise-2">
-    <i class="bi bi-shield-check me-2"></i>
-    <span data-i18n="ds-advisory">
-      Importing or restoring a crop dataset retrains its model and forecast
-      automatically, and puts them live when training finishes. Analytics pages
-      refresh immediately.
-    </span>
-  </div>
-
-  <!-- Pipeline-stage styling. The stage STATES come from
-       datasets.pipeline_stages(); the final stage carries the live dataset
-       status string, which stays the backend contract (dataset_status() and
-       mlops.training_readiness() match on those exact words). -->
-  {# stage_style and the pipeline macros live in _ds_pipeline.html, shared
-     with admin.datasets_pipeline_status so the first paint and every live
-     repaint render from one copy of the markup. #}
-  {% from "_ds_pipeline.html" import stage_style, pipe_stage, pipe_line, pipe_links, pipe_outcomes %}
-
-  {# ONE import for every dataset (app/import_all.py). Pick the Rice, Mango,
-     Eggplant and/or Weather CSVs together; each is recognised by its columns,
-     checked, then imported, and the crops that changed retrain one after
-     another. Disabled while a pipeline runs -- a convenience only: the server
-     refuses an import while the lock is held. #}
+  {# ── ONE import for every dataset (app/import_all.py) ─────────────────────
+     Pick the Rice, Mango, Eggplant and/or Weather CSVs together. Picking runs
+     the dry-run check (writes nothing); Import is enabled only when every file
+     would import, and the server checks again regardless. Disabled while a
+     pipeline runs -- a convenience: the server refuses an import then. #}
   <div class="card border-0 shadow-sm mb-4 fade-rise-2" id="importAllCard">
-    <div class="card-body p-4 d-flex flex-wrap align-items-center gap-3">
-      <i class="bi bi-cloud-arrow-up text-success fs-2 flex-shrink-0"></i>
-      <div class="me-auto" style="min-width: 220px; flex: 1 1 320px;">
-        <h5 class="fw-bold mb-1" data-i18n="ds-ia-title">Import Datasets</h5>
-        <p class="text-muted small mb-0" data-i18n="ds-ia-desc">Choose one or more CSV files at once — Rice, Mango, Eggplant and/or Weather. Each file is recognized by its columns, then checked, cleaned and saved. The crops that changed retrain one after another, and their new models and forecasts go live on their own.</p>
+    <div class="card-body p-4">
+      <form method="POST" id="importForm" action="{{ url_for('admin.datasets_import_all') }}"
+            enctype="multipart/form-data"
+            data-check-url="{{ url_for('admin.datasets_import_all_check') }}"
+            class="d-flex flex-wrap align-items-center gap-3">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+        <i class="bi bi-cloud-arrow-up text-success fs-1 flex-shrink-0 d-none d-sm-block"></i>
+        <div class="ds-ia-text">
+          <h5 class="fw-bold mb-1" data-i18n="ds-ia-title">Import Datasets</h5>
+          <p class="text-muted small mb-0" data-i18n="ds-ia-short">Choose the Rice, Mango, Eggplant and/or Weather CSV files together. Everything after that is automatic.</p>
+        </div>
+        <div class="ds-ia-pick">
+          <input type="file" class="form-control" id="importFiles" name="files" accept=".csv" multiple required
+                 aria-label="CSV files" {% if pipeline_busy %}disabled{% endif %} />
+        </div>
+        <button type="submit" class="btn btn-warning fw-semibold px-4" id="importSubmit" disabled>
+          {% if pipeline_busy %}
+          <i class="bi bi-hourglass-split me-1"></i><span data-i18n="ds-btn-pipeline-running">Pipeline running</span>
+          {% else %}
+          <i class="bi bi-upload me-1"></i><span data-i18n="ds-ia-submit">Import</span>
+          {% endif %}
+        </button>
+      </form>
+      <div class="d-none mt-3" id="importPreview" role="status" aria-live="polite"></div>
+      {# Why the picker is disabled -- said in the card, in words that stay
+         true for every crop of a several-crop run (the strip below names the
+         crop being trained right now). #}
+      {% if pipeline_busy %}
+      <div class="small text-info mt-3 mb-0" id="pipelineBusyBanner">
+        <i class="bi bi-hourglass-split me-1"></i><strong data-i18n="ds-pipeline-running">A pipeline is running.</strong>
+        <span data-i18n="ds-ia-busy">You can import again when it finishes. Follow it below.</span>
       </div>
-      <button type="button" class="btn btn-warning fw-semibold px-4" id="importAllBtn"
-              {% if pipeline_busy %}disabled title="{{ pipeline_busy_note }}"{% endif %}>
-        {% if pipeline_busy %}
-        <i class="bi bi-hourglass-split me-1"></i><span data-i18n="ds-btn-pipeline-running">Pipeline running</span>
-        {% else %}
-        <i class="bi bi-upload me-1"></i><span data-i18n="ds-ia-btn">Import Datasets</span>
-        {% endif %}
-      </button>
+      {% endif %}
     </div>
   </div>
 
-  {# One statement of why the Import button is disabled, so the reason is
-     readable rather than hidden in a tooltip. #}
-  {% if pipeline_busy %}
-  <div class="alert alert-info py-2 px-3 small d-flex gap-2 mb-3" id="pipelineBusyBanner">
-    <i class="bi bi-hourglass-split flex-shrink-0 mt-1"></i>
-    <div>
-      <strong data-i18n="ds-pipeline-running">A pipeline is running.</strong>
-      {{ pipeline_busy_note }}
-      <a href="#runConsole" class="fw-semibold ms-1">Follow it below</a>.
-    </div>
-  </div>
-  {% endif %}
 
-  {# Live training console and last-run result (formerly on ML Management).
-     Directly above the cards: an import, restore or "Retrain now" redirects
-     back here, and this is the first thing that shows the run. #}
+
+  {# The pipeline strip, then the live console (shown while a run is live or
+     its result is fresh), then the results and the dataset list. #}
+  {% set ov_part = 'pipeline' %}{% include '_ds_overview.html' %}
   {% include '_ml_console.html' %}
-
-  <!-- Dataset cards — operational workspace. Detailed analysis lives on the
-       read-only Dataset Intelligence page (linked per card). -->
+  {% set ov_part = 'results' %}{% include '_ds_overview.html' %}
   <div id="dsPipelineRoot" hidden
        data-running="{{ 1 if pipeline_running else 0 }}"
        data-status-url="{{ url_for('admin.datasets_pipeline_status') }}"></div>
-  <div class="row g-3 fade-rise-3">
-    {% for d in datasets %}
-    <div class="col-md-6">
-      <div class="card border-0 shadow-sm h-100 lift" data-ds-card="{{ d.key }}">
-        <div class="card-body p-4">
-          <div class="d-flex align-items-start justify-content-between mb-2">
-            <div class="d-flex align-items-center gap-2">
-              {% if d.accent == 'purple' %}
-              <i class="bi {{ d.icon }} fs-3 text-purple"></i>
-              {% else %}
-              <i class="bi {{ d.icon }} fs-3 text-{{ d.accent }}"></i>
-              {% endif %}
-              <h5 class="fw-bold mb-0">{{ d.label }}</h5>
-            </div>
-            {% if d.exists %}
-            <span class="badge bg-success-subtle text-success border border-success">{{ d.records }} <span data-i18n="ds-records">records</span></span>
-            {% else %}
-            <span class="badge bg-danger-subtle text-danger border border-danger" data-i18n="ds-missing">file missing</span>
-            {% endif %}
-          </div>
 
-          {# One plain sentence: what the pipeline is doing with this crop
-             right now. Only crop datasets have one; weather feeds no model. #}
-          {% if d.pipeline %}{{ pipe_line(d.key, d.pipeline) }}{% endif %}
-
-          {# What each system last produced for this crop. One row per system,
-             directly under the live status line: the line says what is
-             happening now, the strip says how the last run of each ended. #}
-          {% if d.pipeline %}{{ pipe_outcomes(d.key, d.pipeline) }}{% endif %}
-
-          {% if d.key == 'weather' %}
-          <div class="mb-2">
-            <span class="badge bg-info-subtle text-info border border-info"
-                  title="The Weather dataset feeds Analytics &amp; visualisations only — it is not a direct training input to the ML models.">
-              <i class="bi bi-info-circle me-1"></i><span data-i18n="ds-analytics-only">Analytics-only</span>
-            </span>
-          </div>
-          {% endif %}
-
-          <p class="text-muted small mb-2">{{ d.description }}</p>
-          <p class="text-muted small mb-3">
-            <i class="bi bi-clock me-1"></i><span data-i18n="ds-updated">Updated</span> {{ d.modified }}
-            &nbsp;·&nbsp; {{ d.columns }} <span data-i18n="ds-columns">columns</span>
-            &nbsp;·&nbsp; {{ d.size_kb }} KB
+  {# Restore from backup: one dialog per dataset, opened from its Actions menu.
+     Lists the snapshots datasets.backup() writes before every change; the POST
+     goes to admin.dataset_restore, which backs up the CURRENT file first, so a
+     restore can itself be undone. #}
+  {% for d in datasets %}
+  {% set snap = d.snapshots %}
+  <div class="modal fade" id="restoreModal-{{ d.key }}" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+      <div class="modal-content border-0 shadow">
+        <div class="modal-header">
+          <h5 class="modal-title fw-bold"><i class="bi bi-clock-history me-2"></i><span data-i18n="ds-restore-title">Restore from backup</span> — {{ d.label }}</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body" id="restore-{{ d.key }}">
+          {% if not snap or not snap.available %}
+          <div class="small text-muted"><i class="bi bi-inbox me-1"></i>{{ snap.reason if snap and snap.reason else 'No snapshot has been taken for this dataset yet.' }}</div>
+          {% else %}
+          <p class="small text-muted mb-2">
+            {% if d.status == 'Removed' %}This dataset was removed, so restoring puts a snapshot back in place as the file the system reads.
+            {% else %}Restoring replaces the dataset currently in use. The current file is saved as a new backup first, so a restore can itself be undone.{% endif %}
+            {% if snap.status_follows_restore %}Restoring a crop dataset retrains its model and forecast automatically.{% else %}This dataset feeds analytics only.{% endif %}
           </p>
-
-          <!-- ── Processing pipeline (display only) ──────────────────────────
-               Every stage below is derived from the summary the import pipeline
-               itself stored (datasets.pipeline_stages); the last stage is the
-               live dataset status, so this strip IS the status — it is not
-               shown twice on the card. -->
-          <div class="ds-pipe-wrap mb-3">
-            <div class="ds-pipe-head">
-              <span data-i18n="ds-pipe-title">Processing pipeline</span>
-              {% if d.last_summary and d.summary_updated %}
-              <span class="ds-pipe-when">· <span data-i18n="ds-pipe-last">last import</span> {{ d.summary_updated }}</span>
-              {% endif %}
-            </div>
-            <ol class="ds-pipe">
-              {% for st in d.stages %}{{ pipe_stage(st) }}
-              {% endfor %}
-              {# The rows added after the import: the readiness gate and the
-                 EDA snapshot (Phase 3), then one row per system for what the
-                 classifier and the forecast produced (Phase 4 Stage 4). Same
-                 row shape, same connector, so the whole journey reads as one
-                 list. #}
-              {% if d.pipeline %}{% for st in d.pipeline.stages %}{{ pipe_stage(st, extra=True) }}
-              {% endfor %}{% endif %}
-            </ol>
-            {% if d.last_summary and d.summary_current is false %}
-            <p class="ds-pipe-foot ds-pipe-stale mb-0" data-i18n="ds-pipe-stale">
-              <i class="bi bi-info-circle me-1"></i>The file changed after this import
-              (records edited here, or the file rebuilt by the project's data scripts),
-              so the counts above describe that import — not the file in use now.
-            </p>
-            {% endif %}
-            {% if not d.last_summary %}
-            <p class="ds-pipe-foot mb-0" data-i18n="ds-pipe-preview">
-              These stages run automatically the moment you import a CSV — there is
-              nothing to start by hand.
-            </p>
-            {% elif d.last_summary.backup %}
-            <p class="ds-pipe-foot mb-0">
-              <i class="bi bi-shield-check me-1"></i><span data-i18n="ds-pipe-backup">Previous version backed up as</span>
-              <code>{{ d.last_summary.backup }}</code>
-              {% if d.last_summary.processing_seconds %}
-              · <span data-i18n="ds-pipe-took">processed in</span> {{ d.last_summary.processing_seconds }}s
-              {% endif %}
-            </p>
-            {% endif %}
-            {# WHY rows were rejected, not just how many. A file with
-               thousands of rejected rows is usually ONE systematic mistake,
-               and reading that used to mean downloading the report and opening
-               a spreadsheet. The full report is still one click away below. #}
-            {% set rr = d.last_summary.rejection_reasons if d.last_summary else none %}
-            {% if rr and rr.reasons %}
-            <div class="ds-reject-why mt-2" data-ds-reject-why="{{ d.key }}">
-              <div class="ds-reject-why-head" data-i18n="ds-rejected-why">Why rows were rejected</div>
-              <ul class="mb-0">
-                {% for r in rr.reasons %}
-                <li>
-                  <span class="ds-reject-count">{{ r.count }}</span>
-                  {{ r.reason }}
-                  {% if r.example_row %}
-                  <span class="text-muted">· e.g. row {{ r.example_row }}</span>
-                  {% endif %}
-                </li>
-                {% endfor %}
-              </ul>
-              {# A truncated list SAYS it is truncated: showing five of twelve
-                 reasons without saying so hides the other seven. #}
-              {% if rr.total_reasons > rr.shown %}
-              <div class="text-muted mt-1">
-                Showing the {{ rr.shown }} most common of {{ rr.total_reasons }} reasons —
-                the downloadable report has every row.
-              </div>
-              {% endif %}
-            </div>
-            {% endif %}
-            {% if d.rejected_file and d.last_summary and d.last_summary.rows_rejected %}
-            <a href="{{ url_for('admin.dataset_rejected', key=d.key, filename=d.rejected_file) }}"
-               class="btn btn-outline-danger btn-sm mt-2">
-              <i class="bi bi-download me-1"></i><span data-i18n="ds-rejected-dl">Download rejected rows</span>
-              ({{ d.last_summary.rows_rejected }})
-            </a>
-            {% endif %}
-          </div>
-
-          <!-- A rejected upload is reported on its own terms. It never touched
-               the file in use, so it is deliberately NOT the dataset's status:
-               the card can say "last import attempt failed" while the active
-               dataset still reads Current / Ready to Retrain. -->
-          {% if d.import_failed %}
-          <div class="alert alert-warning py-2 px-3 small mb-3" role="alert">
-            <i class="bi bi-exclamation-triangle me-1"></i>
-            <strong data-i18n="ds-import-attempt-failed">Last import attempt failed</strong>
-            {% if d.import_attempted_at %}<span class="text-muted">· {{ d.import_attempted_at }}</span>{% endif %}
-            <div class="mt-1" data-i18n="ds-import-attempt-note">
-              The uploaded file was rejected, so the dataset currently in use was
-              not modified and remains valid.
-            </div>
-            {% if d.import_error %}
-            <div class="text-muted mt-1">{{ d.import_error }}</div>
-            {% endif %}
-          </div>
+          <ul class="ds-snap-list list-unstyled mb-0">
+            {% for sn in snap.snapshots %}
+            <li class="ds-snap{% if loop.index > snap.default_visible %} ds-snap-extra d-none{% endif %}">
+              <form method="POST" action="{{ url_for('admin.dataset_restore', key=d.key) }}"
+                    class="d-flex align-items-center gap-2 js-restore-form"
+                    data-label="{{ d.label }}" data-when="{{ sn.taken_at }}"
+                    data-size="{{ sn.size_kb }}" data-file="{{ sn.filename }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="snapshot" value="{{ sn.filename }}">
+                <div class="flex-grow-1 small">
+                  <span class="ds-snap-when">{{ sn.taken_at }}</span>
+                  {% if sn.sequence %}<span class="badge bg-light text-dark border ms-1">#{{ sn.sequence }}</span>{% endif %}
+                  <span class="text-muted">&nbsp;&middot;&nbsp;{{ sn.size_kb }} KB</span>
+                  {% if sn.is_live_copy %}<span class="badge bg-success-subtle text-success border border-success ms-1" title="This backup is byte-identical to the dataset currently in use.">in use</span>{% endif %}
+                </div>
+                <button type="submit" class="btn btn-outline-warning btn-sm" {% if pipeline_busy and d.key != 'weather' %}disabled{% endif %}><span data-i18n="ds-restore-btn">Restore</span></button>
+              </form>
+            </li>
+            {% endfor %}
+          </ul>
+          {% if snap.count > snap.default_visible %}
+          <button type="button" class="btn btn-link btn-sm px-0 js-snap-more" data-target="restore-{{ d.key }}"
+                  data-more="Show all {{ snap.count }}" data-less="Show fewer">Show all {{ snap.count }}</button>
           {% endif %}
-
-          {# A refused training run is reported ONCE, by the pipeline status
-             line at the top of this card (_ds_pipeline.html). It used to be
-             reported a second time here, in a yellow box saying the same thing
-             in a different colour -- the status line superseded it, and it
-             carries this box's one sentence of its own ("the dataset itself was
-             not changed...") so nothing was lost by removing it. #}
-
-          <!-- Single next-step call to action, shown only when one is due. -->
-          {# Imports and restores retrain on their own; editing rows does not
-             (each save would start a run and lock the next edit), so a changed
-             dataset gets one button that runs the same automated pipeline. #}
-          {% if d.status == 'Ready to Retrain' %}
-          <div class="next-action tone-warning ds-next mb-3 d-flex flex-wrap align-items-center gap-2">
-            <i class="bi bi-arrow-right-circle na-icon"></i>
-            <div class="flex-grow-1">
-              <span data-i18n="ds-next-train"><strong>Next:</strong> this dataset changed since its model was trained</span>
-              <span class="ds-next-sub d-block" data-i18n="ds-next-train-sub">Retrain now runs the full pipeline — the new model and forecast go live on their own.</span>
-            </div>
-            <form method="POST" action="{{ url_for('admin.dataset_retrain', key=d.key) }}"
-                  class="ds-retrain-form m-0">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-              <button type="submit" class="btn btn-warning btn-sm fw-semibold"
-                      data-ds-retrain="{{ d.key }}"
-                      {% if pipeline_busy %}disabled{% endif %}>
-                <i class="bi bi-cpu me-1"></i><span data-i18n="ds-retrain-btn">Retrain now</span>
-              </button>
-            </form>
-          </div>
-          {% elif d.status == 'Validation Failed' %}
-          <div class="next-action tone-danger ds-next mb-3">
-            <i class="bi bi-exclamation-triangle na-icon"></i>
-            <div data-i18n="ds-next-invalid">
-              <strong>Next:</strong> the dataset file in use is unreadable or no longer
-              matches the required structure. Import a valid CSV to replace it.
-            </div>
-          </div>
-          {% elif d.import_failed %}
-          <div class="next-action tone-warning ds-next mb-3">
-            <i class="bi bi-arrow-repeat na-icon"></i>
-            <div data-i18n="ds-next-failed">
-              <strong>Next:</strong> download the rejected rows, fix them in your CSV,
-              and import the file again. Nothing was changed.
-            </div>
-          </div>
           {% endif %}
-
-          <!-- ── Removed state ───────────────────────────────────────────────
-               The card stays on the page: a removed dataset is a state to act on,
-               not something to hide. dataset_status() reports 'Removed' only when
-               the file is absent AND a removal was recorded, so a file that
-               vanished some other way still reads 'Validation Failed'. -->
-          {% if d.status == 'Removed' %}
-          <div class="alert alert-danger py-2 px-3 small mb-3" role="alert">
-            <i class="bi bi-trash3 me-1"></i>
-            <strong>This dataset was removed</strong>
-            {% if d.removed_at %}<span class="text-muted">&middot; {{ d.removed_at }}</span>{% endif %}
-            <div class="mt-1">
-              A snapshot was saved first{% if d.removed_snapshot %} (<code>{{ d.removed_snapshot }}</code>){% endif %}.
-              Restore it below, or import a new CSV.
-            </div>
-          </div>
-          {% endif %}
-
-          <!-- ── Restore from backup ─────────────────────────────────────────
-               Lists the snapshots datasets.backup() already writes before every
-               mutation. Read-only until the admin submits: the POST goes to
-               admin.dataset_restore, which snapshots the CURRENT file first so a
-               restore is itself undoable. Ordering comes from the filename
-               timestamp, never the file mtime -- shutil.copy2 preserves the
-               SOURCE mtime, so mtime is the dataset's last edit time, not the
-               time the snapshot was taken. -->
-          {% set snap = d.snapshots %}
-          <div class="ds-restore mb-3">
-            {% set is_removed = d.status == 'Removed' %}
-            <button class="btn btn-sm w-100 d-flex justify-content-between align-items-center disclose-btn
-                           {{ 'btn-warning fw-semibold' if is_removed else 'btn-outline-secondary collapsed' }}"
-                    type="button" data-bs-toggle="collapse"
-                    data-bs-target="#restore-{{ d.key }}"
-                    aria-expanded="{{ 'true' if is_removed else 'false' }}">
-              <span class="fw-semibold">
-                <i class="bi bi-clock-history me-1"></i><span data-i18n="ds-restore-title">Restore from backup</span>
-                <span class="fw-normal text-muted">&mdash; {{ snap.state if snap else 'No backups yet' }}</span>
-              </span>
-              <i class="bi bi-chevron-down tf-chevron"></i>
-            </button>
-
-            <div class="collapse mt-2{{ ' show' if is_removed else '' }}" id="restore-{{ d.key }}">
-              {% if not snap or not snap.available %}
-              {# Mango and Eggplant have no backup folder at all -- the ordinary
-                 case, stated plainly rather than rendered as an empty list. #}
-              <div class="ds-restore-empty small text-muted p-3">
-                <i class="bi bi-inbox me-1"></i>{{ snap.reason if snap and snap.reason
-                   else 'No snapshot has been taken for this dataset yet.' }}
-              </div>
-              {% else %}
-              <p class="small text-muted mb-2">
-                {% if is_removed %}
-                This dataset was removed, so restoring puts a snapshot back in place
-                as the file the system reads.
-                {% else %}
-                Restoring replaces the dataset currently in use. The current file is
-                saved as a new backup first, so a restore can itself be undone.
-                {% endif %}
-                {% if snap.status_follows_restore %}
-                The status above will change to <strong>Ready to Retrain</strong> if the
-                restored file differs from the one the model was trained on.
-                {% else %}
-                {# weather has no TRACK_OF entry, so dataset_matches_model() returns
-                   None and the badge cannot react. Never promise otherwise. #}
-                This dataset feeds analytics only, so its status badge does not change.
-                {% endif %}
-              </p>
-              <ul class="ds-snap-list list-unstyled mb-0">
-                {% for sn in snap.snapshots %}
-                <li class="ds-snap{% if loop.index > snap.default_visible %} ds-snap-extra d-none{% endif %}">
-                  <form method="POST"
-                        action="{{ url_for('admin.dataset_restore', key=d.key) }}"
-                        class="d-flex align-items-center gap-2 js-restore-form"
-                        data-label="{{ d.label }}"
-                        data-when="{{ sn.taken_at }}"
-                        data-size="{{ sn.size_kb }}"
-                        data-file="{{ sn.filename }}">
-                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                    <input type="hidden" name="snapshot" value="{{ sn.filename }}">
-                    <div class="flex-grow-1 small">
-                      <span class="ds-snap-when">{{ sn.taken_at }}</span>
-                      {# Several mutations can land in the same second; the
-                         sequence marker and the size are what tell those rows
-                         apart, here and in the confirm dialog. #}
-                      {% if sn.sequence %}<span class="badge bg-light text-dark border ms-1">#{{ sn.sequence }}</span>{% endif %}
-                      <span class="text-muted">&nbsp;&middot;&nbsp;{{ sn.size_kb }} KB</span>
-                      {% if sn.is_live_copy %}
-                      <span class="badge bg-success-subtle text-success border border-success ms-1"
-                            title="This backup is byte-identical to the dataset currently in use.">in use</span>
-                      {% endif %}
-                    </div>
-                    <button type="submit" class="btn btn-outline-warning btn-sm">
-                      <span data-i18n="ds-restore-btn">Restore</span>
-                    </button>
-                  </form>
-                </li>
-                {% endfor %}
-              </ul>
-              {% if snap.count > snap.default_visible %}
-              <button type="button" class="btn btn-link btn-sm px-0 js-snap-more"
-                      data-target="restore-{{ d.key }}"
-                      data-more="Show all {{ snap.count }}"
-                      data-less="Show fewer">Show all {{ snap.count }}</button>
-              {% endif %}
-              {% endif %}
-            </div>
-          </div>
-
-          <!-- Actions: record work and export. With no file on disk there is
-               nothing to view or export, so those two are omitted rather than
-               left to 404. Importing is the one Import Datasets step at the top
-               of the page, for every dataset at once. -->
-          <div class="d-flex flex-wrap gap-2">
-            {% if d.exists %}
-            <a href="{{ url_for('admin.dataset_view', key=d.key) }}" class="btn btn-outline-success btn-sm">
-              <i class="bi bi-table me-1"></i><span data-i18n="ds-btn-view">View / Edit Records</span>
-            </a>
-            <a href="{{ url_for('admin.dataset_export', key=d.key) }}" class="btn btn-outline-success btn-sm">
-              <i class="bi bi-download me-1"></i><span data-i18n="ds-btn-export">Export CSV</span>
-            </a>
-            <button type="button" class="btn btn-outline-danger btn-sm ms-auto ds-remove-btn"
-                    data-key="{{ d.key }}" data-label="{{ d.label }}"
-                    data-records="{{ d.records }}"
-                    data-snapshots="{{ d.snapshots.count if d.snapshots else 0 }}">
-              <i class="bi bi-trash3 me-1"></i><span data-i18n="ds-btn-remove">Remove Dataset</span>
-            </button>
-            {% endif %}
-          </div>
-
-          <!-- ── Cross-navigation: read-only analysis of this dataset. Kept as
-               one quiet line so it never competes with the workflow action. ── -->
-          <hr class="my-3">
-          <div class="ds-analyse small">
-            <span class="text-muted" data-i18n="ds-analyse">Analyse:</span>
-            <a href="{{ url_for('admin.dataset_intelligence_page') }}?dataset={{ d.key }}">
-              <i class="bi bi-clipboard2-data me-1"></i><span data-i18n="ds-view-intel">Dataset Intelligence</span>
-            </a>
-            <span class="text-muted">·</span>
-            <a href="{{ url_for('admin.data_preparation_page') }}">
-              <i class="bi bi-diagram-3 me-1"></i><span data-i18n="ds-next-prep">Data Preparation</span>
-            </a>
-          </div>
-          {% if d.pipeline %}{{ pipe_links(d.key, d.pipeline) }}{% endif %}
         </div>
       </div>
     </div>
-    {% endfor %}
   </div>
+  {% endfor %}
 
   {# Model scores, version history and rollback (formerly ML Management). #}
   {% include '_ml_history.html' %}
@@ -505,58 +203,6 @@
   </div>
 </div>
 
-<!-- ── Import Datasets modal ────────────────────────────────────────────────
-     One POST (admin.datasets_import_all) for every picked file. Picking files
-     runs the dry-run check straight away (writes nothing); Import is enabled
-     only when every file would import. The server checks again regardless. -->
-<div class="modal fade" id="importModal" tabindex="-1" aria-hidden="true">
-  <div class="modal-dialog modal-dialog-centered modal-lg">
-    <div class="modal-content border-0 shadow">
-      <form method="POST" id="importForm" action="{{ url_for('admin.datasets_import_all') }}"
-            enctype="multipart/form-data"
-            data-check-url="{{ url_for('admin.datasets_import_all_check') }}">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
-        <div class="modal-header bg-warning border-0">
-          <h5 class="modal-title fw-bold">
-            <i class="bi bi-upload me-2"></i><span data-i18n="ds-ia-title">Import Datasets</span>
-          </h5>
-          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-        </div>
-        <div class="modal-body p-4">
-          <div class="mb-3">
-            <label class="form-label fw-semibold" for="importFiles" data-i18n="ds-ia-files">CSV files (you can choose several)</label>
-            <input type="file" class="form-control" id="importFiles" name="files" accept=".csv" multiple required />
-            <div class="form-text" data-i18n="ds-ia-hint">One file per dataset: Rice, Mango, Eggplant, Weather — any of them. Only the datasets you include are replaced. Each file must keep its dataset's columns; export a dataset first if you want a template.</div>
-          </div>
-
-          <div class="d-none" id="importPreview" role="status" aria-live="polite"></div>
-
-          <div class="ds-modal-steps mb-2 mt-3">
-            <div class="ds-modal-steps-head" data-i18n="ds-import-auto">Done automatically when you click Import:</div>
-            <ol class="mb-0">
-              <li data-i18n="ds-import-s1"><strong>Validation</strong> — the column structure must match exactly, then every row is checked. If the structure is wrong the file is rejected and nothing changes.</li>
-              <li data-i18n="ds-import-s2"><strong>Cleaning</strong> — spacing, label spelling and number formats are corrected, and exact duplicate rows are removed.</li>
-              <li data-i18n="ds-import-s3"><strong>Feature engineering</strong> — engineered columns are re-derived so the file matches how the model is trained.</li>
-              <li data-i18n="ds-import-s4"><strong>Backup &amp; verify</strong> — the current version is backed up first, and the result is verified before it goes live.</li>
-              <li data-i18n="ds-ia-s5"><strong>Training &amp; forecast</strong> — each crop that changed is retrained, one after another, and its new model and forecast go live on their own.</li>
-            </ol>
-          </div>
-          <p class="text-muted small mb-0" data-i18n="ds-ia-allornothing">
-            If any file has a problem, nothing is imported, so the datasets never get
-            out of step. Rows that fail validation are set aside in a rejected-rows
-            report you can download from the dataset's card.
-          </p>
-        </div>
-        <div class="modal-footer border-top bg-light">
-          <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal" data-i18n="btn-cancel">Cancel</button>
-          <button type="submit" class="btn btn-warning btn-sm px-4 fw-semibold" id="importSubmit" disabled>
-            <span data-i18n="ds-ia-submit">Import</span>
-          </button>
-        </div>
-      </form>
-    </div>
-  </div>
-</div>
 {% endblock %}
 
 {% block scripts %}

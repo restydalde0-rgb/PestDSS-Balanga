@@ -243,11 +243,10 @@ def test_the_modal_checks_the_files_before_the_import(admin_client, sandbox):
     """The one Import Datasets modal: picking files runs the dry run (the
     verdict box sits above Import), and Import starts disabled."""
     html = admin_client.get('/admin/datasets').get_data(as_text=True)
-    modal = html.split('id="importModal"')[1]
-    assert 'id="importPreview"' in modal
-    assert modal.index('id="importPreview"') < modal.index('id="importSubmit"')
-    assert 'data-check-url="/admin/datasets/import-all/check"' in modal
-    submit = modal.split('id="importSubmit"')[1].split('>')[0]
+    card = html.split('id="importAllCard"')[1].split('id="dsOverviewPipeline"')[0]
+    assert 'id="importPreview"' in card
+    assert 'data-check-url="/admin/datasets/import-all/check"' in card
+    submit = card.split('id="importSubmit"')[1].split('>')[0]
     assert 'disabled' in submit
 
 

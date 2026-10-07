@@ -290,19 +290,18 @@ def test_the_card_renders_the_strip_and_the_why_link(app, admin_client,
     _seed(session_db, pr.SYSTEM_FORECAST, FTRACK, pr.OUTCOME_NOT_PRODUCED,
           reason='36 months')
     html = admin_client.get('/admin/datasets').get_data(as_text=True)
-
-    assert 'data-pipe-outcomes="rice"' in html
-    assert 'ds-outcome-danger' in html and 'ds-outcome-warning' in html
-    assert 'Training was blocked by the readiness gate.' in html
-    assert 'No forecast was produced from this data.' in html
-    assert 'Rice Blast has 1 row' in html
-    assert '36 months' in html          # the forecast's reason, on its row
+    # The one-pipeline overview (templates/_ds_overview.html) states both
+    # outcomes and their reasons, and opens the row's details on its own.
+    res = html[html.index('id="dsOverviewResults"'):]
+    row = res[res.index('id="ovd-rice"') - 200:res.index('id="ovd-mango"')]
+    assert 'collapse show" id="ovd-rice"' in row
+    assert 'Training was blocked by the readiness gate.' in row
+    assert 'No forecast was produced from this data.' in row
+    assert 'Rice Blast has 1 row' in row
+    assert '36 months' in row           # the forecast's reason
     assert '/admin/forecast?' not in html
-    # The Why? toggle reuses the status line's delegated handler, so its button
-    # and its list must agree on one key -- now for both rows.
-    keys = set(re.findall(r'data-pipe-more="([^"]+)"', html))
-    lists = set(re.findall(r'data-pipe-reasons="([^"]+)"', html))
-    assert {'rice-classifier', 'rice-forecast'} <= keys and keys <= lists
+    main = res[res.index('data-ov-row="rice"'):res.index('id="ovd-rice"')]
+    assert 'ds-ov-blocked' in main and 'ds-ov-notmade' in main
 
 
 def test_the_status_endpoint_ships_the_strip_for_the_repaint(app, admin_client,
