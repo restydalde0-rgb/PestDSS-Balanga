@@ -678,6 +678,13 @@ def _weather_reference():
     if cov.get('available'):
         cov['first_label'] = cov['first_day'].strftime('%d %b %Y')
         cov['last_label'] = cov['last_day'].strftime('%d %b %Y')
+        # 'Oct 8, 2026' from the stored '2026-10-08 10:26'.
+        from datetime import datetime as _dt
+        try:
+            d = _dt.strptime(str(cov.get('updated_at')), '%Y-%m-%d %H:%M')
+            cov['updated_label'] = '%s %d, %d' % (d.strftime('%b'), d.day, d.year)
+        except ValueError:
+            cov['updated_label'] = None
     return cov
 
 

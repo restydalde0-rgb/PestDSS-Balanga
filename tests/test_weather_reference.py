@@ -197,7 +197,9 @@ class TestImportFill:
 class TestAdmin:
     def test_the_panel(self, admin_client):
         html = admin_client.get('/admin/datasets').get_data(as_text=True)
-        assert 'id="weatherRefRow"' in html and '01 Jan 1991' in html
+        assert 'id="weatherRefRow"' in html
+        row = re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', html.split('id="weatherRefRow"')[1].split('</form>')[0]))
+        assert 'Weather data from NASA, 1991 to ' in row and 'Last updated' in row
         assert 'Update from NASA' in html and 'Load NASA file' in html
 
     def test_update_says_when_nasa_cannot_be_reached(self, admin_client, ref):

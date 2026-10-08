@@ -85,11 +85,9 @@
       <div class="border-top mt-3 pt-3 d-flex flex-wrap align-items-center gap-2 small" id="weatherRefRow">
         <i class="bi bi-cloud-sun text-primary fs-5"></i>
         <div class="me-auto">
-          <strong data-i18n="ds-wx-title">Weather reference</strong> —
-          <span data-i18n="ds-wx-src">NASA POWER daily weather for Balanga</span>:
-          {{ weather.first_label }} – {{ weather.last_label }} · {{ '{:,}'.format(weather.days) }} <span data-i18n="ds-wx-days">days</span>
-          · <span data-i18n="ds-wx-to">complete months to</span> {{ weather.last_month_label }}{% if weather.updated_at %} · <span data-i18n="ds-wx-updated">updated</span> {{ weather.updated_at }}{% endif %}
-          <div class="text-muted" data-i18n="ds-wx-use">Fills Predict's weather, and any empty weather cell in an import with that month's values.</div>
+          <span data-i18n="ds-wx-from">Weather data from NASA,</span> {{ weather.first_year }}
+          <span data-i18n="ds-wx-to">to</span> {{ weather.last_month_label }}.{% if weather.updated_label %}
+          <span data-i18n="ds-wx-updated">Last updated</span> {{ weather.updated_label }}.{% endif %}
         </div>
         <form method="POST" action="{{ url_for('admin.weather_update') }}" class="d-inline" id="weatherUpdateForm">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
